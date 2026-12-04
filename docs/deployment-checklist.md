@@ -2,7 +2,33 @@
 
 **Dummy-data project: migration completion reported by the user.**
 
-**Latest confirmation (2026-11-09):** the user reported that all migrations have been completed, including Step 15 (`20261108100000_query_pagination.sql`) and Step 17 (`20261109090000_operational_controls.sql`). No migration remains pending for that project based on this report. A new `database_ready` result was not supplied with this confirmation, and the assistant did not independently connect to the project. Do not rerun completed migrations. The checklist below still applies to other target projects and to the remaining deployment checks.
+The user confirmed that database readiness returned `true` after applying the supplier purchases migration. The pickup notifications migration is also required before the revert migration.
+
+Before deploying workflow undo, apply the [pickup notifications migration](../supabase/migrations/20261122090000_pickup_ready_notifications.sql) if it has not been applied, then the [revert migration](../supabase/migrations/20261123090000_revert_order_advance.sql) in the same Supabase project. Verify the result with this query. It should return `true`.
+
+```sql
+select public.application_schema_health()
+  and exists (
+    select 1 from public.application_schema_versions
+    where version = '20261123090000_revert_order_advance'
+  ) as database_ready;
+```
+
+In Admin, edit a product to set its technical specifications or create a variant with its own SKU, price, revision, and optional barcode. Set variant stock from Inventory. Adjust the parent stock to zero before adding a first variant, and clear variant stock and reservations before retiring an existing variant. Retirement preserves the variant ID and order references. For legacy variation options without a corresponding inventory row, review the SKU in Admin and save the option to create its row. Assign the starting balance through Inventory.
+
+Enable **Serial number tracking** under **Admin → Products** only for products that need it. Each new order keeps that product setting for all its variants. On a paid order, open **Serial numbers**, scan or enter one manufacturer serial per tracked unit, and save. A split shipment takes the next saved serials in the order entered and keeps them linked to the parcel. Click & Collect requires all tracked serials at handoff. Staff can look up the saved numbers on the original order when checking a return.
+
+For an inspected return, open **Returns and refunds** on the order. Select the returned item, enter the quantity, and scan or enter one serial per tracked unit. A serial must belong to that order line and have been shipped or collected. A serial can be recorded on one return receipt for its original order. Record stock additions separately in **Admin → Inventory**.
+
+After marking a return as received, a super admin or fulfillment operator can open **Bench tests** in the return case. Select the item, record the reported fault, tests performed and observations, and choose a result. Saved tests include the staff member and timestamp. Add another record for a retest. Test history stays visible after the case closes.
+
+Once the case is inspected, a super admin can open **Return decision**, choose repair, replacement, refund or rejection, enter a reason, and select the supporting bench tests. Save a revision if the decision changes before closing the case. To issue an approved refund, use **Request refund** on the same order.
+
+In **Admin → Purchasing**, a super admin or catalog manager can add a supplier, create a purchase order with catalog SKUs, and record each partial delivery. Enter freight and fees assigned to each receipt line to calculate its landed cost. Add received units to sellable stock separately from **Products & Stock**. The product editor's **Purchase costs** section compares the latest landed unit cost with the current selling price for each purchased SKU.
+
+The public catalog and order migration also installs the collection paging routine and its required indexes. If an earlier copy stopped at a missing `read_collection_page` function, use the updated public catalog and order migration.
+
+The earlier catalog and promotion migration validates existing data. If Supabase reports a check-constraint violation on another database, the transaction rolls back. Use the named constraint to identify and correct the existing prices, inventory counts, schedules, or promotion rules before retrying.
 
 After confirming the existing Supabase project contained only dummy data, the user manually ran each update from 20261106090000_verified_auth_sessions.sql through 20261106230000_least_privilege.sql in SQL Editor and reported success for all six files. They then ran `select public.application_schema_health() as database_ready;` and reported `true`. The original baseline and phase-2 tables already existed and were not rerun during this walkthrough.
 
@@ -37,8 +63,24 @@ Application connectivity, hosted customer/staff role tests, real sandbox payment
   13. supabase/migrations/20261107130000_safe_media_storage.sql
   14. supabase/migrations/20261108100000_query_pagination.sql
   15. supabase/migrations/20261109090000_operational_controls.sql
+  16. supabase/migrations/20261119090000_staff_inventory_adjustments.sql
+  17. supabase/migrations/20261119100000_staff_order_transitions.sql
+  18. supabase/migrations/20261119110000_catalog_promotion_validation.sql
+  19. supabase/migrations/20261119120000_transactional_staff_audit.sql
+  20. supabase/migrations/20261119130000_public_order_catalog_projections.sql
+  21. supabase/migrations/20261120090000_atomic_staff_catalog_import.sql
+  22. supabase/migrations/20261120100000_staff_variant_pricing.sql
+  23. supabase/migrations/20261120110000_hardware_catalog.sql
+  24. supabase/migrations/20261120120000_order_serial_tracking.sql
+  25. supabase/migrations/20261120130000_return_serial_verification.sql
+  26. supabase/migrations/20261120140000_return_bench_tests.sql
+  27. supabase/migrations/20261120150000_return_decisions.sql
+  28. supabase/migrations/20261120160000_return_receipts_without_stock.sql
+  29. supabase/migrations/20261121090000_supplier_purchases.sql
+  30. supabase/migrations/20261122090000_pickup_ready_notifications.sql
+  31. supabase/migrations/20261123090000_revert_order_advance.sql
 - [ ] Review duplicate auth-user links before unique indexes. No historical customer ownership or tax facts are invented/backfilled by these changes.
-- [ ] Configure Supabase Auth, verified customer links and staff MFA per authentication-and-demo.md.
+- [ ] Configure Supabase Auth, verified customer links and active staff accounts per authentication-and-demo.md.
 - [ ] Run the intentionally read-only connected check: npm run db:check -- --connected.
 - [ ] Confirm /api/health reports ready, then run integration checks against isolated staging accounts and sandbox providers.
 - [ ] Keep live payment activation blocked until the later payment/inventory/shipping release gates are complete.

@@ -1,7 +1,7 @@
 import "server-only";
 import { BaseRepository } from "./base.repository";
 import { DynamicBannerSlide } from "../types";
-import { CANONICAL_PROMO_BANNERS } from "../../data/promotionalBannersData";
+import { CANONICAL_PROMO_BANNERS, compareBannerOrder } from "../../data/promotionalBannersData";
 
 export class BannersRepository extends BaseRepository<DynamicBannerSlide> {
   constructor() {
@@ -9,10 +9,12 @@ export class BannersRepository extends BaseRepository<DynamicBannerSlide> {
   }
 
   async getActiveBanners(): Promise<DynamicBannerSlide[]> {
-    return this.findMany(
-      { is_active: true },
-      { orderBy: "display_order", orderDirection: "asc" }
-    );
+    return this.getOrderedBanners(false);
+  }
+
+  async getOrderedBanners(includeHidden: boolean): Promise<DynamicBannerSlide[]> {
+    const banners = await this.findMany(includeHidden ? undefined : { is_active: true });
+    return banners.sort(compareBannerOrder);
   }
 }
 

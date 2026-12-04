@@ -98,14 +98,18 @@ describe("Database & Admin Product Variations Integration", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: testProducts as any,
+        collection: {
+          query: { page: 1, search: "", sort: "date-desc" },
+          meta: { page: 1, limit: 50, total: testProducts.length, totalPages: 1 },
+          stats: null, loading: false, error: null, setQuery: () => {}, reload: async () => {},
+        },
         onOpenNewProductModal: () => {},
-        onEditProduct: () => {},
         onDeleteProduct: () => {},
       })
     );
 
-    expect(html).toContain("4 options");
-    expect(html).toContain("None");
+    expect(html).toContain("4 variants");
+    expect(html).toContain("Expand variants for");
   });
 
   it("calculates product stock accurately from various schema fields", () => {

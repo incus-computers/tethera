@@ -53,7 +53,7 @@ export class CheckoutRepository extends BaseRepository<RequestRow> {
         await reservations.create({ order_id: result.order.id, product_id:s.productId, variant_id:s.variantId, store_id:"00000000-0000-0000-0000-000000000001", quantity:s.quantity, status:"reserved", expires_at:new Date(Date.now()+900000).toISOString() });
       }
       if (pricing.promotion) {
-        const fresh = await db.promotions.validatePromotion(pricing.promotion.code,{subtotal:pricing.subtotal,shippingFee:pricing.shippingFee,items:pricing.eligibleItems,customerId:owner});
+        const fresh = await db.promotions.validatePromotion(pricing.promotion.code,{subtotal:pricing.subtotal,shippingFee:pricing.deliveryFee,items:pricing.eligibleItems,customerId:owner});
         if (!fresh.valid || fresh.discountAmount !== pricing.discount) throw new CheckoutError("Promotion changed. Refresh your basket.",409);
         await reservePromotion(fresh.promotion!,result.order.id,owner,pricing.discount);
       }

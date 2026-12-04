@@ -44,7 +44,6 @@ import {
 } from "lucide-react";
 
 function ProductDetailContent() {
-  const {t}=useTranslation();
   const params = useParams();
   const searchParams = useSearchParams();
   const id = params?.id as string;
@@ -52,16 +51,11 @@ function ProductDetailContent() {
 
   const mockProduct = getProductOrPrebuiltById(id);
   const [liveProduct, setLiveProduct] = useState<any | null>(null);
-  const [selectedImage, setSelectedImage] = useState(0);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [quantity, setQuantity] = useState(1);
-  const [isBackInStockOpen, setIsBackInStockOpen] = useState(false);
-
-  const { addStandardItem, addCustomPC, openCart } = useCartStore();
-  const { isCategoryBarVisible } = useHeaderStore();
-
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let isSubscribed = true;
+    setLoading(true);
+    setLiveProduct(null);
     fetch(`/api/products/${id}`)
       .then((res) => res.json())
       .then((data) => {
@@ -69,7 +63,8 @@ function ProductDetailContent() {
           setLiveProduct(data.product);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (isSubscribed) setLoading(false); });
     return () => {
       isSubscribed = false;
     };
@@ -110,6 +105,39 @@ function ProductDetailContent() {
       variations: liveProduct.variations || mockAny.variations || [],
     };
   }, [mockProduct, liveProduct]);
+
+  if (!product && loading) return <div role="status" className="mx-auto max-w-4xl px-4 py-24 text-center">Loading product...</div>;
+
+  if (!product) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-24 text-center">
+        <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-100">Product Not Found</h1>
+        <p className="text-sm text-slate-500 dark:text-zinc-400 mt-2">
+          The hardware component or system you requested is unavailable or has been archived.
+        </p>
+        <Link
+          href="/components"
+          className="inline-flex items-center gap-2 mt-6 px-6 py-3 min-h-[44px] bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white dark:text-white border border-transparent dark:border-zinc-700 rounded-xl text-xs font-bold transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Browse All Components</span>
+        </Link>
+      </div>
+    );
+  }
+
+  return <ProductPresentation key={id} product={product} initialVariationId={initialVariationId} />;
+}
+
+function ProductPresentation({ product, initialVariationId }: { product: any; initialVariationId: string | null }) {
+  const { t } = useTranslation();
+  const [selectedImage, setSelectedImage] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [quantity, setQuantity] = useState(1);
+  const [isBackInStockOpen, setIsBackInStockOpen] = useState(false);
+
+  const { addStandardItem, addCustomPC, openCart } = useCartStore();
+  const { isCategoryBarVisible } = useHeaderStore();
 
   const variations: ProductVariation[] = useMemo(() => {
     return product?.variations || [];
@@ -174,24 +202,6 @@ function ProductDetailContent() {
     }
   };
 
-  if (!product) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 py-24 text-center">
-        <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-100">Product Not Found</h1>
-        <p className="text-sm text-slate-500 dark:text-zinc-400 mt-2">
-          The hardware component or system you requested is unavailable or has been archived.
-        </p>
-        <Link
-          href="/components"
-          className="inline-flex items-center gap-2 mt-6 px-6 py-3 min-h-[44px] bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white dark:text-white border border-transparent dark:border-zinc-700 rounded-xl text-xs font-bold transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Browse All Components</span>
-        </Link>
-      </div>
-    );
-  }
-
   const isComponent = Boolean(product.slot || product.pc_builder_slot);
   const customizeUrl = !isComponent ? prebuiltBuilderUrl({ id: product.id, name: product.name, builderParts: product.specs?.builderParts || product.builderParts }) : null;
   const componentItem = isComponent ? (product as ComponentItem) : null;
@@ -199,20 +209,20 @@ function ProductDetailContent() {
 
   // Pricing & Slashed-off Discount Calculation
   const retailPrice = activeVariation
-    ? Number(activeVariation.originalPrice || activeVariation.price)
+    ? Number(activeVariation.salePrice !== undefined ? activeVariation.price : activeVariation.originalPrice ?? activeVariation.price)
     : Number(product.retail_price || product.price || 0);
 
   const salePrice = activeVariation
-    ? activeVariation.originalPrice && activeVariation.originalPrice > activeVariation.price
+    ? activeVariation.salePrice ?? (activeVariation.originalPrice && activeVariation.originalPrice > activeVariation.price
       ? activeVariation.price
-      : null
+      : null)
     : product.sale_price !== null && product.sale_price !== undefined
     ? Number(product.sale_price)
     : product.salePrice !== null && product.salePrice !== undefined
     ? Number(product.salePrice)
     : null;
 
-  const hasDiscount = salePrice !== null && salePrice > 0 && salePrice < retailPrice;
+  const hasDiscount = salePrice !== null && salePrice >= (activeVariation ? 0 : 1) && salePrice < retailPrice;
   const activePrice = hasDiscount ? salePrice! : retailPrice;
   const discountPercent = hasDiscount ? Math.round(((retailPrice - activePrice) / retailPrice) * 100) : 0;
 
@@ -418,7 +428,7 @@ function ProductDetailContent() {
         <div className="md:col-span-1 lg:col-span-4 lg:col-start-1 lg:row-start-1 space-y-4 min-w-0">
           <div
             onClick={() => setIsFullscreen(true)}
-            className="group relative rounded-2xl border border-slate-200 dark:border-zinc-700 w-full aspect-4/3 sm:aspect-square md:aspect-4/3 lg:aspect-square min-h-[340px] sm:min-h-[400px] shadow-xs overflow-hidden cursor-zoom-in bg-slate-900"
+            className="group relative rounded-2xl border border-slate-200 dark:border-zinc-700 w-full aspect-4/3 sm:aspect-square md:aspect-4/3 lg:aspect-square min-h-[340px] sm:min-h-[400px] shadow-xs overflow-hidden cursor-zoom-in bg-slate-100 dark:bg-slate-900"
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
@@ -925,29 +935,29 @@ function ProductDetailContent() {
               </div>
 
               {/* Hardware Guarantee Card */}
-              <div className="p-5 bg-zinc-900 rounded-2xl text-white shadow-md space-y-4 border border-zinc-800">
-                <div className="flex items-center gap-2 text-emerald-400 text-xs font-black uppercase tracking-wider">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <div className="p-5 bg-white dark:bg-zinc-900 rounded-2xl text-slate-950 dark:text-white shadow-md space-y-4 border border-slate-200 dark:border-zinc-800">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-xs font-black uppercase tracking-wider">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   <span>Hardware Quality Guarantee</span>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                   All components and systems sold through Tethera are backed by serialized distributor verification, ensuring 100% genuine hardware with complete factory warranties.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-zinc-800 text-xs">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200 dark:border-zinc-800 text-xs">
+                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>Authorized Distributor Indonesian Stock</span>
                   </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>7-Day Store Immediate Replacement Policy</span>
                   </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>Verified Compatible with Tethera PC Builder</span>
                   </div>
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                     <span>{t("Collection is available after order-readiness confirmation.")}</span>
                   </div>
                 </div>
@@ -1002,7 +1012,7 @@ function ProductDetailContent() {
 
               {!isComponent &&
                 "specs" in product &&
-                Object.entries((product as any).specs).map(([k, v], idx) => (
+                Object.entries((product as any).specs).filter(([, value]) => (typeof value === "string" && value.trim()) || typeof value === "number").map(([k, v], idx) => (
                   <div
                     key={k}
                     className={`grid grid-cols-3 py-3 px-4 text-xs ${idx % 2 === 0 ? "bg-slate-50/50 dark:bg-zinc-800/40" : ""}`}
@@ -1163,19 +1173,19 @@ function ProductDetailContent() {
           role="dialog"
           aria-modal="true"
           aria-label={`${product.name} fullscreen gallery`}
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col justify-between p-4 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 bg-slate-50/95 dark:bg-black/95 backdrop-blur-md flex flex-col justify-between p-4 sm:p-6 animate-in fade-in duration-200"
           onClick={() => setIsFullscreen(false)}
         >
           {/* Top Bar with Title, Counter and Close Button */}
           <div
-            className="flex items-center justify-between text-white z-10 w-full max-w-7xl mx-auto"
+            className="flex items-center justify-between text-slate-950 dark:text-white z-10 w-full max-w-7xl mx-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
-              <span className="text-xs uppercase tracking-wider font-mono text-zinc-400">
+              <span className="text-xs uppercase tracking-wider font-mono text-slate-600 dark:text-zinc-400">
                 {selectedImage + 1} / {galleryImages.length}
               </span>
-              <span className="text-sm font-semibold text-zinc-200 hidden sm:inline truncate max-w-md">
+              <span className="text-sm font-semibold text-slate-800 dark:text-zinc-200 hidden sm:inline truncate max-w-md">
                 {product.name}
               </span>
             </div>
@@ -1183,7 +1193,7 @@ function ProductDetailContent() {
             <button
               type="button"
               onClick={() => setIsFullscreen(false)}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full bg-slate-200 hover:bg-slate-300 text-slate-950 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-500"
               aria-label="Close fullscreen"
             >
               <X className="w-5 h-5" />
@@ -1242,8 +1252,8 @@ function ProductDetailContent() {
                   onClick={() => setSelectedImage(idx)}
                   className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 transition-all shrink-0 p-0.5 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center ${
                     selectedImage === idx
-                      ? "border-white ring-2 ring-white/30 scale-105 bg-white/20"
-                      : "border-white/30 opacity-60 hover:opacity-100 bg-black/40"
+                      ? "border-sky-700 ring-2 ring-sky-700/25 dark:border-white dark:ring-white/30 scale-105 bg-slate-200 dark:bg-white/20"
+                      : "border-slate-300 dark:border-white/30 opacity-60 hover:opacity-100 bg-slate-100 dark:bg-black/40"
                   }`}
                   aria-label={`View fullscreen photo ${idx + 1}`}
                 >

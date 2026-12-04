@@ -1,0 +1,76 @@
+.dialog {
+  --dialog-panel: var(--admin-panel, #161921);
+  --dialog-text: var(--admin-title, #f1f5f9);
+  --dialog-muted: var(--admin-muted, #aab5c3);
+  --dialog-field: var(--admin-input, #10131a);
+  --dialog-border: var(--admin-border, #394352);
+  --dialog-hover: var(--admin-hover-surface, #242b36);
+  --dialog-focus: var(--admin-chart-line, #37baf2);
+  position: fixed;
+  inset: 0;
+  width: min(50rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--dialog-border);
+  border-radius: .85rem;
+  background: var(--dialog-panel);
+  color: var(--dialog-text);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 30%);
+  overflow: hidden;
+}
+.dialog[open] { display: flex; flex-direction: column; }
+.dialog::backdrop { background: rgb(5 9 14 / 72%); }
+.header, .footer {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex: none;
+  padding: .85rem 1.5rem;
+}
+.header { justify-content: space-between; border-bottom: 1px solid var(--dialog-border); }
+.header h2 { font-size: 1.375rem; font-weight: 600; line-height: 1.2; }
+.close { display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: var(--dialog-muted); border-radius: .45rem; }
+.close:hover { background: var(--dialog-hover); color: var(--dialog-text); }
+.form, .body { min-height: 0; }
+.form { display: flex; flex-direction: column; }
+.body { overflow-y: auto; overscroll-behavior: contain; padding: 1.25rem 1.5rem; }
+.group { display: grid; min-width: 0; gap: 1rem; }
+.group + .group { margin-top: 1.3rem; }
+.group legend { padding: 0; margin-bottom: .75rem; font-size: 1.0625rem; font-weight: 600; }
+.twoColumns, .threeColumns { display: grid; gap: 1rem; align-items: end; }
+.twoColumns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.threeColumns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.group label {
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
+  font-size: .9375rem;
+  font-weight: 550;
+  line-height: 1.35;
+}
+.group :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: .5rem .7rem;
+  font-size: 1rem;
+  font-weight: 400;
+  border: 1px solid var(--dialog-border);
+  border-radius: .4rem;
+  background: var(--dialog-field);
+  color: var(--dialog-text);
+}
+.group input::placeholder { color: var(--dialog-muted); }
+.group .code { text-transform: uppercase; }
+.dialog :is(input, select, button):focus-visible { outline: 2px solid var(--dialog-focus); outline-offset: 2px; }
+.footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--dialog-border); }
+.footer button { min-height: 44px; padding: .55rem .9rem; border: 1px solid var(--dialog-border); border-radius: .45rem; font-weight: 600; }
+.footer button:hover { background: var(--dialog-hover); }
+.footer .primary { background: #52e394; border-color: #52e394; color: #0a1b12; }
+.footer .primary:hover { background: #7becaa; border-color: #7becaa; }
+@media (max-width: 600px) {
+  .twoColumns, .threeColumns { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+  .header, .body, .footer { padding-inline: 1rem; }
+  .header h2 { font-size: 1.25rem; }
+}

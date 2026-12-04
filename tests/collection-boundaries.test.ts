@@ -5,6 +5,9 @@ import { readOrderPage, readCustomerPage, readAdminProductPage } from "@/lib/db/
 import { GET as catalogGET } from "@/app/api/products/route";
 import { GET as ordersGET } from "@/app/api/admin/orders/route";
 import { GET as accountGET } from "@/app/api/account/orders/route";
+import { GET as trackingGET } from "@/app/api/orders/track/route";
+import { generateGuestTrackingToken } from "@/lib/utils/orderTracking";
+import { BaseRepository, type OrderItem } from "@/lib/db";
 import { fixtureCookie } from "./support/session";
 
 beforeEach(() => { process.env.APP_ENV = "demo"; });
@@ -28,6 +31,40 @@ describe("bounded collection HTTP and transport contract", () => {
     const data = await result.json();
     expect(data.orders.every((o: any) => o.customer_id !== "cust-002")).toBe(true);
     expect(data.pagination.limit).toBe(1);
+  });
+  it("returns shopper delivery details without courier payloads or internal item metadata", async () => {
+    const owner = "cust-001";
+    const orderNumber = "ORD-PUBLIC-PROJECTION";
+    const { order, items } = await db.orders.createOrderWithItems({
+      order_number: orderNumber, customer_id: owner, customer_name: "Fixture Buyer", customer_email: "alex.gamer@example.com",
+      customer_phone: "081234567890", fulfillment_type: "delivery", status: "on_delivery", subtotal: 1000, total: 1000,
+      shipping_address: { street: "Public street", subdistrict: "Fixture", city: "Jakarta", province: "DKI Jakarta", postalCode: "10730", country: "Indonesia", route_internal: "private" } as any,
+      courier_info: { provider: "biteship", service_name: "Regular", tracking_id: "TRACK-001", quote_origin: { warehouse: "private" },
+        status_history: [{ status: "in_transit", updated_at: "2026-11-19T10:00:00Z", note: "private courier note", raw: { supplier: "private" } }] } as any,
+      notes: "private internal order note",
+    }, [{ product_id: "cpu-1", quantity: 1, unit_price: 1000, product_title_snapshot: "Recorded CPU", checkout_metadata: { private: "private internal line detail" }, unit_cost_snapshot: 800 }]);
+    try {
+      const response = await accountGET(new NextRequest("http://localhost:3000/api/account/orders?search=" + orderNumber, {
+        headers: { cookie: fixtureCookie("alex.gamer@example.com") },
+      }));
+      expect(response.status).toBe(200);
+      const summary = (await response.json()).orders[0];
+      expect(summary).toMatchObject({ order_number: orderNumber, shipping_address: { street: "Public street" },
+        courier_info: { service_name: "Regular", tracking_id: "TRACK-001" }, items: [{ product_title_snapshot: "Recorded CPU" }] });
+      expect(summary.shipping_address).not.toHaveProperty("route_internal");
+      expect(summary.courier_info).not.toHaveProperty("quote_origin");
+      expect(summary.items[0]).not.toHaveProperty("checkout_metadata");
+      expect(summary.items[0]).not.toHaveProperty("unit_cost_snapshot");
+      expect(summary).not.toHaveProperty("notes");
+
+      const token = generateGuestTrackingToken(orderNumber, order.customer_email);
+      const tracking = await trackingGET(new NextRequest("http://localhost:3000/api/orders/track?token=" + encodeURIComponent(token)));
+      expect(tracking.status).toBe(200);
+      expect((await tracking.json()).order.courierInfo.statusHistory).toEqual([{ status: "in_transit", updated_at: "2026-11-19T10:00:00Z" }]);
+    } finally {
+      for (const item of items) await new BaseRepository<OrderItem>("order_items").delete(item.id);
+      await db.orders.delete(order.id);
+    }
   });
   it("uses one RPC per connected page and never fetches a whole table or enriches per item", async () => {
     vi.stubEnv("APP_ENV", "staging"); vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://paging-fixture.example.test");

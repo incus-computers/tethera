@@ -4,6 +4,7 @@ import { useTranslation } from "@/components/storefront/StorefrontProvider";
 import { usePagedCollection, CollectionControls } from "@/components/ui/CollectionPager";
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
+import { CustomerWarranty } from "@/components/orders/CustomerWarranty";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -23,6 +24,7 @@ import {
   ChevronRight,
   RefreshCw,
   Store,
+  ShieldCheck,
   X,
   FileText,
   Sliders,
@@ -111,13 +113,15 @@ interface EnrichedOrder {
   items: OrderItemEnriched[];
 }
 
+const accountInputClass = "w-full rounded-lg border border-slate-300 bg-slate-50 text-sm text-slate-950 placeholder-slate-500 transition-colors focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white dark:placeholder-zinc-500";
+
 export default function AccountPage() {
   const {t,formatDate}=useTranslation();
   const router = useRouter();
   const { user, isAuthenticated, logout, updateProfile, initSession } = useAuthStore();
   const { setLocation } = useLocationStore();
 
-  const [activeTab, setActiveTab] = useState<"current_orders" | "order_history" | "wishlist" | "personal_data" | "address" | "preferences">("current_orders");
+  const [activeTab, setActiveTab] = useState<"current_orders" | "order_history" | "warranty" | "wishlist" | "personal_data" | "address" | "preferences">("current_orders");
 
   // Wishlist State & Cart Store
   const [wishlistItems, setWishlistItems] = useState<any[]>([]);
@@ -220,7 +224,7 @@ export default function AccountPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab");
-      if (tabParam && ["current_orders", "order_history", "wishlist", "personal_data", "address", "preferences"].includes(tabParam)) {
+      if (tabParam && ["current_orders", "order_history", "warranty", "wishlist", "personal_data", "address", "preferences"].includes(tabParam)) {
         setActiveTab(tabParam as any);
       }
     }
@@ -350,32 +354,32 @@ export default function AccountPage() {
     switch (status) {
       case "order_received":
       case "pending_payment":
-        return { label: "Order Placed", color: "text-amber-400 bg-amber-950/40 border-amber-800/60" };
+        return { label: "Order Placed", color: "text-amber-800 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60" };
       case "payment_received":
       case "order_accepted":
-        return { label: "Payment Confirmed", color: "text-blue-400 bg-blue-950/40 border-blue-800/60" };
+        return { label: "Payment Confirmed", color: "text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/60" };
       case "finding_stock":
-        return { label: "Allocating Stock", color: "text-blue-400 bg-blue-950/40 border-blue-800/60" };
+        return { label: "Allocating Stock", color: "text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/60" };
       case "assembly_in_progress":
-        return { label: "Rig Assembly in Progress", color: "text-purple-400 bg-purple-950/40 border-purple-800/60" };
+        return { label: "Rig Assembly in Progress", color: "text-purple-700 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800/60" };
       case "testing_bench":
-        return { label: "BIOS & 24h Stress Testing", color: "text-purple-400 bg-purple-950/40 border-purple-800/60" };
+        return { label: "BIOS & 24h Stress Testing", color: "text-purple-700 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800/60" };
       case "ready_for_pickup":
-        return { label: "Ready for Store Pickup", color: "text-emerald-400 bg-emerald-950/40 border-emerald-800/60" };
+        return { label: "Ready for Store Pickup", color: "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60" };
       case "finding_courier":
-        return { label: "Dispatching Courier", color: "text-cyan-400 bg-cyan-950/40 border-cyan-800/60" };
+        return { label: "Dispatching Courier", color: "text-cyan-800 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200 dark:border-cyan-800/60" };
       case "on_delivery":
       case "shipped":
-        return { label: "Out for Delivery", color: "text-cyan-400 bg-cyan-950/40 border-cyan-800/60" };
+        return { label: "Out for Delivery", color: "text-cyan-800 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200 dark:border-cyan-800/60" };
       case "delivery_arrived":
       case "collected":
-        return { label: t("Completed"), color: "text-emerald-400 bg-emerald-950/40 border-emerald-800/60" };
+        return { label: t("Completed"), color: "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60" };
       case "cancelled":
-        return { label: t("Cancelled"), color: "text-red-400 bg-red-950/40 border-red-800/60" };
+        return { label: t("Cancelled"), color: "text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800/60" };
       case "refunded":
-        return { label: t("Refunded"), color: "text-zinc-400 bg-zinc-900 border-zinc-800" };
+        return { label: t("Refunded"), color: "text-slate-600 dark:text-zinc-400 bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800" };
       default:
-        return { label: status.replace(/_/g, " "), color: "text-zinc-300 bg-zinc-900 border-zinc-800" };
+        return { label: status.replace(/_/g, " "), color: "text-slate-700 dark:text-zinc-300 bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800" };
     }
   };
 
@@ -391,26 +395,26 @@ export default function AccountPage() {
 
   if (!isAuthenticated || !user) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-md w-full bg-zinc-900/70 border border-zinc-800 rounded-xl p-8 text-center shadow-sm">
-          <div className="w-12 h-12 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center mx-auto text-zinc-300 mb-4">
+      <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-md w-full bg-white dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 rounded-xl p-8 text-center shadow-sm">
+          <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 flex items-center justify-center mx-auto text-slate-700 dark:text-zinc-300 mb-4">
             <User className="w-6 h-6" />
           </div>
-          <h2 className="text-xl font-semibold text-white">Sign in to Incus Computers</h2>
-          <p className="text-sm text-zinc-400 mt-2 mb-6">
+          <h2 className="text-xl font-semibold text-slate-950 dark:text-white">Sign in to Incus Computers</h2>
+          <p className="text-sm text-slate-600 dark:text-zinc-400 mt-2 mb-6">
             Sign in to track your current orders, review order history, and update your personal details.
           </p>
 
           <div className="space-y-3">
             <Link
-              href="/auth"
+              href={activeTab === "warranty" ? "/auth?from=warranty" : "/auth"}
               className="block w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
             >
               Sign in or create account
             </Link>
             <Link
               href="/"
-              className="block w-full py-2 rounded-lg text-zinc-400 hover:text-zinc-200 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+              className="block w-full py-2 rounded-lg text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
             >
               Return to store
             </Link>
@@ -421,26 +425,26 @@ export default function AccountPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 py-10">
+    <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 py-10">
       <div className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16 space-y-6">
         {/* Profile Header Summary */}
-        <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-zinc-800 border border-zinc-700 text-white font-bold text-lg flex items-center justify-center">
+            <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-950 dark:text-white font-bold text-lg flex items-center justify-center">
               {user.fullName ? user.fullName.charAt(0).toUpperCase() : "U"}
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-white">{user.fullName}</h1>
-              <div className="text-xs text-zinc-400 flex flex-wrap items-center gap-2 mt-1">
+              <h1 className="text-lg font-semibold text-slate-950 dark:text-white">{user.fullName}</h1>
+              <div className="text-xs text-slate-600 dark:text-zinc-400 flex flex-wrap items-center gap-2 mt-1">
                 <span className="flex items-center gap-1">
-                  <Mail className="w-3.5 h-3.5 text-zinc-500" />
+                  <Mail className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-500" />
                   {user.email}
                 </span>
                 {user.phone && (
                   <>
                     <span>•</span>
                     <span className="flex items-center gap-1">
-                      <Phone className="w-3.5 h-3.5 text-zinc-500" />
+                      <Phone className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-500" />
                       {user.phone}
                     </span>
                   </>
@@ -455,7 +459,7 @@ export default function AccountPage() {
                 logout();
                 router.push("/auth");
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700/80 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-300 dark:border-zinc-700/80 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>{t("Sign out")}</span>
@@ -468,16 +472,16 @@ export default function AccountPage() {
           <button
             type="button"
             onClick={() => {orderPage.setQuery(q=>({...q,page:1}));setActiveTab("current_orders");}}
-            className="p-4 rounded-xl bg-zinc-900/40 hover:bg-zinc-900/70 border border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            className="p-4 rounded-xl bg-white dark:bg-zinc-900/40 hover:bg-slate-50 dark:hover:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
           >
-            <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
+            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400 font-medium">
               <span>Active Orders</span>
-              <Package className="w-4 h-4 text-emerald-400" />
+              <Package className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             </div>
-            <div className="text-2xl font-bold text-white mt-1">
+            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1">
               {orderPage.stats?.current ?? currentOrders.length}
             </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">
+            <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5">
               {currentOrders.length > 0 ? "Tracking live in progress" : "No orders pending"}
             </div>
           </button>
@@ -485,16 +489,16 @@ export default function AccountPage() {
           <button
             type="button"
             onClick={() => {orderPage.setQuery(q=>({...q,page:1}));setActiveTab("order_history");}}
-            className="p-4 rounded-xl bg-zinc-900/40 hover:bg-zinc-900/70 border border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            className="p-4 rounded-xl bg-white dark:bg-zinc-900/40 hover:bg-slate-50 dark:hover:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
           >
-            <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
+            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400 font-medium">
               <span>{t("Past Orders")}</span>
-              <FileText className="w-4 h-4 text-zinc-400" />
+              <FileText className="w-4 h-4 text-slate-600 dark:text-zinc-400" />
             </div>
-            <div className="text-2xl font-bold text-white mt-1">
+            <div className="text-2xl font-bold text-slate-950 dark:text-white mt-1">
               {orderPage.stats?.past ?? pastOrders.length}
             </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">
+            <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5">
               Completed and fulfilled
             </div>
           </button>
@@ -502,32 +506,32 @@ export default function AccountPage() {
           <button
             type="button"
             onClick={() => setActiveTab("address")}
-            className="p-4 rounded-xl bg-zinc-900/40 hover:bg-zinc-900/70 border border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            className="p-4 rounded-xl bg-white dark:bg-zinc-900/40 hover:bg-slate-50 dark:hover:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
           >
-            <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
+            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400 font-medium">
               <span>{t("Delivery Address")}</span>
-              <MapPin className="w-4 h-4 text-cyan-400" />
+              <MapPin className="w-4 h-4 text-cyan-800 dark:text-cyan-400" />
             </div>
-            <div className="text-sm font-semibold text-white mt-1 truncate">
+            <div className="text-sm font-semibold text-slate-950 dark:text-white mt-1 truncate">
               {user.address?.street ? `${user.address.street}` : "No address saved"}
             </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5 truncate">
+            <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5 truncate">
               {user.address?.city ? `${user.address.city}, ${user.address.postalCode}` : "Add an address for fast checkout"}
             </div>
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-1 border-b border-zinc-800 overflow-x-auto scrollbar-none pb-1">
+        <div className="flex items-center gap-1 border-b border-slate-200 dark:border-zinc-800 overflow-x-auto scrollbar-none pb-1">
           <button
             onClick={() => {orderPage.setQuery(q=>({...q,page:1}));setActiveTab("current_orders");}}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "current_orders"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <Package className="w-3.5 h-3.5 text-emerald-400" />
+            <Package className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
             <span>{t("Current orders")}</span>
             {currentOrders.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500 text-zinc-950 font-bold">
@@ -540,26 +544,38 @@ export default function AccountPage() {
             onClick={() => {orderPage.setQuery(q=>({...q,page:1}));setActiveTab("order_history");}}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "order_history"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <Clock className="w-3.5 h-3.5 text-zinc-400" />
+            <Clock className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
             <span>{t("Order history")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("warranty")}
+            aria-pressed={activeTab === "warranty"}
+            className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+              activeTab === "warranty" ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold" : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+            <span>Warranty</span>
           </button>
 
           <button
             onClick={() => setActiveTab("wishlist")}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "wishlist"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <Heart className="w-3.5 h-3.5 text-rose-400" />
+            <Heart className="w-3.5 h-3.5 text-rose-700 dark:text-rose-400" />
             <span>Saved Wishlist</span>
             {wishlistItems.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-500 text-white font-bold">
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-600 dark:bg-rose-500 text-white font-bold">
                 {wishlistItems.length}
               </span>
             )}
@@ -569,11 +585,11 @@ export default function AccountPage() {
             onClick={() => setActiveTab("personal_data")}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "personal_data"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <User className="w-3.5 h-3.5 text-zinc-400" />
+            <User className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
             <span>Personal details</span>
           </button>
 
@@ -581,11 +597,11 @@ export default function AccountPage() {
             onClick={() => setActiveTab("address")}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "address"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <MapPin className="w-3.5 h-3.5 text-zinc-400" />
+            <MapPin className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
             <span>{t("Shipping address")}</span>
           </button>
 
@@ -593,11 +609,11 @@ export default function AccountPage() {
             onClick={() => setActiveTab("preferences")}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               activeTab === "preferences"
-                ? "bg-zinc-800 text-white font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
             }`}
           >
-            <Sliders className="w-3.5 h-3.5 text-zinc-400" />
+            <Sliders className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
             <span>{t("Preferences")}</span>
           </button>
 
@@ -605,7 +621,7 @@ export default function AccountPage() {
             type="button"
             onClick={fetchOrders}
             title="Refresh Orders"
-            className="ml-auto p-2 text-zinc-400 hover:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-lg"
+            className="ml-auto p-2 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-lg"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoadingOrders ? "animate-spin" : ""}`} />
           </button>
@@ -615,33 +631,34 @@ export default function AccountPage() {
         {/* TAB 1: CURRENT ORDERS (LIVE TRACKING) */}
         {/* ========================================================================= */}
         {(activeTab === "current_orders" || activeTab === "order_history") && <CollectionControls meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
+        {activeTab === "warranty" && <CustomerWarranty key={user.id} />}
         {activeTab === "current_orders" && (
           <div className="space-y-4">
             {isLoadingOrders && orders.length === 0 && (
-              <div className="p-8 text-center bg-zinc-900/40 border border-zinc-800 rounded-xl">
-                <RefreshCw className="w-5 h-5 text-emerald-400 animate-spin mx-auto mb-2" />
-                <p className="text-xs text-zinc-400">Loading your current orders...</p>
+              <div className="p-8 text-center bg-white dark:bg-zinc-900/40 border border-slate-200 dark:border-zinc-800 rounded-xl">
+                <RefreshCw className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin mx-auto mb-2" />
+                <p className="text-xs text-slate-600 dark:text-zinc-400">Loading your current orders...</p>
               </div>
             )}
 
             {ordersError && (
-              <div className="p-3.5 rounded-lg bg-red-950/40 border border-red-800/60 text-red-200 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-red-800 dark:text-red-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0" />
                 <span>{t(ordersError)}</span>
               </div>
             )}
 
             {!isLoadingOrders && currentOrders.length === 0 && (
-              <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-10 text-center">
-                <Package className="w-10 h-10 text-zinc-600 mx-auto mb-3" />
-                <h3 className="text-sm font-semibold text-white">No active orders</h3>
-                <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
+              <div className="bg-white dark:bg-zinc-900/40 border border-slate-200 dark:border-zinc-800 rounded-xl p-10 text-center">
+                <Package className="w-10 h-10 text-slate-500 dark:text-zinc-600 mx-auto mb-3" />
+                <h3 className="text-sm font-semibold text-slate-950 dark:text-white">No active orders</h3>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1 max-w-sm mx-auto">
                   You do not have any orders in transit or awaiting pickup right now.
                 </p>
                 <div className="mt-5 flex justify-center gap-3">
                   <Link
                     href="/components"
-                    className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium transition-colors"
+                    className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-950 dark:text-white text-xs font-medium transition-colors"
                   >
                     Browse components
                   </Link>
@@ -667,29 +684,29 @@ export default function AccountPage() {
               return (
                 <div
                   key={order.id}
-                  className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 space-y-4 hover:border-zinc-700 transition-colors"
+                  className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-5 space-y-4 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
                 >
                   {/* Order Top Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-zinc-800/80 pb-3.5">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-white tracking-tight">
+                        <span className="text-sm font-bold text-slate-950 dark:text-white tracking-tight">
                           {order.order_number}
                         </span>
                         <span className={`px-2 py-0.5 rounded text-[11px] font-medium border ${statusInfo.color}`}>
                           {statusInfo.label}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                      <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                         Placed on {formatDate(order.created_at)}
                       </p>
                     </div>
 
                     <div className="text-right">
-                      <div className="text-sm font-bold text-white">
+                      <div className="text-sm font-bold text-slate-950 dark:text-white">
                         {formatRupiah(order.total)}
                       </div>
-                      <div className="text-[11px] text-zinc-400">
+                      <div className="text-[11px] text-slate-600 dark:text-zinc-400">
                         {isDelivery ? "Courier delivery" : "Store Click & Collect"}
                       </div>
                     </div>
@@ -710,7 +727,7 @@ export default function AccountPage() {
                                     ? "bg-transparent"
                                     : idx <= currentStep
                                     ? "bg-emerald-500"
-                                    : "bg-zinc-800"
+                                    : "bg-slate-100 dark:bg-zinc-800"
                                 }`}
                               />
                               <div
@@ -719,7 +736,7 @@ export default function AccountPage() {
                                     ? "bg-emerald-500 text-zinc-950"
                                     : isCurrent
                                     ? "bg-emerald-400 text-zinc-950 ring-4 ring-emerald-500/20"
-                                    : "bg-zinc-800 text-zinc-500"
+                                    : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-500"
                                 }`}
                               >
                                 {isDone ? "✓" : idx + 1}
@@ -730,17 +747,17 @@ export default function AccountPage() {
                                     ? "bg-transparent"
                                     : idx < currentStep
                                     ? "bg-emerald-500"
-                                    : "bg-zinc-800"
+                                    : "bg-slate-100 dark:bg-zinc-800"
                                 }`}
                               />
                             </div>
                             <p
                               className={`text-[11px] leading-tight ${
                                 isCurrent
-                                  ? "text-white font-semibold"
+                                  ? "text-slate-950 dark:text-white font-semibold"
                                   : isDone
-                                  ? "text-zinc-300"
-                                  : "text-zinc-600"
+                                  ? "text-slate-700 dark:text-zinc-300"
+                                  : "text-slate-500 dark:text-zinc-600"
                               }`}
                             >
                               {stepName}
@@ -753,22 +770,22 @@ export default function AccountPage() {
 
                   {/* Fulfillment Specific Card: Courier or Pickup PIN */}
                   {isDelivery ? (
-                    <div className="bg-zinc-950/60 border border-zinc-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="bg-slate-50 dark:bg-zinc-950/60 border border-slate-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="flex items-start gap-2.5">
-                        <Truck className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                        <Truck className="w-4 h-4 text-cyan-800 dark:text-cyan-400 shrink-0 mt-0.5" />
                         <div>
-                          <div className="font-medium text-zinc-200">
+                          <div className="font-medium text-slate-800 dark:text-zinc-200">
                             {order.courier_info?.service_name || "Express Courier"}
                           </div>
-                          <div className="text-[11px] text-zinc-400 mt-0.5">
+                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                             {order.courier_info?.tracking_id ? (
-                              <span>Tracking ID: <span className="font-mono text-zinc-300">{order.courier_info.tracking_id}</span></span>
+                              <span>Tracking ID: <span className="font-mono text-slate-700 dark:text-zinc-300">{order.courier_info.tracking_id}</span></span>
                             ) : (
                               <span>Driver dispatching from fulfillment hub</span>
                             )}
                           </div>
                           {order.shipping_address?.street && (
-                            <div className="text-[11px] text-zinc-500 mt-0.5">
+                            <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5">
                               Destination: {order.shipping_address.street}, {order.shipping_address.subdistrict}
                             </div>
                           )}
@@ -777,32 +794,32 @@ export default function AccountPage() {
 
                       {order.courier_info?.estimated_arrival && (
                         <div className="text-right">
-                          <span className="text-[10px] text-zinc-500 uppercase tracking-wider block">Estimated</span>
-                          <span className="text-xs font-semibold text-emerald-400">{order.courier_info.estimated_arrival}</span>
+                          <span className="text-[10px] text-slate-600 dark:text-zinc-500 uppercase tracking-wider block">Estimated</span>
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{order.courier_info.estimated_arrival}</span>
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="bg-zinc-950/60 border border-zinc-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="bg-slate-50 dark:bg-zinc-950/60 border border-slate-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="flex items-start gap-2.5">
-                        <Store className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                        <Store className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                         <div>
-                          <div className="font-medium text-zinc-200">
+                          <div className="font-medium text-slate-800 dark:text-zinc-200">
                             Flagship Experience Center
                           </div>
-                          <div className="text-[11px] text-zinc-400 mt-0.5">
+                          <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                             Mangga Dua Mall Lt. 3 No. 36, Jakarta Pusat
                           </div>
-                          <div className="text-[11px] text-zinc-500 mt-0.5">
+                          <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5">
                             Ready in 60 minutes for collected pickup
                           </div>
                         </div>
                       </div>
 
                       {order.pickup_code && (
-                        <div className="text-right bg-zinc-900 border border-zinc-700/80 px-3 py-1.5 rounded-lg">
-                          <span className="text-[10px] text-zinc-400 uppercase tracking-wider block">Pickup PIN</span>
-                          <span className="text-sm font-mono font-bold text-emerald-400 tracking-wider">
+                        <div className="text-right bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700/80 px-3 py-1.5 rounded-lg">
+                          <span className="text-[10px] text-slate-600 dark:text-zinc-400 uppercase tracking-wider block">Pickup PIN</span>
+                          <span className="text-sm font-mono font-bold text-emerald-700 dark:text-emerald-400 tracking-wider">
                             {order.pickup_code}
                           </span>
                         </div>
@@ -812,32 +829,32 @@ export default function AccountPage() {
 
                   {/* Items Preview */}
                   <div className="space-y-2 pt-1">
-                    <div className="text-[11px] font-medium text-zinc-400">
+                    <div className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
                       Items in this order ({order.items.length}):
                     </div>
                     <div className="space-y-1.5">
                       {order.items.slice(0, 3).map((item) => (
                         <div
                           key={item.id}
-                          className="flex items-center justify-between text-xs py-1 border-b border-zinc-800/40 last:border-none"
+                          className="flex items-center justify-between text-xs py-1 border-b border-slate-200 dark:border-zinc-800/40 last:border-none"
                         >
                           <div className="flex items-center gap-2 truncate pr-2">
-                            <span className="text-zinc-500 font-mono text-[11px]">
+                            <span className="text-slate-600 dark:text-zinc-500 font-mono text-[11px]">
                               {item.quantity}x
                             </span>
-                            <span className="text-zinc-200 truncate">
+                            <span className="text-slate-800 dark:text-zinc-200 truncate">
                               {item.is_custom_build
                                 ? (item.customBuild?.build_name || "Custom Rig Configuration")
                                 : (item.product?.name || "Hardware Component")}
                             </span>
                           </div>
-                          <span className="text-zinc-400 whitespace-nowrap">
+                          <span className="text-slate-600 dark:text-zinc-400 whitespace-nowrap">
                             {formatRupiah(item.unit_price * item.quantity)}
                           </span>
                         </div>
                       ))}
                       {order.items.length > 3 && (
-                        <p className="text-[11px] text-zinc-500 pt-0.5">
+                        <p className="text-[11px] text-slate-600 dark:text-zinc-500 pt-0.5">
                           + {order.items.length - 3} more item(s)
                         </p>
                       )}
@@ -849,7 +866,7 @@ export default function AccountPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedOrder(order)}
-                      className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>View order details</span>
@@ -867,10 +884,10 @@ export default function AccountPage() {
         {activeTab === "order_history" && (
           <div className="space-y-4">
             {pastOrders.length === 0 ? (
-              <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-10 text-center">
-                <Clock className="w-10 h-10 text-zinc-600 mx-auto mb-3" />
-                <h3 className="text-sm font-semibold text-white">No previous orders</h3>
-                <p className="text-xs text-zinc-400 mt-1">
+              <div className="bg-white dark:bg-zinc-900/40 border border-slate-200 dark:border-zinc-800 rounded-xl p-10 text-center">
+                <Clock className="w-10 h-10 text-slate-500 dark:text-zinc-600 mx-auto mb-3" />
+                <h3 className="text-sm font-semibold text-slate-950 dark:text-white">No previous orders</h3>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1">
                   Once your current orders are fulfilled or completed, they will appear here.
                 </p>
               </div>
@@ -881,28 +898,28 @@ export default function AccountPage() {
                   return (
                     <div
                       key={order.id}
-                      className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 hover:border-zinc-700 transition-colors"
+                      className="bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
                     >
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-white">
+                          <span className="text-sm font-bold text-slate-950 dark:text-white">
                             {order.order_number}
                           </span>
                           <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${statusInfo.color}`}>
                             {statusInfo.label}
                           </span>
                         </div>
-                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                        <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                           {formatDate(order.created_at)} • {order.items.length} item(s) • {order.fulfillment_type === "delivery" ? t("Courier") : "Store Pickup"}
                         </p>
                       </div>
 
                       <div className="flex items-center gap-4">
                         <div className="text-right">
-                          <div className="text-sm font-bold text-white">
+                          <div className="text-sm font-bold text-slate-950 dark:text-white">
                             {formatRupiah(order.total)}
                           </div>
-                          <div className="text-[11px] text-zinc-500">
+                          <div className="text-[11px] text-slate-600 dark:text-zinc-500">
                             {order.payment_method || "Paid"}
                           </div>
                         </div>
@@ -910,7 +927,7 @@ export default function AccountPage() {
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(order)}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                         >
                           {t("Details")}</button>
                       </div>
@@ -927,11 +944,11 @@ export default function AccountPage() {
         {/* ========================================================================= */}
         {activeTab === "wishlist" && (
           <div className="space-y-4">
-            <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+            <div className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
                 <div>
-                  <h2 className="text-base font-semibold text-white">Saved Hardware Wishlist</h2>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <h2 className="text-base font-semibold text-slate-950 dark:text-white">Saved Hardware Wishlist</h2>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
                     Hardware items and components saved for future upgrades or custom PC builds.
                   </p>
                 </div>
@@ -939,7 +956,7 @@ export default function AccountPage() {
                   type="button"
                   onClick={loadWishlist}
                   disabled={isLoadingWishlist}
-                  className="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-300 font-medium flex items-center gap-1.5 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-xs text-slate-700 dark:text-zinc-300 font-medium flex items-center gap-1.5 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isLoadingWishlist ? "animate-spin" : ""}`} />
                   <span>{t("Refresh")}</span>
@@ -947,13 +964,13 @@ export default function AccountPage() {
               </div>
 
               {isLoadingWishlist && wishlistItems.length === 0 && (
-                <div className="p-8 text-center text-xs text-zinc-400">
+                <div className="p-8 text-center text-xs text-slate-600 dark:text-zinc-400">
                   Loading your saved hardware wishlist...
                 </div>
               )}
 
               {wishlistError && (
-                <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-900/60 text-xs text-rose-300 flex items-center gap-2">
+                <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-800 dark:text-rose-300 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{wishlistError}</span>
                 </div>
@@ -961,17 +978,17 @@ export default function AccountPage() {
 
               {!isLoadingWishlist && wishlistItems.length === 0 && (
                 <div className="text-center py-12 space-y-3">
-                  <div className="w-12 h-12 mx-auto rounded-full bg-zinc-800/80 flex items-center justify-center text-zinc-500">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-slate-100 dark:bg-zinc-800/80 flex items-center justify-center text-slate-600 dark:text-zinc-500">
                     <Heart className="w-6 h-6" />
                   </div>
-                  <h3 className="text-sm font-semibold text-white">{t("Your wishlist is empty")}</h3>
-                  <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                  <h3 className="text-sm font-semibold text-slate-950 dark:text-white">{t("Your wishlist is empty")}</h3>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 max-w-sm mx-auto">
                     Browse components, GPUs, and prebuilt PCs, and click the heart icon to save items here.
                   </p>
                   <div className="pt-2">
                     <Link
                       href="/components"
-                      className="inline-flex items-center min-h-[44px] px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400"
+                      className="inline-flex items-center min-h-[44px] px-4 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400"
                     >
                       Explore Components
                     </Link>
@@ -980,7 +997,7 @@ export default function AccountPage() {
               )}
 
               {!isLoadingWishlist && wishlistItems.length > 0 && (
-                <div className="divide-y divide-zinc-800">
+                <div className="divide-y divide-slate-200 dark:divide-zinc-800">
                   {wishlistItems.map((item) => {
                     const prod = item.product;
                     if (!prod) return null;
@@ -993,7 +1010,7 @@ export default function AccountPage() {
                         className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                       >
                         <div className="flex items-center gap-4 min-w-0">
-                          <div className="w-16 h-16 rounded-lg bg-zinc-800 border border-zinc-700/80 overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="w-16 h-16 rounded-lg bg-slate-100 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700/80 overflow-hidden shrink-0 flex items-center justify-center">
                             <img
                               src={prod.images?.[0] || prod.image || "/images/placeholder.png"}
                               alt={prod.name}
@@ -1004,25 +1021,25 @@ export default function AccountPage() {
                           <div className="min-w-0 space-y-1">
                             <Link
                               href={`/products/${prod.id}`}
-                              className="text-sm font-semibold text-white hover:text-emerald-400 transition-colors line-clamp-1 block"
+                              className="text-sm font-semibold text-slate-950 dark:text-white hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors line-clamp-1 block"
                             >
                               {prod.name}
                             </Link>
 
                             <div className="flex items-center gap-3 text-xs">
-                              <span className="font-bold text-zinc-100">
+                              <span className="font-bold text-slate-900 dark:text-zinc-100">
                                 {formatRupiah(currentPrice)}
                               </span>
                               {prod.sale_price && prod.sale_price < prod.price && (
-                                <span className="line-through text-zinc-500 font-mono">
+                                <span className="line-through text-slate-600 dark:text-zinc-500 font-mono">
                                   {formatRupiah(prod.price)}
                                 </span>
                               )}
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                                   inStock
-                                    ? "bg-emerald-950/60 text-emerald-400 border border-emerald-900/60"
-                                    : "bg-rose-950/60 text-rose-400 border border-rose-900/60"
+                                    ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60"
+                                    : "bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60"
                                 }`}
                               >
                                 {inStock ? t("In Stock") : t("Out of Stock")}
@@ -1045,7 +1062,7 @@ export default function AccountPage() {
                           <button
                             type="button"
                             onClick={() => handleRemoveWishlist(item.product_id)}
-                            className="min-h-[44px] min-w-[44px] p-2.5 rounded-lg border border-zinc-700/80 hover:border-rose-900/60 text-zinc-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500"
+                            className="min-h-[44px] min-w-[44px] p-2.5 rounded-lg border border-slate-300 dark:border-zinc-700/80 hover:border-rose-200 dark:hover:border-rose-900/60 text-slate-600 dark:text-zinc-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-rose-500"
                             aria-label={`Remove ${prod.name} from wishlist`}
                             title={t("Remove from wishlist")}
                           >
@@ -1065,10 +1082,10 @@ export default function AccountPage() {
         {/* TAB 3: PERSONAL DETAILS */}
         {/* ========================================================================= */}
         {activeTab === "personal_data" && (
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-base font-semibold text-white">{t("Personal Information")}</h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
+              <h2 className="text-base font-semibold text-slate-950 dark:text-white">{t("Personal Information")}</h2>
+              <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
                 Update your contact details for order notifications and receipts.
               </p>
             </div>
@@ -1076,63 +1093,63 @@ export default function AccountPage() {
             {personalSaveNotice && (
               <div
                 role="status"
-                className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-200 text-xs flex items-center gap-2"
+                className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span>{personalSaveNotice}</span>
               </div>
             )}
 
             <form onSubmit={handleSavePersonal} className="space-y-4 max-w-lg">
               <div>
-                <label htmlFor="account-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label htmlFor="account-name" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   {t("Full name")}</label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-4 h-4 text-slate-600 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="account-name"
                     type="text"
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} pl-10 pr-3.5 py-2.5`}
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="account-email" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label htmlFor="account-email" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   {t("Email address")}</label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Mail className="w-4 h-4 text-slate-600 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="account-email"
                     type="email"
                     disabled
                     value={user.email}
-                    className="w-full bg-zinc-900/50 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-zinc-400 cursor-not-allowed"
+                    className="w-full bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-slate-600 dark:text-zinc-400 cursor-not-allowed"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-zinc-500">
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-zinc-500">
                   Email address serves as your sign-in identifier and cannot be edited directly.
                 </p>
               </div>
 
               <div>
-                <label htmlFor="account-phone" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label htmlFor="account-phone" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   {t("Phone number")}</label>
                 <div className="relative">
-                  <Phone className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Phone className="w-4 h-4 text-slate-600 dark:text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="account-phone"
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+62 812-3456-7890"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} pl-10 pr-3.5 py-2.5`}
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-zinc-500">
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-zinc-500">
                   Used by couriers for live delivery coordination.
                 </p>
               </div>
@@ -1154,11 +1171,11 @@ export default function AccountPage() {
         {/* TAB 4: SHIPPING ADDRESS BOOK */}
         {/* ========================================================================= */}
         {activeTab === "address" && (
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">Default Shipping Address</h2>
-                <p className="text-xs text-zinc-400 mt-0.5">
+                <h2 className="text-base font-semibold text-slate-950 dark:text-white">Default Shipping Address</h2>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
                   Saved address for instant courier checkout (JNE, SiCepat, Gojek, Grab).
                 </p>
               </div>
@@ -1166,9 +1183,9 @@ export default function AccountPage() {
               <button
                 type="button"
                 onClick={handlePushAddressToCourier}
-                className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
               >
-                <Truck className="w-3.5 h-3.5 text-cyan-400" />
+                <Truck className="w-3.5 h-3.5 text-cyan-800 dark:text-cyan-400" />
                 <span>Load into delivery selector</span>
               </button>
             </div>
@@ -1176,16 +1193,16 @@ export default function AccountPage() {
             {addressSaveNotice && (
               <div
                 role="status"
-                className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-200 text-xs flex items-center gap-2"
+                className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span>{addressSaveNotice}</span>
               </div>
             )}
 
             <form onSubmit={handleSaveAddress} className="space-y-4 max-w-xl">
               <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   {t("Address label")}</label>
                 <div className="flex gap-2">
                   {(["Home", "Office", "Workshop", "Other"] as const).map((lbl) => (
@@ -1195,8 +1212,8 @@ export default function AccountPage() {
                       onClick={() => setAddressLabel(lbl)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
                         addressLabel === lbl
-                          ? "bg-zinc-800 border-zinc-600 text-white font-semibold"
-                          : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                          ? "bg-slate-100 dark:bg-zinc-800 border-slate-400 dark:border-zinc-600 text-slate-950 dark:text-white font-semibold"
+                          : "bg-slate-50 dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
                       }`}
                     >
                       {lbl}
@@ -1206,7 +1223,7 @@ export default function AccountPage() {
               </div>
 
               <div>
-                <label htmlFor="address-street" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label htmlFor="address-street" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   {t("Street address")}</label>
                 <input
                   id="address-street"
@@ -1215,13 +1232,13 @@ export default function AccountPage() {
                   value={street}
                   onChange={(e) => setStreet(e.target.value)}
                   placeholder="Jl. Mangga Dua Raya No. 42"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                  className={`${accountInputClass} px-3.5 py-2.5`}
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="address-unit" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label htmlFor="address-unit" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                     Unit / Suite / Floor (Optional)
                   </label>
                   <input
@@ -1230,12 +1247,12 @@ export default function AccountPage() {
                     value={unit}
                     onChange={(e) => setUnit(e.target.value)}
                     placeholder="Floor 2, Apt 12B"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} px-3.5 py-2.5`}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="address-subdistrict" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label htmlFor="address-subdistrict" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                     Subdistrict (Kecamatan / Kelurahan)
                   </label>
                   <input
@@ -1245,14 +1262,14 @@ export default function AccountPage() {
                     value={subdistrict}
                     onChange={(e) => setSubdistrict(e.target.value)}
                     placeholder="Sawah Besar"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} px-3.5 py-2.5`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label htmlFor="address-city" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label htmlFor="address-city" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                     {t("City")}</label>
                   <input
                     id="address-city"
@@ -1261,12 +1278,12 @@ export default function AccountPage() {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Jakarta Pusat"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} px-3.5 py-2.5`}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="address-province" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label htmlFor="address-province" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                     {t("Province")}</label>
                   <input
                     id="address-province"
@@ -1275,12 +1292,12 @@ export default function AccountPage() {
                     value={province}
                     onChange={(e) => setProvince(e.target.value)}
                     placeholder="DKI Jakarta"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} px-3.5 py-2.5`}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="address-postal" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  <label htmlFor="address-postal" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                     {t("Postal code")}</label>
                   <input
                     id="address-postal"
@@ -1289,13 +1306,13 @@ export default function AccountPage() {
                     value={postalCode}
                     onChange={(e) => setPostalCode(e.target.value)}
                     placeholder="10730"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                    className={`${accountInputClass} px-3.5 py-2.5`}
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="address-notes" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                <label htmlFor="address-notes" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
                   Courier delivery notes (Optional)
                 </label>
                 <textarea
@@ -1304,7 +1321,7 @@ export default function AccountPage() {
                   value={deliveryNotes}
                   onChange={(e) => setDeliveryNotes(e.target.value)}
                   placeholder="Ring lobby intercom, leave with reception if away"
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                  className="w-full bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-slate-950 dark:text-white placeholder-slate-500 dark:placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                 />
               </div>
 
@@ -1325,10 +1342,10 @@ export default function AccountPage() {
         {/* TAB 5: PREFERENCES */}
         {/* ========================================================================= */}
         {activeTab === "preferences" && (
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-base font-semibold text-white">Email & Notification Preferences</h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
+              <h2 className="text-base font-semibold text-slate-950 dark:text-white">Email & Notification Preferences</h2>
+              <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
                 Choose the hardware announcements, restock alerts, and rig guides you wish to receive.
               </p>
             </div>
@@ -1336,18 +1353,18 @@ export default function AccountPage() {
             {prefSaveNotice && (
               <div
                 role="status"
-                className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-200 text-xs flex items-center gap-2"
+                className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span>{prefSaveNotice}</span>
               </div>
             )}
 
-            <div className="p-4 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-4">
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-zinc-950/60 border border-slate-200 dark:border-zinc-800 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-medium text-white">Hardware Release & Drop Alerts</h3>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <h3 className="text-sm font-medium text-slate-950 dark:text-white">Hardware Release & Drop Alerts</h3>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
                     Receive email notifications about factory-sealed GPU drops and limited component batches.
                   </p>
                 </div>
@@ -1355,7 +1372,7 @@ export default function AccountPage() {
                   type="button"
                   onClick={() => handleSavePreferences(!marketingOptIn)}
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                    marketingOptIn ? "bg-emerald-500" : "bg-zinc-700"
+                    marketingOptIn ? "bg-emerald-500" : "bg-slate-400 dark:bg-zinc-700"
                   }`}
                 >
                   <span
@@ -1376,38 +1393,38 @@ export default function AccountPage() {
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-slate-950/40 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <div className="bg-zinc-900 border border-zinc-800 rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-xl text-zinc-100">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-xl text-slate-900 dark:text-zinc-100">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-800 pb-3">
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 className="text-base font-bold text-slate-950 dark:text-white">
                     {selectedOrder.order_number}
                   </h3>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-slate-600 dark:text-zinc-400">
                     Placed on {formatDate(selectedOrder.created_at)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
-                  className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                  className="p-1 rounded-lg text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
               {/* Status and Fulfillment Banner */}
-              <div className="bg-zinc-950 p-3.5 rounded-lg border border-zinc-800 flex items-center justify-between text-xs">
+              <div className="bg-slate-50 dark:bg-zinc-950 p-3.5 rounded-lg border border-slate-200 dark:border-zinc-800 flex items-center justify-between text-xs">
                 <div>
-                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider">{t("Status")}</span>
-                  <span className="font-semibold text-white">
+                  <span className="text-slate-600 dark:text-zinc-500 block text-[10px] uppercase tracking-wider">{t("Status")}</span>
+                  <span className="font-semibold text-slate-950 dark:text-white">
                     {getStatusLabel(selectedOrder.status).label}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider">Fulfillment</span>
-                  <span className="font-semibold text-white">
+                  <span className="text-slate-600 dark:text-zinc-500 block text-[10px] uppercase tracking-wider">Fulfillment</span>
+                  <span className="font-semibold text-slate-950 dark:text-white">
                     {selectedOrder.fulfillment_type === "delivery" ? "Courier Delivery" : "Store Click & Collect"}
                   </span>
                 </div>
@@ -1415,29 +1432,29 @@ export default function AccountPage() {
 
               {/* Pickup Code or Courier Waybill */}
               {selectedOrder.pickup_code && (
-                <div className="p-3.5 rounded-lg bg-emerald-950/30 border border-emerald-800/60 flex items-center justify-between">
+                <div className="p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between">
                   <div>
-                    <span className="text-xs text-emerald-400 font-semibold block">Store Pickup PIN</span>
-                    <span className="text-[11px] text-zinc-400">Present at Mangga Dua Flagship Counter 1</span>
+                    <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold block">Store Pickup PIN</span>
+                    <span className="text-[11px] text-slate-600 dark:text-zinc-400">Present at Mangga Dua Flagship Counter 1</span>
                   </div>
-                  <span className="text-base font-mono font-bold text-emerald-400">
+                  <span className="text-base font-mono font-bold text-emerald-700 dark:text-emerald-400">
                     {selectedOrder.pickup_code}
                   </span>
                 </div>
               )}
 
               {selectedOrder.courier_info && (
-                <div className="p-3.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs space-y-1">
-                  <div className="font-medium text-zinc-200">
+                <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs space-y-1">
+                  <div className="font-medium text-slate-800 dark:text-zinc-200">
                     {selectedOrder.courier_info.service_name || "Courier Service"}
                   </div>
                   {selectedOrder.courier_info.tracking_id && (
-                    <div className="text-zinc-400 text-[11px]">
-                      Tracking ID: <span className="font-mono text-zinc-200">{selectedOrder.courier_info.tracking_id}</span>
+                    <div className="text-slate-600 dark:text-zinc-400 text-[11px]">
+                      Tracking ID: <span className="font-mono text-slate-800 dark:text-zinc-200">{selectedOrder.courier_info.tracking_id}</span>
                     </div>
                   )}
                   {selectedOrder.shipping_address?.street && (
-                    <div className="text-zinc-400 text-[11px]">
+                    <div className="text-slate-600 dark:text-zinc-400 text-[11px]">
                       Destination: {selectedOrder.shipping_address.street}, {selectedOrder.shipping_address.subdistrict}, {selectedOrder.shipping_address.city}
                     </div>
                   )}
@@ -1446,29 +1463,29 @@ export default function AccountPage() {
 
               {/* Itemized List */}
               <div className="space-y-2">
-                <span className="text-xs font-semibold text-zinc-300 block">Items Purchased</span>
+                <span className="text-xs font-semibold text-slate-700 dark:text-zinc-300 block">Items Purchased</span>
                 <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                   {selectedOrder.items.map((item) => (
                     <div
                       key={item.id}
-                      className="p-3 rounded-lg bg-zinc-950 border border-zinc-800/80 flex items-center justify-between gap-3 text-xs"
+                      className="p-3 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800/80 flex items-center justify-between gap-3 text-xs"
                     >
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0 text-zinc-500">
+                        <div className="w-9 h-9 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-center shrink-0 text-slate-600 dark:text-zinc-500">
                           <Package className="w-4 h-4" />
                         </div>
                         <div>
-                          <div className="font-medium text-white line-clamp-1">
+                          <div className="font-medium text-slate-950 dark:text-white line-clamp-1">
                             {item.is_custom_build
                               ? (item.customBuild?.build_name || "Custom Gaming Rig")
                               : (item.product?.name || "Hardware Component")}
                           </div>
-                          <div className="text-[11px] text-zinc-400">
+                          <div className="text-[11px] text-slate-600 dark:text-zinc-400">
                             Quantity: {item.quantity} × {formatRupiah(item.unit_price)}
                           </div>
                         </div>
                       </div>
-                      <span className="font-semibold text-zinc-200 whitespace-nowrap">
+                      <span className="font-semibold text-slate-800 dark:text-zinc-200 whitespace-nowrap">
                         {formatRupiah(item.unit_price * item.quantity)}
                       </span>
                     </div>
@@ -1483,7 +1500,7 @@ export default function AccountPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                  className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                 >
                   {t("Close")}</button>
               </div>

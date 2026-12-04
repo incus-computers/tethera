@@ -1,0 +1,67 @@
+.control {
+  position: relative;
+  display: grid;
+  width: 32px;
+  min-height: 44px;
+  place-items: center;
+  cursor: pointer;
+}
+
+.input {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--admin-checkbox-border, #526071);
+  border-radius: 5px;
+  background: var(--admin-checkbox-background, #1a1d24);
+  cursor: pointer;
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+.control:hover .input:not(:disabled) {
+  border-color: var(--admin-checkbox-active, #37baf2);
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--admin-checkbox-active, #37baf2);
+  outline-offset: 3px;
+}
+
+.input:checked,
+.input:indeterminate {
+  border-color: var(--admin-checkbox-active, #37baf2);
+  background: var(--admin-checkbox-active, #37baf2);
+}
+
+.check,
+.mixed {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+  color: var(--admin-checkbox-mark, #0a0b0e);
+  opacity: 0;
+}
+
+.input:checked ~ .check,
+.input:indeterminate ~ .mixed {
+  opacity: 1;
+}
+
+.input:indeterminate ~ .check {
+  opacity: 0;
+}
+
+.input:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.input:disabled:checked:not(:indeterminate) ~ .check,
+.input:disabled:indeterminate ~ .mixed {
+  opacity: 0.45;
+}

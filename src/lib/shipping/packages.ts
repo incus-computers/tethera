@@ -20,8 +20,8 @@ export function catalogParcel(product:Product,variant:ProductVariantRow|null,val
   if(assembled && profile.handling!=="fragile")throw new ShippingError("Assembled PCs require a fragile packing profile.",409);
   return {id:variant?.id||product.id,name:product.name,price:value,quantity,weightGrams:profile.weight_grams,dimensionsCm:profile.dimensions_cm,handling:profile.handling};
 }
-export function declaredValue(items:ShippableItem[]){
+export function declaredValue(items: Pick<ShippableItem, "price" | "quantity">[]) {
   const value=items.reduce((sum,item)=>sum+item.price*(item.quantity??1),0);
-  if(!Number.isSafeInteger(value)||value<0||value>9999999999)throw new ShippingError("Declared goods value is invalid.",409);
+  if(!Number.isSafeInteger(value)||value<1||value>9999999999)throw new ShippingError("A valid, positive goods value is required for shipping insurance.",409);
   return value;
 }

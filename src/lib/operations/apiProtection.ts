@@ -1,17 +1,20 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { requestBudgetDenial } from "./abuse";
+import { applySecurityHeaders, contentSecurityPolicy } from "./securityHeaders";
 import { operationalEvent, requestContext } from "./telemetry";
+import { MAX_CSV_IMPORT_REQUEST_BYTES } from "@/lib/csv/importLimits";
 
 type Handler = (request: NextRequest, context: any) => Promise<Response> | Response;
+type ProtectionOptions = { streamBody?: boolean };
 class BodyLimitError extends Error {}
 export function apiArea(path: string) {
   const segment = path.split("/")[2];
   return ["auth", "checkout", "shipping", "webhooks", "admin", "account", "internal"].includes(segment) ? segment : /\/(products|categories)/.test(path) ? "catalog" : "other";
 }
 export function bodyLimit(path: string) {
-  if (path === "/api/admin/upload") return 12 * 1024 * 1024;
-  if (path === "/api/admin/products/bulk/import") return 6 * 1024 * 1024;
+  if (path === "/api/admin/products/bulk/import") return MAX_CSV_IMPORT_REQUEST_BYTES;
   return path.startsWith("/api/auth/") ? 16384 : 200000;
 }
 async function boundedRequest(req: NextRequest): Promise<NextRequest> {
@@ -34,13 +37,17 @@ async function boundedRequest(req: NextRequest): Promise<NextRequest> {
   const headers = new Headers(req.headers); headers.delete("content-length");
   return new NextRequest(req.url, { method: req.method, headers, body });
 }
-export function withApiProtection(handler: Handler) {
+export function withApiProtection(handler: Handler, { streamBody = false }: ProtectionOptions = {}) {
   return async (req: NextRequest, context?: any): Promise<Response> => {
     // Ignore all browser-provided correlation IDs.
     const requestId = randomUUID(), began = performance.now();
     return requestContext.run({ requestId }, async () => {
       let response: Response;
-      try { response = await handler(await boundedRequest(req), context); }
+      try {
+        // Streaming routes bypass middleware's body buffering and budget the request here.
+        const denied = streamBody ? await requestBudgetDenial(req) : null;
+        response = denied ?? await handler(streamBody ? req : await boundedRequest(req), context);
+      }
       catch (error) {
         operationalEvent("api_failure");
         response = NextResponse.json({ success: false, error: error instanceof BodyLimitError ? "Request body is too large." : "Service temporarily unavailable. Please retry." }, { status: error instanceof BodyLimitError ? 413 : 503 });
@@ -56,6 +63,10 @@ export function withApiProtection(handler: Handler) {
       }
       response.headers.set("X-Request-ID", requestId);
       response.headers.set("X-Content-Type-Options", "nosniff");
+      if (streamBody) {
+        const csp = contentSecurityPolicy(btoa(randomUUID()), process.env.NODE_ENV !== "production");
+        applySecurityHeaders(response.headers, csp, req.nextUrl.protocol);
+      }
       if (response.status >= 400) response.headers.set("Cache-Control", "no-store");
       if (response.status === 429 && !response.headers.has("Retry-After")) response.headers.set("Retry-After", "60");
       operationalEvent("api_request", { status: response.status, durationMs: performance.now() - began, method: req.method, area: apiArea(req.nextUrl.pathname) });

@@ -9,14 +9,16 @@ import { normalizeCheckout, checkoutFingerprint } from "./catalog";
 import { priceCheckout, checkoutSummary } from "./pricing";
 import { checkoutRepository } from "./repository";
 import { getStorefrontProfile, validatePolicyAcceptance } from "@/lib/storefront/profile";
+import { customerFinancialSnapshot } from "@/lib/api/customerOrder";
+import { scalarFields } from "@/lib/api/publicFields";
 
 function response(result: any) {
   const o = result.order;
   return NextResponse.json({ success:true, orderId:o.id, orderNumber:o.order_number, subtotal:o.subtotal, assemblyFee:o.assembly_fee,
     trackingToken:generateGuestTrackingToken(o.order_number,o.customer_email,undefined,Math.floor(new Date(o.created_at).getTime()/1000)+2592000),
-    shippingFee:o.shipping_fee, discountAmount:o.discount_amount, total:o.total, pickupCode:o.pickup_code,
-    tax:{dpp:o.dpp_amount,taxAmount:o.tax_amount,taxRate:o.tax_rate},financialSnapshot:o.financial_snapshot,
-    items:result.items.map((i:any)=>({id:i.id,productId:i.product_id,name:i.product_title_snapshot,sku:i.sku_snapshot,price:i.unit_price,quantity:i.quantity,taxAmount:i.tax_amount_snapshot,discount:i.discount_snapshot,grossTotal:i.gross_total_snapshot,build:i.checkout_metadata?.build})) });
+    shippingFee:o.shipping_fee, discountAmount:o.discount_amount, total:o.total,
+    tax:{dpp:o.dpp_amount,taxAmount:o.tax_amount,taxRate:o.tax_rate},financialSnapshot:customerFinancialSnapshot(o.financial_snapshot),
+    items:result.items.map((i:any)=>({id:i.id,productId:i.product_id,name:i.product_title_snapshot,sku:i.sku_snapshot,price:i.unit_price,quantity:i.quantity,taxAmount:i.tax_amount_snapshot,discount:i.discount_snapshot,grossTotal:i.gross_total_snapshot,build:scalarFields(i.checkout_metadata, ["build"]).build})) });
 }
 export function checkoutHandler(quote = false) {
   return async (req: NextRequest) => {
@@ -33,10 +35,10 @@ export function checkoutHandler(quote = false) {
       const p = await priceCheckout(input);
       const storefront=getStorefrontProfile();
       if (quote) return NextResponse.json({success:true,...checkoutSummary(p),policy:{version:storefront.policyVersion,hash:storefront.policyHash,status:storefront.status}});
-      if (input.expectedTotal === null || input.expectedTotal !== p.total) return NextResponse.json({success:false,error:"Prices or shipping changed. Review the current quote before placing the order.",quote:checkoutSummary(p)},{status:409});
+      if (input.expectedTotal === null || input.expectedTotal !== p.total || (input.expectedInsuranceFee !== undefined && input.expectedInsuranceFee !== p.insuranceFee)) return NextResponse.json({success:false,error:"Prices, shipping, or insurance changed. Review the current quote before placing the order.",quote:checkoutSummary(p)},{status:409});
       const receipt=validatePolicyAcceptance(input.policyAcceptance,storefront,input.fulfillmentType==="click_and_collect");
       p.lines[0].checkout_metadata={...p.lines[0].checkout_metadata,policyReceipt:receipt};
-      const order:any = { id:randomUUID(), order_number:`TET-${new Date().toISOString().slice(0,10).replace(/-/g,"")}-${randomUUID().toUpperCase()}`,
+      const order:any = { id:randomUUID(),
         created_at:new Date().toISOString(), customer_id:owner, customer_name:input.customer.name,customer_email:input.customer.email,customer_phone:input.customer.phone,
         fulfillment_type:input.fulfillmentType,pickup_store_id:input.address?null:"00000000-0000-0000-0000-000000000001",pickup_code:input.address?null:String(randomInt(1000,10000)),
         shipping_address:input.address,courier_info:p.rate?{provider:"biteship",courier_company:p.rate.courierId,service_code:p.rate.serviceCode,service_name:p.rate.serviceName,estimated_arrival:p.rate.etd,status:"pending",quote_items:p.packages,quote_insurance:{value:p.rate.insuranceValue??0,fee:p.rate.insuranceFee??0,policy:"full_goods_value"},quote_origin:TETHERA_WAREHOUSE_ORIGIN,quoted_at:new Date().toISOString(),destination_routing:"postal_code"}:null,

@@ -22,4 +22,4 @@ export const POST = withApiProtection(withAccess(async (req: NextRequest) => {
     return NextResponse.json({ success: false, error: error instanceof MediaError ? error.message : "Image storage is temporarily unavailable. Please retry." },
       { status, headers: status === 503 ? { "Retry-After": "5" } : {} });
   }
-}));
+}), { streamBody: true });

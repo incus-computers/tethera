@@ -1,3 +1,5 @@
+import { NextRequest, NextResponse } from "next/server";
+
 // Edge-compatible: no Node imports, provider SDKs, browser identity or raw IP persistence.
 export function abusePolicy(path: string, method: string) {
   if (method !== "GET" && method !== "HEAD" && (path.startsWith("/api/auth/") || path === "/api/admin/auth")) return { scope: "auth", limit: 30, global: 300 };
@@ -54,4 +56,20 @@ export async function enforceAbuseLimit(req: Request, path: string) {
   const response = await fetch(`${url.replace(/\/$/, "")}/rest/v1/rpc/consume_api_budget`, { method: "POST", headers: { apikey: service, Authorization: `Bearer ${service}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_key: key, p_scope: policy.scope, p_limit: policy.limit, p_global_limit: policy.global }), signal: AbortSignal.timeout(4000), cache: "no-store" });
   if (!response.ok) throw new Error("limit_unavailable");
   const result = await response.json(); if (typeof result !== "boolean") throw new Error("limit_unavailable"); return result;
+}
+
+export async function requestBudgetDenial(req: NextRequest): Promise<NextResponse | null> {
+  const path = req.nextUrl.pathname;
+  try {
+    // Public image optimization stays available independently of the API database.
+    const allowed = path === "/_next/image"
+      ? consumeLocalLimit("public-images", 1200)
+      : await enforceAbuseLimit(req, path);
+    if (allowed) return null;
+    return NextResponse.json({ success: false, error: "Too many requests. Try again later." },
+      { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } });
+  } catch {
+    return NextResponse.json({ success: false, error: "Service temporarily unavailable. Please retry." },
+      { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } });
+  }
 }

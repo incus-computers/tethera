@@ -1,6 +1,7 @@
 "use client";
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
+import { getOrderShippingMethod } from "@/lib/shipping/orderCourier";
 import React from "react";
 import Image from "next/image";
 import {
@@ -25,24 +26,29 @@ import {
 } from "lucide-react";
 import { formatRupiah } from "@/lib/utils/currency";
 import {
-  WORKFLOW_STAGES,
+  getOrderWorkflowStages,
   getWorkflowStageIndex,
-  getNextWorkflowStep,
+  getStaffOrderStep,
   canDispatchOrder,
 } from "@/lib/utils/orderWorkflow";
 import { getStatusBadge } from "./FluxOverviewTab";
-import { OrderParcelsPanel } from "./OrderParcelsPanel";
+import { OrderShipmentHistory } from "./OrderShipmentHistory";
 import { OrderReturnsPanel } from "./OrderReturnsPanel";
+import { OrderSerialsPanel } from "./OrderSerialsPanel";
+import { RevertOrderButton } from "./RevertOrderButton";
 
 interface FluxOrderDrawerProps {
   order: any | null;
   onClose: () => void;
   onOpenDispatchModal: (order: any) => void;
-  onUpdateStatus: (orderId: string, status: string) => void;
+  onUpdateStatus: (orderId: string, status: string, expectedStatus: string) => void;
   onSimulateWebhook?: (orderId: string, status: string) => void;
   canManageReturns?: boolean;
+  canRevert?: boolean;
+  onReverted?: () => void;
+  canInspectReturns?: boolean;
   canReadReturns?: boolean;
-  canDispatchParcels?: boolean;
+  canDispatch?: boolean;
   onRefundStatus?: (orderId: string, status: string) => void;
 }
 
@@ -53,8 +59,11 @@ export function FluxOrderDrawer({
   onUpdateStatus,
   onSimulateWebhook,
   canManageReturns,
+  canRevert,
+  onReverted,
+  canInspectReturns,
   canReadReturns,
-  canDispatchParcels,
+  canDispatch,
   onRefundStatus,
 }: FluxOrderDrawerProps) {
   if (!order) return null;
@@ -66,9 +75,11 @@ export function FluxOrderDrawer({
   const customerName =
     order.customer_name || address.full_name || order.user?.name || "Customer";
   const badgeInfo = getStatusBadge(order.status);
-  const currentStageIndex = getWorkflowStageIndex(order.status);
-  const candidateStep = getNextWorkflowStep(order.status,order.fulfillment_type);
-  const nextStep = order.fulfillment_type==="delivery" && candidateStep && ["dispatched","finished"].includes(candidateStep.nextStatus)?null:candidateStep;
+  const currentStageIndex = getWorkflowStageIndex(order.status, order.fulfillment_type);
+  const workflowStages = getOrderWorkflowStages(order.fulfillment_type);
+  const nextStep = getStaffOrderStep(order);
+  const isCollection = order.fulfillment_type === "click_and_collect";
+  const tracking = order.courier_info?.waybill_id || order.waybill_id || order.courier_info?.tracking_id || order.tracking_number;
 
   const copyToClipboard = (text: string) => {
     if (navigator?.clipboard) {
@@ -129,6 +140,9 @@ export function FluxOrderDrawer({
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 scrollbar-thin scrollbar-thumb-white/10">
           {/* Fulfillment Workflow Stepper */}
           <div className="p-4 rounded-xl bg-white/5 border border-white/5 space-y-3">
+            {!order.paid_at && ["order_received", "pending_payment"].includes(order.status) && (
+              <p className="text-sm text-amber-300">Awaiting payment confirmation. Fulfillment actions become available once payment is confirmed.</p>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-[#37baf2]" />
@@ -137,7 +151,7 @@ export function FluxOrderDrawer({
               {nextStep && (
                 <button
                   type="button"
-                  onClick={() => onUpdateStatus(order.id, nextStep.nextStatus)}
+                  onClick={() => onUpdateStatus(order.id, nextStep.nextStatus, order.status)}
                   className="text-xs font-bold text-[#37baf2] hover:text-white inline-flex items-center gap-1 transition-colors min-h-[44px] px-2.5 rounded-lg hover:bg-white/5"
                 >
                   <span>Advance: {nextStep.nextActionLabel}</span>
@@ -148,18 +162,12 @@ export function FluxOrderDrawer({
 
             {/* Stepper Track */}
             <div className="pt-1">
-              <div className="grid grid-cols-7 gap-1">
-                {WORKFLOW_STAGES.map((stage, idx) => {
+              <div className={`grid gap-1 ${order.fulfillment_type === "click_and_collect" ? "grid-cols-5" : "grid-cols-7"}`}>
+                {workflowStages.map((stage, idx) => {
                   const isCompleted = idx < currentStageIndex;
                   const isCurrent = idx === currentStageIndex;
                   return (
-                    <button
-                      key={stage.key}
-                      type="button"
-                      onClick={() => onUpdateStatus(order.id, stage.key)}
-                      className="flex flex-col items-center group/step focus:outline-none min-h-[44px] py-1 rounded-lg hover:bg-white/[0.03] transition-colors"
-                      title={`Change stage to ${stage.label}`}
-                    >
+                    <div key={stage.key} aria-current={isCurrent ? "step" : undefined} className="flex flex-col items-center py-1">
                       <div
                         className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold transition-all border ${
                           isCurrent
@@ -182,7 +190,7 @@ export function FluxOrderDrawer({
                       >
                         {stage.shortLabel}
                       </span>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -223,33 +231,23 @@ export function FluxOrderDrawer({
             <div className="flex items-center justify-between text-xs font-bold text-slate-300 uppercase tracking-wider">
               <span className="flex items-center gap-1.5">
                 <Truck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Logistics &amp; Courier</span>
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {order.courier_service_code || "Standard Courier"}
+                <span>{isCollection ? "Collection" : "Logistics & Courier"}</span>
               </span>
             </div>
 
             <div className="flex items-center justify-between text-xs">
-              <div>
-                <div className="text-slate-400 text-[11px]">Provider</div>
-                <div className="font-bold text-white uppercase mt-0.5">
-                  {order.courier_provider || "Instant / JNE / Sicepat"}
-                </div>
-              </div>
+              <div className="font-semibold text-white">{getOrderShippingMethod(order)}</div>
 
-              <div>
+              {!isCollection && <div>
                 <div className="text-slate-400 text-[11px]">Tracking Number</div>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="text-white font-semibold">
-                    {order.waybill_id || order.tracking_number || "Not assigned"}
+                    {tracking || "Not assigned"}
                   </span>
-                  {(order.waybill_id || order.tracking_number) && (
+                  {tracking && (
                     <button
                       type="button"
-                      onClick={() =>
-                        copyToClipboard(order.waybill_id || order.tracking_number)
-                      }
+                      onClick={() => copyToClipboard(tracking)}
                       className="p-1 rounded text-slate-400 hover:text-white"
                       title="Copy Waybill"
                     >
@@ -257,7 +255,7 @@ export function FluxOrderDrawer({
                     </button>
                   )}
                 </div>
-              </div>
+              </div>}
             </div>
           </div>
 
@@ -318,57 +316,24 @@ export function FluxOrderDrawer({
             </div>
           </div>
 
-          {order.fulfillment_type==="delivery" && <OrderParcelsPanel key={"parcels-"+order.id} order={order} canDispatch={Boolean(canDispatchParcels)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
-          {canReadReturns && <OrderReturnsPanel key={order.id} order={order} canWrite={Boolean(canManageReturns)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
+          <OrderSerialsPanel key={"serials-"+order.id} orderId={order.id} orderStatus={order.status} canEdit={Boolean(canDispatch)} />
+          {order.fulfillment_type==="delivery" && <OrderShipmentHistory key={order.id} orderId={order.id} orderStatus={order.status} canDispatch={Boolean(canDispatch)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
+          {canReadReturns && <OrderReturnsPanel key={order.id} order={order} canWrite={Boolean(canManageReturns)}
+            canInspect={Boolean(canInspectReturns)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
           <div className="p-4 rounded-xl bg-white/5 border border-white/5 text-slate-300"><FinancialSummary order={order}/></div>
         </div>
 
         {/* Footer Actions */}
         <div className="p-4 border-t border-white/10 bg-[#0E1015] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 font-medium">Status:</span>
-            <select
-              value={status}
-              onChange={(e) => onUpdateStatus(order.id, e.target.value)}
-              className="bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-[#37baf2] min-h-[44px] cursor-pointer"
-            >
-              <option value="order_received" className="bg-[#12141A] text-white">
-                Order Received
-              </option>
-              <option value="order_accepted" className="bg-[#12141A] text-white">
-                Order Accepted
-              </option>
-              <option value="finding_stock" className="bg-[#12141A] text-white">
-                Finding Stock
-              </option>
-              <option value="ready_for_dispatch" className="bg-[#12141A] text-white">
-                Ready for Dispatch
-              </option>
-              <option value="finding_courier" className="bg-[#12141A] text-white">
-                Finding Courier
-              </option>
-              {["on_delivery","delivery_arrived","courier_failed","courier_rejected"].includes(status) && <option value={status}>{badgeInfo.label}</option>}
-              <option disabled={order.fulfillment_type==="delivery"} value="dispatched" className="bg-[#12141A] text-white">
-                Dispatched
-              </option>
-              <option disabled={order.fulfillment_type==="delivery"} value="finished" className="bg-[#12141A] text-white">
-                Finished
-              </option>
-              <option value="ready_for_pickup" className="bg-[#12141A] text-white">
-                Ready for Pickup
-              </option>
-              <option value="cancelled" className="bg-[#12141A] text-white">
-                Cancelled / Rejected
-              </option>
-            </select>
-          </div>
+          <span className="text-xs text-slate-400">{badgeInfo.label}</span>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {canRevert && onReverted && <RevertOrderButton order={order} onReverted={onReverted} />}
             {onSimulateWebhook && order.courier_info?.biteship_order_id && <div className="flex flex-wrap gap-2">{[["in_transit","Demo: in transit"],["delivered","Demo: delivered"],["failed","Demo: failed"]].map(([value,label])=><button type="button" key={value} onClick={()=>onSimulateWebhook(order.id,value)} className="min-h-[44px] rounded-lg px-3 text-xs border border-cyan-700 text-cyan-300">{label}</button>)}</div>}
             {nextStep && (
               <button
                 type="button"
-                onClick={() => onUpdateStatus(order.id, nextStep.nextStatus)}
+                onClick={() => onUpdateStatus(order.id, nextStep.nextStatus, order.status)}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-[#37baf2] hover:bg-[#52c6f5] text-[#0A0B0E] text-xs font-bold inline-flex items-center gap-1.5 shadow-md shadow-[#37baf2]/20 transition-all active:scale-95"
               >
                 <span>{nextStep.nextActionLabel}</span>
@@ -376,7 +341,7 @@ export function FluxOrderDrawer({
               </button>
             )}
 
-            {(order.fulfillment_type==="delivery" && canDispatchOrder(order.status)) && (
+            {(order.paid_at && order.fulfillment_type==="delivery" && canDispatchOrder(order.status)) && (
               <button
                 type="button"
                 onClick={() => {

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import sharp from 'sharp';
 
 const origin = 'http://127.0.0.1:3217';
@@ -38,6 +39,32 @@ test('real optimized images load and the storefront stays English without the re
   await expect.poll(()=>page.getByAltText('Optimizer regression image').evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
 });
 
+test('the global theme applies to storefront surfaces and stays in sync with admin tabs', async ({ page, context }) => {
+  await page.goto('/prebuilt-systems');
+  await expect(page.getByRole('heading', { name: 'Gaming PCs', exact: true })).toBeVisible();
+  await page.evaluate(() => localStorage.setItem('incus_theme', 'light'));
+  await page.reload();
+  const gaming = page.getByRole('link').filter({ has: page.getByRole('heading', { name: 'Gaming PCs', exact: true }) });
+  await expect(gaming).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+  const admin = await context.newPage();
+  await admin.goto('/admin');
+  const adminSurface = admin.locator('[data-admin-theme]');
+  await expect(adminSurface).toHaveCSS('color-scheme', 'light');
+  await admin.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
+  await expect(adminSurface).toHaveCSS('color-scheme', 'dark');
+  await expect(gaming).toHaveCSS('background-color', 'rgb(18, 20, 26)');
+
+  await page.goto('/returns/request');
+  const reason = page.getByRole('main').getByRole('combobox');
+  await expect(reason).toHaveCSS('color-scheme', 'dark');
+  await admin.getByRole('button', { name: 'Switch to light mode', exact: true }).click();
+  await reason.focus();
+  await expect(reason).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(reason).toHaveCSS('color-scheme', 'light');
+  await admin.close();
+});
+
 test('staff can upload a real image in the dummy product gallery', async ({ page, request }) => {
   // Finish the development server's initial compilation before a browser starts
   // fetching its chunks; no response is substituted or retried.
@@ -55,6 +82,7 @@ test('staff can upload a real image in the dummy product gallery', async ({ page
   await page.locator('input[type="file"]').last().setInputFiles({ name: 'browser-fixture.png', mimeType: 'image/png', buffer: bytes });
   const response = await upload;
   expect(response.status()).toBe(200);
+  expect(await response.request().headerValue('origin')).toBe(origin);
   const result = await response.json();
   const served = await page.request.get(result.url);
   expect(served.status()).toBe(200);
@@ -64,12 +92,238 @@ test('staff can upload a real image in the dummy product gallery', async ({ page
   const preview = page.getByAltText('Product photo 1', { exact: true });
   await expect(preview).toBeVisible();
   await expect.poll(() => preview.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(32);
-  const rejected = await page.request.post('/api/admin/upload', { multipart: {
+  const rejected = await page.request.post('/api/admin/upload', { headers: { origin }, multipart: {
     file: { name: 'active.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg onload="alert(1)"/>') },
   } });
   expect(rejected.status()).toBe(415);
   const retired = await page.request.get('/uploads/legacy.svg');
   expect(retired.status()).toBe(404);
+
+  // A denied request must receive a response while its body is still open.
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const unfinished = httpRequest(origin + '/api/admin/upload', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'multipart/form-data; boundary=fixture', 'transfer-encoding': 'chunked' },
+    }, response => {
+      resolve(response.statusCode);
+      unfinished.destroy();
+    });
+    unfinished.setTimeout(5000, () => unfinished.destroy(new Error('Upload route waited for the denied body to finish')));
+    unfinished.once('error', reject);
+    unfinished.flushHeaders();
+  });
+  expect(status).toBe(401);
+});
+
+test('saved hardware specifications and variants appear in storefront filters and PC Builder', async ({ page, request }) => {
+  expect((await request.get('/admin')).status()).toBe(200);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'SUPER ADMIN', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'SUPER ADMIN', exact: true })).toHaveCount(0);
+  const key = randomUUID();
+  const name = `Fixture Processor ${key.slice(0, 8)}`;
+  const created = await page.request.post('/api/admin/products', { headers: { origin }, data: {
+    sku: `CPU-${key}`, name, brand: 'Fixture', category_slug: 'cpu', retail_price: 300000,
+    specs: { socket: ' test 123 ', tdp_watts: 120 },
+    variations: [{ id: key, sku: `CPU-${key}-BOX`, name: 'Retail Box', price: 330000,
+      attributes: { Configuration: 'Retail Box' }, revision: '1.1' }],
+  } });
+  expect(created.status(), await created.text()).toBe(200);
+  const { product } = await created.json();
+  const adjusted = await page.request.post('/api/admin/inventory', { headers: { origin }, data: {
+    productId: product.id, variantId: key, newStockOnHand: 2, reasonCode: 'MANUAL_AUDIT',
+  } });
+  expect(adjusted.status(), await adjusted.text()).toBe(200);
+  await page.goto('/components/cpu');
+  await page.getByLabel('Filter by Socket').selectOption('TEST123');
+  await expect(page.getByRole('link', { name: new RegExp(name) }).first()).toBeVisible();
+  await page.goto('/builder');
+  await page.getByRole('button', { name: 'Select cpu', exact: true }).click();
+  const options = page.getByRole('region', { name: 'CPU options' });
+  await expect(options.getByRole('button', { name: new RegExp(`View details for ${name}`) })).toBeVisible();
+  await options.getByRole('button', { name: new RegExp(`View details for ${name}`) }).click();
+  const details = page.getByRole('dialog', { name: new RegExp(name) });
+  await expect(details.getByText('TEST123', { exact: true })).toBeVisible();
+  await expect(details.getByText('120 W', { exact: true })).toBeVisible();
+});
+
+test('staff can record a return decision after bench testing a dummy pickup', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  expect((await request.get('/admin', { timeout: 45_000 })).status()).toBe(200);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'SUPER ADMIN', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'SUPER ADMIN', exact: true })).toHaveCount(0);
+  if (await page.getByRole('button', { name: 'Open navigation menu' }).isVisible()) {
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  }
+  await page.getByRole('button', { name: /^Products/ }).first().click();
+  await page.getByRole('button', { name: 'Add Product', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Serial number tracking' });
+  await expect(toggle).not.toBeChecked();
+  await page.getByText('Serial number tracking', { exact: true }).click();
+  await expect(toggle).toBeChecked();
+  const name = `Tracked fixture ${randomUUID().slice(0, 8)}`;
+  for (const [field, value] of Object.entries({ name, brand: 'Serial fixture', sku: name, retail_price: '550000', initial_stock: '2' })) {
+    await page.locator(`input[name="${field}"]`).fill(value);
+  }
+  const createdProduct = page.waitForResponse(r => r.url().endsWith('/api/admin/products') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Create Product in Database' }).click();
+  const productResponse = await createdProduct;
+  expect(productResponse.ok(), await productResponse.text()).toBe(true);
+  const { product } = await productResponse.json();
+  expect(product.serial_tracking_enabled).toBe(true);
+
+  expect((await page.request.get('/api/checkout/session')).ok()).toBe(true);
+  const draft = { customer: { name: 'Serial Fixture', email: 'serial-browser@example.test', phone: '081234567890' },
+    fulfillmentType: 'click_and_collect', items: [{ id: product.id, quantity: 1 }] };
+  const quote = await (await page.request.post('/api/checkout/quote', { data: draft })).json();
+  expect(quote.success).toBe(true);
+  const placed = await page.request.post('/api/checkout/create-order', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { ...draft, expectedTotal: quote.total, policyAcceptance: { accepted: true, locale: 'en', version: quote.policy.version, hash: quote.policy.hash } },
+  });
+  expect(placed.ok(), await placed.text()).toBe(true);
+  const { orderId } = await placed.json();
+  const payment = await page.request.post('/api/checkout/payment-success', { data: { orderId } });
+  expect(payment.ok(), await payment.text()).toBe(true);
+  const { pickupCode } = await payment.json();
+  expect(pickupCode).toMatch(/^\d{4}$/);
+
+  const url = `/admin/orders/${orderId}`;
+  expect((await page.request.get(url, { timeout: 45_000 })).ok()).toBe(true);
+  expect((await page.request.get(`/api${url}`, { timeout: 45_000 })).ok()).toBe(true);
+  const status = await page.request.get(`/api${url}/serials`, { timeout: 45_000 });
+  expect(status.ok(), await status.text()).toBe(true);
+  expect((await status.json()).lines).toMatchObject([{ name, quantity: 1, pending: [], assigned: [] }]);
+  await page.goto(url);
+  await page.getByText('Serial numbers', { exact: true }).click();
+  await expect(page.getByText('0 / 1 recorded')).toBeVisible();
+  await page.getByLabel('Customer pickup code').fill(pickupCode);
+  const verify = page.getByRole('button', { name: 'Verify Code and Confirm Pickup' });
+  await verify.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Record every tracked unit serial number' })).toBeVisible();
+  await page.getByRole('textbox', { name: `Serial numbers for ${name}` }).fill('DEMO-SN-001');
+  await page.getByRole('button', { name: 'Save serial numbers' }).click();
+  await expect(page.getByText('1 / 1 recorded')).toBeVisible();
+  await verify.click();
+  await expect(verify).toHaveCount(0);
+  await expect(page.getByText('DEMO-SN-001', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save serial numbers' })).toHaveCount(0);
+
+  const rmaResponse = await page.request.post('/api/admin/rma', {
+    headers: { origin }, data: { action: 'create_return', orderId, reason: 'Serial verification fixture' }, timeout: 45_000,
+  });
+  expect(rmaResponse.ok(), await rmaResponse.text()).toBe(true);
+  const { returnRequest } = await rmaResponse.json();
+  for (const status of ['approved', 'item_received', 'inspected']) {
+    const updated = await page.request.put('/api/admin/rma', { headers: { origin }, data: { rmaId: returnRequest.id, status } });
+    expect(updated.ok(), await updated.text()).toBe(true);
+  }
+  await page.reload();
+  await page.getByText('Returns and refunds', { exact: true }).click();
+  const lineId = (await status.json()).lines[0].id;
+  await page.getByText('Bench tests', { exact: true }).click();
+  const bench = page.getByRole('form', { name: 'Record a bench test' });
+  await bench.getByLabel('Item tested', { exact: true }).selectOption(lineId);
+  await bench.getByLabel('Reported fault', { exact: true }).fill('Screen goes black while gaming.');
+  await bench.getByLabel('Tests performed', { exact: true }).fill('Display output test and 10 minute load test.');
+  await bench.getByLabel('Observations', { exact: true }).fill('Display passed. Load test reproduced the fault.');
+  await bench.getByLabel('Bench-test result', { exact: true }).selectOption('fault_confirmed');
+  const savedBench = page.waitForResponse(response => response.url().endsWith('/api/admin/rma/bench-tests'));
+  await bench.getByRole('button', { name: 'Save bench test' }).click();
+  expect((await savedBench).ok()).toBe(true);
+  await expect(page.getByText('Bench test saved.')).toBeVisible();
+  await page.reload();
+  await page.getByText('Returns and refunds', { exact: true }).click();
+  await page.getByText('Bench tests (1)', { exact: true }).click();
+  await expect(page.getByText('Display passed. Load test reproduced the fault.', { exact: true })).toBeVisible();
+  await page.getByText('Return decision', { exact: true }).click();
+  const decision = page.getByRole('form', { name: 'Record a return decision' });
+  await decision.getByLabel('Decision', { exact: true }).selectOption('replacement');
+  await decision.getByLabel('Decision reason', { exact: true }).fill('Replace the GPU because the bench test reproduced the issue.');
+  await decision.getByRole('button', { name: 'Save return decision' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Select at least one supporting bench test.' })).toBeVisible();
+  await decision.getByRole('checkbox').first().check();
+  const savedDecision = page.waitForResponse(response => response.url().endsWith('/api/admin/rma/decisions'));
+  await decision.getByRole('button', { name: 'Save return decision' }).click();
+  expect((await savedDecision).ok()).toBe(true);
+  await expect(page.getByText('Return decision saved.', { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByText('Returns and refunds', { exact: true }).click();
+  await page.getByText('Return decision · Replacement', { exact: true }).click();
+  const currentDecision = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Current decision · Replacement' }) });
+  await expect(currentDecision.getByText('Replace the GPU because the bench test reproduced the issue.', { exact: true })).toBeVisible();
+  await currentDecision.locator('summary').filter({ hasText: 'Fault confirmed' }).click();
+  await expect(currentDecision.getByText('Display passed. Load test reproduced the fault.', { exact: true })).toBeVisible();
+  await page.getByLabel('Return case (optional for refunds)').selectOption(returnRequest.id);
+  await page.getByLabel('Returned item', { exact: true }).selectOption(lineId);
+  await expect(page.getByLabel('Return disposition', { exact: true })).toHaveCount(0);
+  const record = page.getByRole('button', { name: 'Record inspected receipt' });
+  await expect(record).toBeDisabled();
+  const serial = page.getByRole('textbox', { name: 'Returned serial numbers' });
+  await serial.fill('INCORRECT-SN');
+  await record.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'does not match a unit shipped or collected' })).toBeVisible();
+  await serial.fill('demo-sn-001');
+  await record.click();
+  await expect(page.getByText('Serial numbers verified and inspected receipt recorded.')).toBeVisible();
+  await expect(page.getByText('1 unit recorded as returned.')).toBeVisible();
+});
+
+test('staff can create a purchase order and record a partial delivery', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  expect((await request.get('/admin', { timeout: 45_000 })).status()).toBe(200);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'SUPER ADMIN', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'SUPER ADMIN', exact: true })).toHaveCount(0);
+  if (await page.getByRole('button', { name: 'Open navigation menu' }).isVisible()) {
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  }
+  await page.getByRole('button', { name: 'Purchasing', exact: true }).click();
+  const purchasing = page.getByRole('region', { name: 'Purchasing' });
+  const stockUrl = '/api/admin/inventory?productId=cpu-1&balance=true';
+  const before = await page.request.get(stockUrl, { timeout: 45_000 });
+  expect(before.ok()).toBe(true);
+  const stock = (await before.json()).inventory;
+  const sku = 'AMD-100-100000910WOF';
+  const fixture = randomUUID().slice(0, 8);
+  const supplier = `Demo supplier ${fixture}`;
+  const reference = `SUP-${fixture}`;
+  await purchasing.getByRole('button', { name: 'New purchase order', exact: true }).click();
+  await purchasing.getByRole('button', { name: 'Add supplier', exact: true }).click();
+  await purchasing.getByLabel('Supplier name').fill(supplier);
+  await purchasing.getByLabel('Contact details (optional)').fill('purchasing@example.test');
+  await purchasing.getByRole('button', { name: 'Save supplier' }).click();
+  await purchasing.getByRole('button', { name: `New purchase order for ${supplier}`, exact: true }).click();
+  const order = purchasing.getByRole('form', { name: 'New purchase order' });
+  await order.getByLabel('Supplier order reference (optional)').fill(reference);
+  await order.getByLabel('Catalog SKU 1').fill(sku);
+  await order.getByLabel('Quantity 1').fill('10');
+  await order.getByLabel('Unit cost 1').fill('1000');
+  await order.getByRole('button', { name: 'Create purchase order' }).click();
+  await expect(purchasing.getByText('Open · 10 outstanding', { exact: true })).toBeVisible();
+  const receipt = purchasing.getByRole('form', { name: 'Record delivery' });
+  await receipt.getByLabel('Delivery reference (optional)').fill('BOX-001');
+  await receipt.getByLabel(`Units received for ${sku}`).fill('6');
+  await receipt.getByLabel(`Freight and fees for ${sku}`).fill('600');
+  await receipt.getByRole('button', { name: 'Save delivery' }).click();
+  await expect(purchasing.getByText('Partially received · 4 outstanding', { exact: true })).toBeVisible();
+  await purchasing.getByText('BOX-001 · 6 units', { exact: true }).click();
+  await expect(purchasing.getByText('Rp 1.100', { exact: true })).toBeVisible();
+  expect((await (await page.request.get(stockUrl)).json()).inventory).toEqual(stock);
+
+  await purchasing.getByRole('button', { name: 'Purchase orders', exact: true }).click();
+  await expect(purchasing.getByRole('button', { name: new RegExp(`${reference}.*4 outstanding`) })).toBeVisible();
+
+  if (await page.getByRole('button', { name: 'Open navigation menu' }).isVisible()) {
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+  }
+  await page.getByRole('button', { name: /^Products & Stock/ }).click();
+  await page.getByLabel('Search all products').fill(sku);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByRole('link', { name: 'AMD Ryzen 7 7800X3D 8-Core 16-Thread Processor', exact: true }).click();
+  await page.getByText('Purchase costs', { exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: supplier }).getByText('Rp 1.100', { exact: true })).toBeVisible();
 });
 
 test('variant cart, verified quote, dummy payment and original invoice agree', async ({ page, context }, testInfo) => {
@@ -104,7 +358,8 @@ test('variant cart, verified quote, dummy payment and original invoice agree', a
   await page.getByRole('button', { name: 'Add to Shopping Cart', exact: true }).click();
   const cart = page.getByRole('dialog', { name: 'Shopping Cart', exact: true });
   await expect(cart.getByText('Delivery Option', { exact: true })).toHaveCount(0);
-  await expect(cart.getByText('Delivery is calculated at checkout.')).toBeVisible();
+  await expect(cart.getByRole('link', { name: 'Shipping insurance (estimate)' })).toBeVisible();
+  await expect(cart.getByText('Estimated subtotal for delivery')).toBeVisible();
   await page.getByRole('button', { name: 'Continue to checkout', exact: true }).click();
   await expect(page).toHaveURL(/\/checkout$/);
   await expect(page.getByRole('radio', { name: /Click and Collect/ })).toBeChecked();
@@ -256,10 +511,65 @@ test('customer sign-in and the admin dummy queue work through the browser', asyn
   const ran = page.waitForResponse(r => r.url().endsWith('/api/admin/jobs') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Run dummy worker now', exact: true }).click();
   expect((await ran).status()).toBe(200);
-  expect((await page.request.post('/api/admin/auth', { data: { email: 'support_agent@demo.example', password: 'DemoOnly-2026!' } })).ok()).toBe(true);
+  expect((await page.request.post('/api/admin/auth', { headers: { origin }, data: { email: 'support_agent@demo.example', password: 'DemoOnly-2026!' } })).ok()).toBe(true);
   expect((await page.request.get('/api/admin/jobs')).ok()).toBe(true);
-  expect((await page.request.post('/api/admin/jobs', { data: { action: 'run_demo' } })).status()).toBe(403);
+  const denied = await page.request.post('/api/admin/jobs', { headers: { origin }, data: { action: 'run_demo' } });
+  expect(denied.status()).toBe(403);
+  expect((await denied.json()).error).toMatch(/permission/);
   expect((await page.request.get('/api/admin/privacy')).status()).toBe(403);
+});
+
+test('admin overview and order workflow use the selected theme independently of the storefront', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto('/admin');
+  const signIn = page.getByRole('button', { name: 'SUPER ADMIN', exact: true });
+  await expect(signIn).toBeVisible({ timeout: 45000 });
+  await page.getByRole('button', { name: 'Switch to light mode', exact: true }).click();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await signIn.click();
+
+  const lightGradient = 'linear-gradient(to right, rgb(255, 255, 255), rgb(241, 245, 249))';
+  const darkGradient = 'linear-gradient(to right, rgb(18, 20, 26), rgb(22, 27, 34))';
+  const overviewPanels = page.locator('.admin-gradient-panel');
+  await expect(overviewPanels).toHaveCount(8);
+  for (const panel of await overviewPanels.all()) {
+    await expect(panel).toHaveCSS('background-image', lightGradient);
+  }
+
+  const [orderTab] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.locator('a[href^="/admin/orders/"]').first().click(),
+  ]);
+  await expect(page).toHaveURL(/\/admin$/);
+  const workflow = orderTab.locator('.admin-order-workflow');
+  await expect(workflow).toHaveCSS('background-image', lightGradient);
+  await expect(workflow.locator('h1')).toHaveCSS('color', 'rgb(23, 32, 51)');
+  await orderTab.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
+  await expect(workflow).toHaveCSS('background-image', darkGradient);
+  await orderTab.getByRole('button', { name: 'Switch to light mode', exact: true }).click();
+  await orderTab.reload();
+  await expect(workflow).toHaveCSS('background-image', lightGradient);
+});
+
+test('discount code fields stay light on focus when the storefront is dark', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('incus_admin_theme', 'light'));
+  await page.goto('/admin?tab=promotions');
+  await page.getByRole('button', { name: 'SUPER ADMIN', exact: true }).click();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await page.getByRole('button', { name: 'Create discount code', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create discount code' });
+  for (const field of [
+    dialog.getByRole('textbox', { name: 'Promo code', exact: true }),
+    dialog.getByRole('spinbutton', { name: 'Discount (%)', exact: true }),
+    dialog.getByLabel('Starts on', { exact: true }),
+    dialog.getByRole('combobox', { name: 'Discount type', exact: true }),
+  ]) {
+    await field.focus();
+    await expect(field).toHaveCSS('background-color', 'rgb(248, 250, 252)');
+    await expect(field).toHaveCSS('color', 'rgb(23, 32, 51)');
+    await expect(field).toHaveCSS('border-top-color', 'rgb(2, 132, 199)');
+  }
 });
 
 test('staff can search the complete dummy catalog and navigate result pages', async ({ page }) => {
@@ -268,24 +578,24 @@ test('staff can search the complete dummy catalog and navigate result pages', as
   await expect(page.getByRole('button', { name: 'SUPER ADMIN', exact: true })).toHaveCount(0);
   const batch = `Paging-${randomUUID().slice(0,8)}`;
   for(let n=0;n<52;n++) {
-    const response = await page.request.post('/api/admin/products', { data: { name: `${batch} item ${n}`, brand: batch, sku: `${batch}-${n}`, retail_price: 1000, initial_stock: 3, category_slug: 'processors' } });
+    const response = await page.request.post('/api/admin/products', { headers: { origin }, data: { name: `${batch} item ${n}`, brand: batch, sku: `${batch}-${n}`, retail_price: 1000, initial_stock: 3, category_slug: 'processors' } });
     expect(response.status()).toBe(200);
   }
   if(await page.getByRole('button',{name:'Open navigation menu',exact:true}).isVisible())await page.getByRole('button',{name:'Open navigation menu',exact:true}).click();
   await page.getByRole('button', { name: /^Products/ }).first().click();
-  await page.getByLabel('Search all records', {exact:true}).fill(batch);
+  await page.getByLabel('Search all products', {exact:true}).fill(batch);
   const firstResponse=page.waitForResponse(r => r.url().includes('/api/admin/products?') && r.url().includes(batch));
-  await page.getByRole('button',{name:'Search records',exact:true}).click();
+  await page.getByRole('button',{name:'Search',exact:true}).click();
   const first=await (await firstResponse).json();
   expect(first.products).toHaveLength(50); expect(first.pagination.total).toBe(52);
   await expect(page.getByRole('status').filter({hasText:'Page 1 of 2'})).toBeVisible();
   const secondResponse=page.waitForResponse(r => r.url().includes('/api/admin/products?') && new URL(r.url()).searchParams.get('page')==='2');
-  await page.getByRole('button',{name:'Next page',exact:true}).click();
+  await page.getByRole('button',{name:'Next',exact:true}).click();
   const second=await (await secondResponse).json();
   expect(second.products).toHaveLength(2);
   expect(new Set([...first.products,...second.products].map(p=>p.id)).size).toBe(52);
   await expect(page.getByRole('status').filter({hasText:'Page 2 of 2'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Next page',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
   await expect(page.getByText(second.products[0].name,{exact:true}).first()).toBeVisible();
 });
 

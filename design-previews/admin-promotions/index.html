@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incus Admin: Promotions &amp; Layout</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="admin-layout" id="admin-layout" data-sidebar-open="false">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" data-action="close-sidebar" aria-hidden="true"></div>
+
+    <aside class="admin-sidebar" id="admin-sidebar" aria-label="Admin navigation">
+      <div class="sidebar-header">
+        <div class="sidebar-brand-row">
+          <div class="sidebar-brand">
+            <img src="assets/incus-logo.svg" alt="Incus Computers" class="brand-logo">
+            <span class="sidebar-brand-label">Admin Panel</span>
+          </div>
+          <button type="button" id="sidebar-close-btn" class="btn-icon sidebar-close-btn" aria-label="Close navigation menu" data-action="close-sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-user">
+          <div class="sidebar-user-info">
+            <div class="sidebar-avatar" aria-hidden="true">A</div>
+            <div class="sidebar-user-text">
+              <div class="sidebar-user-name">Administrator</div>
+              <div class="sidebar-user-role">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>Super Admin</span>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn-icon btn-ghost sidebar-logout" aria-label="Log out" title="Log out" data-action="logout-notice">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Admin sections">
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Main</div>
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="overview" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+              <span>Overview</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Store Management</div>
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="orders" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+              <span>Orders</span>
+            </span>
+            <span class="sidebar-badge sidebar-badge-accent mono">4</span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="products" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+              <span>Products &amp; Stock</span>
+            </span>
+            <span class="sidebar-badge sidebar-badge-warn mono">3 low</span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="purchasing" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
+              <span>Purchasing</span>
+            </span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="promotions" aria-current="page">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              <span>Promotions &amp; Layout</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="sidebar-group">
+          <div class="sidebar-group-label">Customer &amp; Growth</div>
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="crm" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>Customer Directory</span>
+            </span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-action="select-admin-section" data-section="analytics" aria-current="false">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+              <span>Sales Analytics</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="sidebar-group sidebar-shortcuts">
+          <div class="sidebar-group-label">Storefront Shortcuts</div>
+          <button type="button" class="sidebar-nav-btn sidebar-shortcut-btn" data-action="shortcut-notice" data-target="Customer Storefront (/)">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>
+              <span>Customer Storefront</span>
+            </span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn sidebar-shortcut-btn" data-action="shortcut-notice" data-target="Custom PC Builder (/builder)">
+            <span class="sidebar-nav-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+              <span>Custom PC Builder</span>
+            </span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        </div>
+      </nav>
+    </aside>
+
+    <div class="admin-column">
+      <header class="admin-topbar">
+        <div class="topbar-left">
+          <button type="button" id="mobile-menu-btn" class="btn-icon mobile-menu-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="admin-sidebar" data-action="open-sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+          </button>
+          <nav aria-label="Breadcrumb" class="topbar-breadcrumb">
+            <div class="breadcrumb-line">
+              <span class="muted">Admin</span>
+              <span class="muted" aria-hidden="true">/</span>
+              <strong id="topbar-title">Promotions &amp; Layout</strong>
+            </div>
+            <div id="topbar-subtitle" class="topbar-subtitle">Discount codes and homepage content</div>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <span class="sample-pill">Sample store data</span>
+          <button type="button" id="theme-toggle" aria-label="Switch to light mode">Light mode</button>
+          <button type="button" data-action="refresh-demo" aria-label="Refresh demo data">Refresh</button>
+        </div>
+      </header>
+
+      <div class="admin-content">
+        <nav id="promo-tab-bar" class="tab-bar" role="tablist" aria-label="Promotions and layout sections">
+          <button type="button" role="tab" class="tab-btn" data-tab="homepage" aria-selected="true">Homepage</button>
+          <button type="button" role="tab" class="tab-btn" data-tab="banners" aria-selected="false">Banners</button>
+          <button type="button" role="tab" class="tab-btn" data-tab="codes" aria-selected="false">Discount codes</button>
+        </nav>
+
+        <main id="app" class="workspace"></main>
+
+        <footer class="demo-footer">
+          <span>Interactive prototype inside the Incus Admin shell using sample store data.</span>
+          <div class="footer-state">
+            <label for="ui-state-select">Demo state</label>
+            <select id="ui-state-select" class="footer-select" aria-label="Preview UI state">
+              <option value="normal">Live sample</option>
+              <option value="empty">Empty</option>
+              <option value="loading">Loading</option>
+              <option value="error">Error</option>
+            </select>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <div id="publish-bar-root"></div>
+  <div id="drawer-root"></div>
+  <div class="toast-region" role="status" aria-live="polite" id="toast-root"></div>
+</body>
+</html>

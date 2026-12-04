@@ -19,8 +19,14 @@ vi.mock("next/image", () => ({
 }));
 
 describe("FluxProductsTab Hardware Catalog Enhancements", () => {
+  const collection = {
+    query: { page: 1, search: "", sort: "date-desc" },
+    meta: { page: 1, limit: 50, total: 2, totalPages: 1 },
+    stats: null, loading: false, error: null, setQuery: vi.fn(), reload: vi.fn(),
+  };
   const mockProducts = [
     {
+      slug: "fixture", specs: {}, warranty_months: 24, is_active: true,
       id: "prod-1",
       name: "AMD Ryzen 9 9950X",
       brand: "AMD",
@@ -33,6 +39,7 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
       variations: [],
     },
     {
+      slug: "fixture", specs: {}, warranty_months: 24, is_active: true,
       id: "prod-2",
       name: "NVIDIA GeForce RTX 4080 Super",
       brand: "ASUS",
@@ -41,7 +48,7 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
       retail_price: 21500000,
       stock_on_hand: 3,
       images: ["https://example.com/gpu.jpg"],
-      variations: [{ id: "v1", name: "White Edition" }],
+      variations: [{ id: "v1", name: "White Edition", productId: "prod-2", price: 21500000, stockCount: 0, attributes: { Color: "White" } }],
     },
   ];
 
@@ -49,8 +56,8 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );
@@ -66,8 +73,8 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );
@@ -82,15 +89,15 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );
 
-    // Stock should show unit count
-    expect(html).toContain("12 units");
-    expect(html).toContain("3 units");
+    // Stock should show only the count.
+    expect(html).toMatch(/<td[^>]*>12<\/td>/);
+    expect(html).toMatch(/<td[^>]*>3<\/td>/);
 
     // Must not wrap stock in badge containers
     expect(html).not.toContain("px-2.5 py-0.5 rounded-full text-[11px] font-bold border");
@@ -101,8 +108,8 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );
@@ -119,8 +126,8 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );
@@ -128,15 +135,15 @@ describe("FluxProductsTab Hardware Catalog Enhancements", () => {
     // Product title font size increased to text-sm sm:text-base
     expect(html).toContain("text-sm sm:text-base");
     // Table header font size increased to text-xs sm:text-sm
-    expect(html).toContain("text-xs sm:text-sm font-semibold uppercase tracking-wider text-zinc-400");
+    expect(html).toContain("text-xs sm:text-sm font-semibold text-zinc-400");
   });
 
   it("renders Bulk Import and Export CSV buttons with accessible tap targets", () => {
     const html = renderToStaticMarkup(
       React.createElement(FluxProductsTab, {
         products: mockProducts,
+        collection,
         onOpenNewProductModal: vi.fn(),
-        onEditProduct: vi.fn(),
         onDeleteProduct: vi.fn(),
       })
     );

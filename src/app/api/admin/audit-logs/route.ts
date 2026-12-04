@@ -5,6 +5,7 @@ import { withAccess } from "@/lib/auth/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdminPermission } from "@/lib/auth/rbac";
+import { auditScope, publicAuditEntry } from "@/lib/admin/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +24,16 @@ async function handleGET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 50)));
+    const requested = Number(searchParams.get("limit") || 50);
+    const limit = Number.isSafeInteger(requested) ? Math.min(100, Math.max(1, requested)) : 50;
     const entityType = searchParams.get("entity_type") || undefined;
-
-    const logs = await db.auditLogs.getRecentLogs(limit, entityType);
-
+    const role = perm.user!.role;
+    const logs = (await db.auditLogs.getRecentLogs(limit, entityType, auditScope(role))).map(entry => publicAuditEntry(entry, role));
     return NextResponse.json({
       success: true,
       count: logs.length,
       logs,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: any) {
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;

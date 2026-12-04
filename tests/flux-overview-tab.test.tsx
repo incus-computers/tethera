@@ -67,11 +67,9 @@ describe("FluxOverviewTab Enhancements", () => {
     expect(html).not.toContain("Welcome back");
   });
 
-  it("renders subtle gradient with sheen on the right on info cards and trajectory card", () => {
+  it("uses the shared theme gradient for every overview panel", () => {
     const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, defaultProps));
-    // Verify subtle gradient background has sheen on the right, not in the middle
-    expect(html).toContain("bg-gradient-to-r from-[#12141A] to-[#161B22]");
-    expect(html).not.toContain("via-[#161B22]");
+    expect(html.match(/admin-gradient-panel/g)).toHaveLength(8);
   });
 
   it("renders left-to-right progressive reveal clip path for Weekly Sales Trajectory graph", () => {
@@ -88,7 +86,7 @@ describe("FluxOverviewTab Enhancements", () => {
     expect(html).toContain("Daily Avg:");
     expect(html).toContain("<svg");
     // Verify line stroke path exists
-    expect(html).toContain("stroke=\"#37baf2\"");
+    expect(html).toContain('stroke="var(--admin-chart-line, #37baf2)"');
     // Verify vertical bar column tracks are NOT rendered
     expect(html).not.toContain("group/bar");
   });

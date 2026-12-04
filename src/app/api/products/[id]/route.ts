@@ -34,13 +34,14 @@ export const dynamic = "force-dynamic";
 
     // Also fetch current store inventory on the server
     const inventory = await db.inventory.getByProductAndStore(product.id);
+    const stockCount = Math.max(0, (inventory?.stock_on_hand ?? 0) - (inventory?.stock_reserved ?? 0));
+    const productWithStock = { ...product, stockCount, inStock: stockCount > 0 };
+    const [availableProduct] = await db.products.withVariantAvailability([productWithStock]);
 
     return NextResponse.json({
       success: true,
       product: {
-        ...publicCatalogProduct(product),
-        stockCount: inventory ? inventory.stock_on_hand - inventory.stock_reserved : 0,
-        inStock: inventory ? inventory.stock_on_hand > inventory.stock_reserved : false,
+        ...publicCatalogProduct(availableProduct),
       },
     });
   } catch (error: any) {

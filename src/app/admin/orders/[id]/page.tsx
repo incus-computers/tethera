@@ -1,6 +1,13 @@
 "use client";
+import { AdminThemeToggle } from "@/components/admin/AdminTheme";
+import { RevertOrderButton } from "@/components/admin/RevertOrderButton";
 
+import { OrderDispatchDialog } from "@/components/admin/OrderDispatchDialog";
+import { OrderShipmentHistory } from "@/components/admin/OrderShipmentHistory";
+import { OrderSerialsPanel } from "@/components/admin/OrderSerialsPanel";
+import { OrderReturnsPanel } from "@/components/admin/OrderReturnsPanel";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
+import { getOrderShippingMethod } from "@/lib/shipping/orderCourier";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -34,9 +41,11 @@ import {
 import { useAdminStore } from "@/lib/store/useAdminStore";
 import { formatRupiah } from "@/lib/utils/currency";
 import {
-  WORKFLOW_STAGES,
+  getOrderWorkflowStages,
   getWorkflowStageIndex,
-  getNextWorkflowStep,
+  canCancelAwaitingPayment,
+  canDispatchOrder,
+  getStaffOrderStep,
 } from "@/lib/utils/orderWorkflow";
 import { getStatusBadge } from "@/components/admin/FluxOverviewTab";
 
@@ -59,13 +68,15 @@ export default function ExclusiveOrderPage() {
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [showDispatch, setShowDispatch] = useState(false);
+  const [demoShipping, setDemoShipping] = useState(false);
+  const [shipmentVersion, setShipmentVersion] = useState(0);
 
   // Editable fields
   const [internalNotes, setInternalNotes] = useState("");
   const [isSavingNotes, setIsSavingNotes] = useState(false);
-  const [waybillInput, setWaybillInput] = useState("");
-  const [courierProviderInput, setCourierProviderInput] = useState("jne");
-  const [isSavingLogistics, setIsSavingLogistics] = useState(false);
+  const [pickupCode, setPickupCode] = useState("");
+  const [pickupError, setPickupError] = useState("");
 
   // Cancellation modal
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -83,6 +94,11 @@ export default function ExclusiveOrderPage() {
   useEffect(() => {
     initSession();
   }, [initSession]);
+
+  useEffect(() => {
+    fetch("/api/auth/environment").then(response => response.json())
+      .then(environment => setDemoShipping(environment.demo === true)).catch(() => {});
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -113,10 +129,6 @@ export default function ExclusiveOrderPage() {
       if (res.ok && data.success && data.order) {
         setOrder(data.order);
         setInternalNotes(data.order.notes || "");
-        setWaybillInput(data.order.waybill_id || data.order.tracking_number || "");
-        if (data.order.courier_provider) {
-          setCourierProviderInput(data.order.courier_provider);
-        }
       } else {
         // Try fallback to list endpoint with query parameter
         const fallbackRes = await fetch(`/api/admin/orders?id=${orderId}`, { headers });
@@ -124,12 +136,6 @@ export default function ExclusiveOrderPage() {
         if (fallbackRes.ok && fallbackData.success && fallbackData.order) {
           setOrder(fallbackData.order);
           setInternalNotes(fallbackData.order.notes || "");
-          setWaybillInput(
-            fallbackData.order.waybill_id || fallbackData.order.tracking_number || ""
-          );
-          if (fallbackData.order.courier_provider) {
-            setCourierProviderInput(fallbackData.order.courier_provider);
-          }
         } else {
           setError(data.error || fallbackData.error || "Order not found");
         }
@@ -146,8 +152,9 @@ export default function ExclusiveOrderPage() {
   }, [fetchOrder]);
 
   // Handle stage transition
-  const handleUpdateStatus = async (nextStatus: string) => {
-    if (!orderId) return;
+  const handleUpdateStatus = async (nextStatus: string, code?: string) => {
+    if (!orderId || !order) return;
+    setPickupError("");
     setIsUpdatingStatus(true);
     try {
       const headers: HeadersInit = {
@@ -157,18 +164,22 @@ export default function ExclusiveOrderPage() {
       const res = await fetch(`/api/admin/orders/${orderId}`, {
         method: "PUT",
         headers,
-        body: JSON.stringify({ nextStatus }),
+        body: JSON.stringify({ nextStatus, expectedStatus: order.status, pickupCode: code }),
       });
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setOrder((prev: any) => ({ ...prev, status: nextStatus }));
+        setOrder((prev: any) => ({ ...prev, ...data.order }));
+        setPickupCode("");
         showToast(data.message || `Order transitioned to ${nextStatus}`);
       } else {
-        alert(data.error || "Failed to update order status");
+        if (nextStatus === "collected") setPickupError(data.error || "Could not verify the pickup code.");
+        else alert(data.error || "Failed to update order status");
+        if (res.status === 409 && data.code !== "SERIALS_REQUIRED") void fetchOrder();
       }
     } catch (err: any) {
-      alert(err.message || "Error updating status");
+      if (nextStatus === "collected") setPickupError(err.message || "Could not verify the pickup code.");
+      else alert(err.message || "Error updating status");
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -202,44 +213,6 @@ export default function ExclusiveOrderPage() {
     }
   };
 
-  // Handle Save Logistics & Waybill
-  const handleSaveLogistics = async () => {
-    if (!orderId) return;
-    setIsSavingLogistics(true);
-    try {
-      const headers: HeadersInit = {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      };
-      const res = await fetch(`/api/admin/orders/${orderId}`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({
-          courier_provider: courierProviderInput,
-          waybill_id: waybillInput.trim(),
-          tracking_number: waybillInput.trim(),
-        }),
-      });
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        setOrder((prev: any) => ({
-          ...prev,
-          courier_provider: courierProviderInput,
-          waybill_id: waybillInput.trim(),
-          tracking_number: waybillInput.trim(),
-        }));
-        showToast("Logistics tracking details updated.");
-      } else {
-        alert(data.error || "Failed to update tracking info");
-      }
-    } catch (err: any) {
-      alert(err.message || "Error updating tracking");
-    } finally {
-      setIsSavingLogistics(false);
-    }
-  };
-
   // Handle Confirm Order Cancellation / Rejection
   const handleConfirmCancel = async () => {
     if (!orderId) return;
@@ -259,6 +232,7 @@ export default function ExclusiveOrderPage() {
         headers,
         body: JSON.stringify({
           nextStatus: "cancelled",
+          expectedStatus: order.status,
           notes: `Cancellation reason: ${finalReason}`,
         }),
       });
@@ -267,28 +241,19 @@ export default function ExclusiveOrderPage() {
       if (res.ok && data.success) {
         setOrder((prev: any) => ({
           ...prev,
-          status: "cancelled",
-          notes: `Cancellation reason: ${finalReason}`,
+          ...data.order,
         }));
         setShowCancelModal(false);
         showToast("Order cancelled and inventory released.");
       } else {
         alert(data.error || "Failed to cancel order");
+        if (res.status === 409) { setShowCancelModal(false); void fetchOrder(); }
       }
     } catch (err: any) {
       alert(err.message || "Error cancelling order");
     } finally {
       setIsCancelling(false);
     }
-  };
-
-  // Quick Dispatch Simulation
-  const handleGenerateWaybill = () => {
-    const randomWaybill = `TTH-${courierProviderInput.toUpperCase()}-${Math.floor(
-      100000000 + Math.random() * 900000000
-    )}`;
-    setWaybillInput(randomWaybill);
-    showToast("Generated simulated waybill number. Click Save to persist.");
   };
 
   // Handle Login if unauthenticated
@@ -307,8 +272,10 @@ export default function ExclusiveOrderPage() {
 
   // Derived properties
   const statusBadge = order ? getStatusBadge(order.status) : null;
-  const currentStageIndex = order ? getWorkflowStageIndex(order.status) : 0;
-  const nextStep = order ? getNextWorkflowStep(order.status) : null;
+  const currentStageIndex = order ? getWorkflowStageIndex(order.status, order.fulfillment_type) : 0;
+  const canWriteOrders = user?.role === "SUPER_ADMIN" || user?.role === "FULFILLMENT_OPERATOR";
+  const nextStep = order && canWriteOrders ? getStaffOrderStep(order) : null;
+  const canDispatch = canWriteOrders && order?.paid_at && order.fulfillment_type === "delivery" && canDispatchOrder(order.status);
   const totalVal = order
     ? Number(order.total ?? order.total_amount ?? order.totalPrice) || 0
     : 0;
@@ -497,15 +464,17 @@ export default function ExclusiveOrderPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => window.print()}
+            <AdminThemeToggle />
+            <a
+              href={`/api/admin/orders/${encodeURIComponent(order.id)}/invoice`}
+              target="_blank"
+              rel="noopener noreferrer"
               className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 hover:text-white inline-flex items-center gap-1.5 transition-colors flux-interactive-btn"
-              title="Print Order Receipt"
+              title="Open printable invoice"
             >
               <Printer className="w-3.5 h-3.5 text-slate-400" />
-              <span>Print Slip</span>
-            </button>
+              <span>Print Invoice</span>
+            </a>
             <button
               type="button"
               onClick={fetchOrder}
@@ -515,7 +484,7 @@ export default function ExclusiveOrderPage() {
               <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
               <span>Refresh</span>
             </button>
-            {order.status !== "cancelled" && (
+            {canWriteOrders && canCancelAwaitingPayment(order) && (
               <button
                 type="button"
                 onClick={() => setShowCancelModal(true)}
@@ -529,7 +498,7 @@ export default function ExclusiveOrderPage() {
         </div>
 
         {/* Top Order Hero Card */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up">
+        <div className="admin-gradient-panel admin-order-workflow rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/5 pb-4">
             <div className="space-y-1">
               <div className="flex items-center gap-3">
@@ -578,7 +547,14 @@ export default function ExclusiveOrderPage() {
                 </div>
               </div>
 
-              {nextStep && (
+              {user?.role === "SUPER_ADMIN" && <RevertOrderButton order={order} onReverted={() => { void fetchOrder(); }} />}
+              {canDispatch && (
+                <button type="button" onClick={() => setShowDispatch(true)}
+                  className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#37baf2] px-4 text-sm font-semibold text-[#0A0B0E] hover:bg-[#52c6f5]">
+                  <Truck className="h-4 w-4" /> Find Courier &amp; Dispatch
+                </button>
+              )}
+              {nextStep && nextStep.nextStatus !== "collected" && (
                 <button
                   type="button"
                   onClick={() => handleUpdateStatus(nextStep.nextStatus)}
@@ -604,28 +580,11 @@ export default function ExclusiveOrderPage() {
               <span className="font-bold uppercase tracking-wider text-slate-300">
                 Fulfillment Workflow Pipeline
               </span>
-              <div className="flex items-center gap-2">
-                <span className="text-slate-400 text-[11px]">Direct Status Override:</span>
-                <select
-                  value={order.status}
-                  onChange={(e) => handleUpdateStatus(e.target.value)}
-                  className="min-h-[44px] bg-white/5 border border-white/10 rounded-xl px-3 py-1 text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-[#37baf2] cursor-pointer"
-                >
-                  {WORKFLOW_STAGES.map((stg) => (
-                    <option key={stg.key} value={stg.key} className="bg-[#12141A] text-white">
-                      {stg.label}
-                    </option>
-                  ))}
-                  <option value="cancelled" className="bg-[#12141A] text-white">
-                    Cancelled / Refunded
-                  </option>
-                </select>
-              </div>
             </div>
 
             {/* Stepper Node Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-2">
-              {WORKFLOW_STAGES.map((stg, idx) => {
+            <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 ${order.fulfillment_type === "click_and_collect" ? "lg:grid-cols-5" : "lg:grid-cols-7"}`}>
+              {getOrderWorkflowStages(order.fulfillment_type).map((stg, idx) => {
                 const isPassed = currentStageIndex > idx && order.status !== "cancelled";
                 const isCurrent = currentStageIndex === idx && order.status !== "cancelled";
                 const isPending = currentStageIndex < idx || order.status === "cancelled";
@@ -633,13 +592,14 @@ export default function ExclusiveOrderPage() {
                 return (
                   <div
                     key={stg.key}
-                    onClick={() => handleUpdateStatus(stg.key)}
-                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-all ${
+                    aria-current={isCurrent ? "step" : undefined}
+                    data-workflow-state={isCurrent ? "current" : isPassed ? "passed" : "pending"}
+                    className={`admin-workflow-step p-3 rounded-xl border text-xs ${
                       isCurrent
                         ? "bg-[#37baf2]/10 border-[#37baf2] shadow-md shadow-[#37baf2]/10"
                         : isPassed
-                        ? "bg-emerald-500/10 border-emerald-500/20 hover:border-emerald-500/40 text-slate-300"
-                        : "bg-white/[0.02] border-white/5 hover:border-white/15 text-slate-400 opacity-60"
+                        ? "bg-emerald-500/10 border-emerald-500/20 text-slate-300"
+                        : "bg-white/[0.02] border-white/5 text-slate-400 opacity-60"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 mb-1.5">
@@ -781,9 +741,9 @@ export default function ExclusiveOrderPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-300">
-                    <span>Fulfillment Type:</span>
-                    <span className="font-semibold text-white uppercase">
-                      {order.fulfillment_type || "Delivery"}
+                    <span>Fulfillment:</span>
+                    <span className="font-semibold text-white text-right">
+                      {getOrderShippingMethod(order)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-300">
@@ -862,7 +822,7 @@ export default function ExclusiveOrderPage() {
                     {fullAddressString || "No delivery address registered."}
                   </div>
                   {address.deliveryNotes && (
-                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300/90 text-[11px]">
+                    <div className="admin-delivery-instructions p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300/90 text-[11px]">
                       <span className="font-bold">Instructions: </span>
                       {address.deliveryNotes}
                     </div>
@@ -871,72 +831,40 @@ export default function ExclusiveOrderPage() {
               </div>
             </div>
 
-            {/* Courier & Waybill Management Card */}
-            <div className="bg-[#12141A] rounded-2xl border border-white/10 p-5 shadow-xl space-y-4 flux-card-hover">
-              <div className="flex items-center justify-between border-b border-white/5 pb-3">
-                <div className="flex items-center gap-2">
-                  <Truck className="w-4 h-4 text-emerald-400" />
-                  <h2 className="text-sm font-bold text-white tracking-tight uppercase">
-                    Logistics &amp; Tracking
-                  </h2>
-                </div>
-                <span className="text-[10px] text-slate-400">
-                  {order.courier_service_code || "Courier"}
-                </span>
-              </div>
+            <OrderSerialsPanel key={order.id} orderId={order.id} orderStatus={order.status} canEdit={canWriteOrders} />
 
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Courier Provider
-                  </label>
-                  <select
-                    value={courierProviderInput}
-                    onChange={(e) => setCourierProviderInput(e.target.value)}
-                    className="w-full min-h-[44px] bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-[#37baf2]"
-                  >
-                    <option value="jne" className="bg-[#12141A] text-white">JNE Express</option>
-                    <option value="jnt" className="bg-[#12141A] text-white">J&amp;T Express</option>
-                    <option value="sicepat" className="bg-[#12141A] text-white">SiCepat Express</option>
-                    <option value="anteraja" className="bg-[#12141A] text-white">AnterAja</option>
-                    <option value="gojek" className="bg-[#12141A] text-white">GoSend Instant</option>
-                    <option value="grab" className="bg-[#12141A] text-white">GrabExpress Instant</option>
-                  </select>
-                </div>
+            {(canWriteOrders || user?.role === "SUPPORT_AGENT") &&
+              <OrderReturnsPanel key={`returns-${order.id}`} order={order} canWrite={user?.role === "SUPER_ADMIN"} canInspect={canWriteOrders}
+                onChanged={status => setOrder((current: any) => ({ ...current, status }))} />}
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-semibold text-slate-400">
-                      Tracking / Waybill ID
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleGenerateWaybill}
-                      className="text-[10px] text-[#37baf2] hover:underline"
-                    >
-                      Generate Mock Waybill
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={waybillInput}
-                    onChange={(e) => setWaybillInput(e.target.value)}
-                    placeholder="Enter tracking number..."
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-xs focus:outline-none focus:ring-1 focus:ring-[#37baf2]"
-                  />
-                </div>
+            {order.fulfillment_type === "delivery" && (
+              <OrderShipmentHistory key={`${order.id}-${shipmentVersion}`} orderId={order.id} orderStatus={order.status} canDispatch={canWriteOrders}
+                onChanged={status => setOrder((current: any) => ({ ...current, status }))} />
+            )}
 
-                <button
-                  type="button"
-                  onClick={handleSaveLogistics}
-                  disabled={isSavingLogistics}
-                  className="w-full min-h-[44px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs inline-flex items-center justify-center gap-2 transition-colors flux-interactive-btn"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isSavingLogistics ? "Updating..." : "Save Logistics & Tracking"}</span>
+            {nextStep?.nextStatus === "collected" && (
+              <form id="pickup-handoff" onSubmit={event => { event.preventDefault(); void handleUpdateStatus("collected", pickupCode); }}
+                className="bg-[#12141A] rounded-2xl border border-white/10 p-5 space-y-3 scroll-mt-24">
+                <h2 className="text-sm font-bold text-white">Confirm Pickup</h2>
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                  <p className="text-xs text-slate-300">Order pickup code</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tracking-[0.25em] text-white">
+                    {/^\d{4}$/.test(order.pickup_code ?? "") ? order.pickup_code : "Unavailable"}
+                  </p>
+                </div>
+                <label className="block text-xs text-slate-300">
+                  Customer pickup code
+                  <input type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pickupCode}
+                    onChange={event => { setPickupCode(event.target.value.replace(/\D/g, "")); setPickupError(""); }}
+                    className="mt-2 w-full min-h-[44px] rounded-xl border border-white/10 bg-white/5 px-3 text-white" />
+                </label>
+                {pickupError && <p role="alert" className="text-xs text-rose-300">{pickupError}</p>}
+                <button type="submit" disabled={isUpdatingStatus || pickupCode.length !== 4}
+                  className="min-h-[44px] rounded-xl bg-[#37baf2] px-4 text-xs font-bold text-[#0A0B0E] disabled:opacity-40">
+                  {isUpdatingStatus ? "Verifying?" : "Verify Code and Confirm Pickup"}
                 </button>
-              </div>
-            </div>
+              </form>
+            )}
 
             {/* Internal Admin Notes Card */}
             <div className="bg-[#12141A] rounded-2xl border border-white/10 p-5 shadow-xl space-y-3 flux-card-hover">
@@ -968,6 +896,15 @@ export default function ExclusiveOrderPage() {
           </div>
         </div>
       </div>
+
+      {showDispatch && (
+        <OrderDispatchDialog order={order} demo={demoShipping} authToken={token} onClose={() => setShowDispatch(false)}
+          onBooked={result => {
+            if (!result.insuranceReview) showToast(result.message);
+            setOrder((current: any) => ({ ...current, ...result.order }));
+            setShipmentVersion(version => version + 1);
+          }} />
+      )}
 
       {/* Cancellation Modal */}
       {showCancelModal && (
@@ -1041,7 +978,7 @@ export default function ExclusiveOrderPage() {
                 type="button"
                 onClick={handleConfirmCancel}
                 disabled={isCancelling}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg shadow-rose-500/20 flux-interactive-btn"
+                className="min-h-[44px] px-4 py-2 admin-filled-action rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs inline-flex items-center gap-2 shadow-lg shadow-rose-500/20 flux-interactive-btn"
               >
                 {isCancelling ? "Cancelling..." : "Confirm Cancellation"}
               </button>

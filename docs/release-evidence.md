@@ -8,7 +8,7 @@ For each completed check record a date, operator/reviewer, exact target project/
 | --- | --- | --- |
 | Target database | User reported all migrations completed, including Steps 15 and 17, on 2026-11-09; earlier readiness results covered Step 14 | Record target reference/applied versions and current readiness evidence; no independent connected verification or new readiness result was supplied with the latest confirmation |
 | Local regression/build/browser checks | 2026-11-10: 655 tests, TypeScript, production build and 14 desktop/mobile journeys passed, including real local image optimization and fixed English; report paths in operations-and-privacy.md | Hosted CI checks/branch protection still need setup; retain CI artifacts for the release revision |
-| Hosted Auth/MFA/ownership/RLS | Local negative and PostgreSQL role tests | Actual staging JWT/PostgREST tests and staff enrollment/access review |
+| Hosted authentication, ownership and RLS | Local negative and PostgreSQL role tests | Staging JWT/PostgREST tests and staff account access review |
 | Hosted shared budgets | Local RPC tests and denial/outage fixtures | Multi-instance staging test, verified ingress header overwrite/origin restriction, 429/503 recovery and chosen limits |
 | HTTPS, CSP, host time/body limits, WAF | Local CSP/header implementation and browser checks | Deployed headers/nonces/TLS checks, real map/payment compatibility and edge-limit tests |
 | Merchant policies/contact/hours | Supplied Incus contacts/address; bilingual starters remain drafts | Merchant-approved final terms/retention/processors, true hours and effective version |

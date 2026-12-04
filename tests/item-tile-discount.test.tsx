@@ -17,6 +17,15 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/components/cpu",
 }));
 
+// Static rendering exercises the catalog tiles after their API data has loaded.
+vi.mock("@/lib/data/useComponentCatalog", () => ({
+  useComponentCatalog: (slot?: string) => ({
+    items: MOCK_COMPONENTS.filter(part => !slot || part.slot === slot),
+    loading: false,
+    error: false,
+  }),
+}));
+
 // Mock next/image for static markup rendering in tests
 vi.mock("next/image", () => ({
   default: ({ src, alt, fill, className, priority, ...rest }: any) => {

@@ -1,0 +1,40 @@
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--admin-border, #394352);
+  border-radius: .75rem;
+  background: var(--admin-panel, #161921);
+  color: var(--admin-title, #f1f5f9);
+  color-scheme: dark;
+  box-shadow: 0 22px 70px rgb(0 0 0 / 30%);
+}
+
+:global(html:not(.dark) [data-admin-theme]) .dialog { color-scheme: light; }
+.dialog::backdrop { background: rgb(5 9 14 / 70%); }
+.dialog form { display: grid; gap: .85rem; padding: 1.25rem; }
+.dialog h2 { font-size: 1.25rem; font-weight: 600; }
+.dialog label { display: grid; gap: .4rem; min-width: 0; font-size: .9375rem; font-weight: 500; }
+.dialog :is(input, select, button) {
+  min-height: 44px;
+  padding: .5rem .75rem;
+  border: 1px solid var(--admin-border, #394352);
+  border-radius: .45rem;
+}
+.dialog :is(input, select) { width: 100%; min-width: 0; background: var(--admin-input, #10131a); font-size: 1rem; }
+.dialog :is(input, select, button):focus-visible { outline: 2px solid var(--admin-chart-line, #37baf2); outline-offset: 2px; }
+.dialog p { color: var(--admin-muted, #aab5c3); font-size: .875rem; }
+.dialog [role="alert"] { color: #fda4af; }
+:global(html:not(.dark) [data-admin-theme]) .dialog [role="alert"] { color: #9f1239; }
+.dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; padding-top: .4rem; }
+.dialog footer button { display: inline-flex; align-items: center; gap: .45rem; }
+.dialog button:hover:not(:disabled) { background: var(--admin-hover-surface, #242b36); }
+.dialog button[type="submit"] { background: #52e394; border-color: transparent; color: #0a1b12; font-weight: 600; }
+.dialog button[type="submit"]:hover:not(:disabled) { background: #7becaa; }
+.dialog button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 420px) { .dates { grid-template-columns: 1fr; } }

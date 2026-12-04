@@ -11,7 +11,7 @@ export function BackgroundJobsPanel({canManage}:{canManage:boolean}){
  {error&&<p role="alert" className="text-red-400">{error}</p>}
  {data&&<><p className="text-xs">Worker: {data.stale?"No recent completed run. Check the scheduler.":"Recent run completed."}</p>
  <div className="flex flex-wrap gap-3 text-xs">{Object.entries(data.counts).map(([state,n])=><span key={state}>{state}: {String(n)}</span>)}</div>
- {demo&&canManage&&<button disabled={busy} onClick={()=>act("run_demo")} className="rounded-lg bg-sky-700 px-4 py-3">Run dummy worker now</button>}
+ {demo&&canManage&&<button disabled={busy} onClick={()=>act("run_demo")} className="admin-filled-action rounded-lg bg-sky-700 px-4 py-3 text-white">Run dummy worker now</button>}
  <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr><th>Job</th><th>Status / attempts</th><th>Issue</th><th>Actions</th></tr></thead><tbody>{data.jobs.map((j:any)=><tr key={j.id} className="border-t border-white/10"><td className="py-3 pr-3">{j.kind}<small className="block font-mono">{j.id}</small></td><td>{j.status} / {j.attempts}</td><td>{j.last_error||"-"}</td><td>{canManage&&["blocked","review","dead","retry"].includes(j.status)&&<div className="flex gap-3"><button disabled={busy} onClick={()=>act("retry",j.id)} className="underline">Retry</button><button disabled={busy} onClick={()=>act("resolve",j.id)} className="underline">Resolve</button><button disabled={busy} onClick={()=>act("cancel",j.id)} className="underline">Cancel job</button></div>}</td></tr>)}</tbody></table></div></>}
  </section>;
 }

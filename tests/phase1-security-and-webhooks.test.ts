@@ -208,8 +208,7 @@ describe("Phase 1 Security & Webhook Architecture", () => {
 
       expect(res.status).toBe(200);
       expect(json.shippingFee).toBe(0);
-      expect(json.pickupCode).toBeDefined();
-      expect(json.pickupCode.length).toBe(4);
+      expect(json).not.toHaveProperty("pickupCode");
     });
 
     it("atomically increments reserved inventory count when order is placed", async () => {

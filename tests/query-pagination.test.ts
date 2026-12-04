@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bootstrapPostgres } from "./support/postgres";
+import { adminProductCategoryAliases } from "@/lib/data/adminHardwareCategories";
 let pg: Awaited<ReturnType<typeof bootstrapPostgres>>;
 async function read(kind: string, filters: object = {}, page = 1, limit = 50, owner: string | null = null) {
   return (await pg.query<{ r: any }>("select public.read_collection_page($1,$2::jsonb,$3,$4,$5) r", [kind, JSON.stringify(filters), page, limit, owner])).rows[0].r;
@@ -26,6 +27,48 @@ beforeAll(async () => {
 afterAll(async () => { await pg?.close(); });
 
 describe("indexed collection pages beyond the default transport row cap", () => {
+  it("counts and pages only stock results that match the selected category and search", async () => {
+    await pg.exec(`
+      insert into public.products (id,sku,name,slug,brand,retail_price,category_id,category_slug,created_at) values
+        ('stock-ssd-a','SSD-10','zebra fixture SSD','fixture-ssd-a','Fixture',1000,null,'storage','2026-01-10'),
+        ('stock-ssd-b','ssd-2','Alpha fixture SSD','fixture-ssd-b','Fixture',3000,null,'ssd','2026-01-05'),
+        ('stock-ssd-c','200','beta fixture SSD','fixture-ssd-c','Fixture',2000,'cat-storage',null,'2025-12-01'),
+        ('stock-cable','STORAGE-CABLE','Fixture SSD cable','fixture-ssd-cable','Fixture',4000,null,'storage-cables','2026-02-01');
+      insert into public.store_inventory (product_id,store_id,stock_on_hand,stock_reserved) values
+        ('stock-ssd-a','00000000-0000-0000-0000-000000000001',8,2),
+        ('stock-ssd-b','00000000-0000-0000-0000-000000000001',6,3);
+    `);
+    const stockPage = async (filters: object, page: number, limit = 2) => (await pg.query<{ result: any }>(
+      "select public.read_admin_product_page($1::jsonb, $2, $3) result",
+      [JSON.stringify({ category: "storage", categoryAliases: adminProductCategoryAliases("storage"), ...filters }), page, limit],
+    )).rows[0].result;
+    try {
+      const first = await stockPage({}, 1);
+      expect(first.rows.map((row: any) => row.id)).toEqual(["stock-ssd-a", "stock-ssd-b"]);
+      expect(first.pagination).toEqual({ page: 1, limit: 2, total: 3, totalPages: 2 });
+      expect(first.stats.categorySlugs).toContain("storage-cables");
+      const final = await stockPage({}, 9);
+      expect(final.rows).toMatchObject([{ id: "stock-ssd-c", category_slug: "storage" }]);
+      expect(final.pagination.page).toBe(2);
+      const low = await stockPage({ stock: "low", search: "fixture" }, 1);
+      expect(low.rows).toMatchObject([{ id: "stock-ssd-b", stock_available: 3 }]);
+      expect(low.pagination.total).toBe(1);
+      expect((await stockPage({ stock: "out" }, 1)).rows.map((row: any) => row.id)).toEqual(["stock-ssd-c"]);
+      expect((await stockPage({ sort: "total-desc" }, 1, 1)).rows[0].id).toBe("stock-ssd-b");
+      const skusAscending = await stockPage({ sort: "sku-asc" }, 1);
+      expect(skusAscending.rows.map((row: any) => row.sku)).toEqual(["200", "ssd-2"]);
+      expect((await stockPage({ sort: "sku-asc" }, 2)).rows.map((row: any) => row.sku)).toEqual(["SSD-10"]);
+      expect((await stockPage({ sort: "sku-desc" }, 1)).rows.map((row: any) => row.sku)).toEqual(["SSD-10", "ssd-2"]);
+      expect((await stockPage({ sort: "name-asc" }, 1)).rows.map((row: any) => row.id)).toEqual(["stock-ssd-b", "stock-ssd-c"]);
+      expect((await stockPage({ sort: "name-desc" }, 1)).rows.map((row: any) => row.id)).toEqual(["stock-ssd-a", "stock-ssd-c"]);
+      expect((await pg.query("select sku from unnest(array['418','3','0010','2']) as fixture(sku) order by public.admin_product_sku_key(sku)")).rows)
+        .toEqual([{ sku: "2" }, { sku: "3" }, { sku: "0010" }, { sku: "418" }]);
+      expect((await stockPage({ category: "cpu", categoryAliases: adminProductCategoryAliases("cpu"), search: "Rare needle" }, 1)).pagination.total).toBe(2);
+    } finally {
+      await pg.exec("delete from public.products where id in ('stock-ssd-a','stock-ssd-b','stock-ssd-c','stock-cable')");
+    }
+  });
+
   it("searches and counts the entire active catalog before paging, including beyond 1000 rows", async () => {
     const result = await read("catalog", { search: "Rare needle" });
     expect(result.rows.map((r: any) => r.id)).toEqual(["page-1050"]);
@@ -74,6 +117,33 @@ describe("indexed collection pages beyond the default transport row cap", () => 
     expect(result.rows[0].items[0].product).not.toHaveProperty("cost_price");
     const admin = await read("orders", { id: "order-0001" });
     expect(admin.rows[0].items[0].unit_cost_snapshot).toBe(700); expect(admin.rows[0].notes).toBe("private note");
+  });
+  it("finds completed orders beyond the loaded staff page", async () => {
+    const first = await read("orders", {}, 1, 1);
+    expect(first.rows[0].id).not.toBe("order-1050");
+    const completed = await read("orders", { status: "delivered" }, 1, 1);
+    expect(completed.pagination.total).toBe(1);
+    expect(completed.rows[0]).toMatchObject({ id: "order-1050", status: "collected" });
+  });
+  it("omits new columns and internal JSON fields from shopper order pages while preserving staff detail", async () => {
+    await pg.exec(`alter table public.orders add column case_routing text;
+      alter table public.order_items add column fulfillment_memo text;
+      update public.orders set case_routing='private route',
+        shipping_address='{"street":"Fixture Street","internal_route":"private","unit":{"warehouse":"private"}}',
+        courier_info='{"tracking_id":"TRACK-123","quote_origin":{"warehouse":"private"},"service_name":"Regular"}'
+        where id='order-0001';
+      update public.order_items set checkout_metadata='{"supplier":"private"}', fulfillment_memo='private memo'
+        where id='item-0001';`);
+    const shopper = (await read("orders", { id: "order-0001" }, 1, 50, "owner-a")).rows[0];
+    expect(shopper.shipping_address).toEqual({ street: "Fixture Street" });
+    expect(shopper.courier_info).toEqual({ tracking_id: "TRACK-123", service_name: "Regular" });
+    expect(shopper).not.toHaveProperty("case_routing");
+    expect(shopper.items[0]).not.toHaveProperty("checkout_metadata");
+    expect(shopper.items[0]).not.toHaveProperty("fulfillment_memo");
+    const staff = (await read("orders", { id: "order-0001" })).rows[0];
+    expect(staff.case_routing).toBe("private route");
+    expect(staff.items[0].checkout_metadata).toEqual({ supplier: "private" });
+    expect(staff.courier_info.quote_origin).toEqual({ warehouse: "private" });
   });
   it("does not expose a foreign custom build attached to an owned historical order", async () => {
     await pg.exec(`insert into auth.users(id) values('11111111-1111-4111-8111-111111111111'),('22222222-2222-4222-8222-222222222222');

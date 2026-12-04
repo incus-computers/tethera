@@ -1,4 +1,13 @@
-import { Product, StoreInventory } from "../db/types";
+import type { Category, PcBuilderSlot, Product, StoreInventory } from "../db/types";
+import { AdminInputError, MAX_QUANTITY, rupiah } from "@/lib/admin/input";
+import { checkSalePrice, MANAGED_PRODUCT_SPECS } from "@/lib/admin/productInput";
+import { encodeCsvRow, needsSpreadsheetEscape, type CsvCell } from "./spreadsheetCsv";
+import { PREBUILT_CATEGORY } from "@/lib/data/prebuiltComponents";
+import { HARDWARE_CATEGORIES } from "@/lib/data/adminHardwareCategories";
+import { categorySlugFromName } from "@/lib/data/productCategories";
+
+const TEXT_ENCODING_COLUMN = "_incus_text_encoding";
+const TEXT_ENCODING_VERSION = "apostrophe-v1";
 
 export interface CsvRowError {
   rowNumber: number;
@@ -15,11 +24,15 @@ export interface CsvImportPreviewItem {
   variantName?: string | null;
   brand: string;
   categorySlug: string;
+  categoryName?: string;
+  categoryId?: string;
+  categorySlot?: PcBuilderSlot | null;
   retailPrice: number;
   salePrice?: number | null;
   costPrice?: number | null;
   stockOnHand?: number | null;
   stockDelta?: number | null;
+  expectedStock?: number;
   status: "ACTIVE" | "DRAFT" | "ARCHIVED";
   description?: string | null;
   specs: Record<string, string>;
@@ -27,7 +40,7 @@ export interface CsvImportPreviewItem {
 }
 
 // Canonical category aliases dictionary
-const CATEGORY_MAP: Record<string, string> = {
+const CATEGORY_ALIASES: Record<string, string> = {
   cpu: "cpu",
   processor: "cpu",
   processors: "cpu",
@@ -60,26 +73,31 @@ const CATEGORY_MAP: Record<string, string> = {
   os: "operating-systems",
   peripheral: "peripherals",
   peripherals: "peripherals",
-  mouse: "peripherals",
-  keyboard: "peripherals",
   headset: "peripherals",
   monitor: "monitors",
   monitors: "monitors",
+  "other peripherals": "other-peripherals",
+  "prebuilt systems": PREBUILT_CATEGORY,
 };
+
+const categoriesByAlias = new Map(Object.entries(CATEGORY_ALIASES).map(([name, slug]) => [categorySlugFromName(name), slug]));
+const hardwareBySlug = new Map<string, (typeof HARDWARE_CATEGORIES)[number]>(HARDWARE_CATEGORIES.map(category => [category.slug, category]));
+for (const category of HARDWARE_CATEGORIES) {
+  categoriesByAlias.set(category.slug, category.slug);
+  categoriesByAlias.set(categorySlugFromName(category.name), category.slug);
+}
 
 /**
  * Normalizes human-friendly category names to canonical database slugs
  */
 export function normalizeCategory(input?: string | null): string | null {
-  if (!input) return null;
-  const clean = input.trim().toLowerCase();
-  return CATEGORY_MAP[clean] || null;
+  return input ? categoriesByAlias.get(categorySlugFromName(input)) ?? null : null;
 }
 
 /**
  * Robust RFC 4180 CSV line parser supporting quoted commas and escaped quotes
  */
-export function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string, delimiter = ","): string[] {
   const values: string[] = [];
   let cur = "";
   let inQuotes = false;
@@ -99,7 +117,7 @@ export function parseCsvLine(line: string): string[] {
       continue;
     }
 
-    if (char === "," && !inQuotes) {
+    if (char === delimiter && !inQuotes) {
       values.push(cur.trim());
       cur = "";
       i++;
@@ -121,44 +139,67 @@ export function parseProductCsv(csvContent: string): {
   headers: string[];
   rows: Record<string, string>[];
 } {
-  const lines = csvContent
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+  const lines: string[] = [];
+  let start = 0;
+  let inQuotes = false;
+  for (let index = 0; index < csvContent.length; index++) {
+    const character = csvContent[index];
+    if (character === '"') {
+      if (inQuotes && csvContent[index + 1] === '"') index++;
+      else inQuotes = !inQuotes;
+    } else if (!inQuotes && (character === "\r" || character === "\n")) {
+      const record = csvContent.slice(start, index).trim();
+      if (record) lines.push(record);
+      if (character === "\r" && csvContent[index + 1] === "\n") index++;
+      start = index + 1;
+    }
+  }
+  const lastRecord = csvContent.slice(start).trim();
+  if (lastRecord) lines.push(lastRecord);
 
   if (lines.length === 0) {
     return { headers: [], rows: [] };
   }
 
-  const rawHeaders = parseCsvLine(lines[0]);
-  const headers = rawHeaders.map((h) => h.toLowerCase().trim());
+  if (inQuotes) throw new AdminInputError("csv", "The CSV contains an unclosed quote. Check the affected cell and export the file again.");
+
+  const commaHeaders = parseCsvLine(lines[0]);
+  const semicolonHeaders = parseCsvLine(lines[0], ";");
+  const delimiter = semicolonHeaders.length > commaHeaders.length ? ";" : ",";
+  const rawHeaders = delimiter === ";" ? semicolonHeaders : commaHeaders;
+  const normalizedHeaders = rawHeaders.map(header => {
+    const lower = header.toLowerCase().trim();
+    return lower.startsWith("spec_") ? lower : lower.replace(/[\s-]+/g, "_");
+  });
+  const namedHeaders = normalizedHeaders.filter(Boolean);
+  if (new Set(namedHeaders).size !== namedHeaders.length) {
+    throw new AdminInputError("csv", "The CSV contains duplicate column names. Keep one column for each field.");
+  }
+  const encodingIndex = normalizedHeaders.indexOf(TEXT_ENCODING_COLUMN);
+  const headers = normalizedHeaders.filter(header => header !== TEXT_ENCODING_COLUMN);
 
   const rows: Record<string, string>[] = [];
 
   for (let idx = 1; idx < lines.length; idx++) {
-    const values = parseCsvLine(lines[idx]);
+    const values = parseCsvLine(lines[idx], delimiter);
+    if (values.slice(normalizedHeaders.length).some(Boolean)) {
+      throw new AdminInputError("csv", `CSV row ${idx + 1} has more columns than the header. Put quotes around values that contain the column separator.`);
+    }
     const row: Record<string, string> = {};
+    const encoded = encodingIndex >= 0 && values[encodingIndex] === TEXT_ENCODING_VERSION;
 
-    headers.forEach((header, colIndex) => {
-      row[header] = values[colIndex] ?? "";
+    normalizedHeaders.forEach((header, colIndex) => {
+      if (header === TEXT_ENCODING_COLUMN) return;
+      const value = values[colIndex] ?? "";
+      row[header] = encoded && value.startsWith("'") && needsSpreadsheetEscape(value.slice(1))
+        ? value.slice(1).trim()
+        : value;
     });
 
     rows.push(row);
   }
 
   return { headers, rows };
-}
-
-/**
- * Escapes values for safe CSV output
- */
-function escapeCsvValue(val: any): string {
-  if (val === undefined || val === null) return "";
-  const str = String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
 }
 
 /**
@@ -196,10 +237,10 @@ export function generateSampleCsvTemplate(): string {
       "",
       "AMD",
       "CPU",
-      "8999000",
+      8999000,
       "",
-      "7200000",
-      "25",
+      7200000,
+      25,
       "",
       "ACTIVE",
       "High-performance 8-core gaming processor with 3D V-Cache.",
@@ -218,10 +259,10 @@ export function generateSampleCsvTemplate(): string {
       "Black 32GB",
       "Corsair",
       "RAM",
-      "2199000",
+      2199000,
       "",
-      "1750000",
-      "15",
+      1750000,
+      15,
       "",
       "ACTIVE",
       "Low profile DDR5 desktop memory module.",
@@ -240,10 +281,10 @@ export function generateSampleCsvTemplate(): string {
       "White 32GB",
       "Corsair",
       "RAM",
-      "2299000",
+      2299000,
       "",
-      "1800000",
-      "10",
+      1800000,
+      10,
       "",
       "ACTIVE",
       "Low profile DDR5 desktop memory module in pure white.",
@@ -257,9 +298,7 @@ export function generateSampleCsvTemplate(): string {
     ],
   ];
 
-  const headerLine = headers.join(",");
-  const dataLines = sampleRows.map((r) => r.map(escapeCsvValue).join(",")).join("\n");
-  return `${headerLine}\n${dataLines}\n`;
+  return [encodeCsvRow(headers), ...sampleRows.map(encodeCsvRow)].join("\n") + "\n";
 }
 
 /**
@@ -274,7 +313,7 @@ export function generateCatalogCsv(
   products.forEach((p) => {
     if (p.specs && typeof p.specs === "object") {
       Object.keys(p.specs).forEach((k) => {
-        if (k !== "variations") specKeySet.add(k);
+        if (!MANAGED_PRODUCT_SPECS.has(k) && ["string", "number", "boolean"].includes(typeof p.specs[k])) specKeySet.add(k);
       });
     }
   });
@@ -298,12 +337,14 @@ export function generateCatalogCsv(
     "description",
   ];
 
-  const allHeaders = [...baseHeaders, ...specHeaders];
-  const lines: string[] = [allHeaders.join(",")];
+  const allHeaders = [...baseHeaders, "stock_expected", ...specHeaders];
+  const dataLines: string[] = [];
+  let hasEscapedText = false;
 
   products.forEach((prod) => {
     const inv = inventoryMap.get(prod.id);
-    const stockOnHand = inv ? inv.stock_on_hand : 10;
+    // Product CSVs cannot set a parent balance for products stocked by variant.
+    const stockOnHand = prod.variations?.some(variant => variant.isActive !== false) ? "" : inv?.stock_on_hand ?? 0;
     const baseRow = [
       prod.sku,
       "",
@@ -318,25 +359,55 @@ export function generateCatalogCsv(
       "", // stock_delta empty on export
       prod.is_active ? "ACTIVE" : "DRAFT",
       prod.description ?? "",
+      stockOnHand,
     ];
 
-    const specValues = sortedSpecKeys.map((k) => {
-      const val = prod.specs ? prod.specs[k] : undefined;
-      return val !== undefined ? String(val) : "";
+    const specValues = sortedSpecKeys.map((k): CsvCell => {
+      const val = prod.specs?.[k];
+      return typeof val === "string" || typeof val === "number" || typeof val === "boolean" ? val : "";
     });
 
-    lines.push([...baseRow, ...specValues].map(escapeCsvValue).join(","));
+    const row = [...baseRow, ...specValues];
+    if (!hasEscapedText) hasEscapedText = row.some(value => typeof value === "string" && needsSpreadsheetEscape(value));
+    dataLines.push(encodeCsvRow(row));
   });
 
-  return lines.join("\n") + "\n";
+  if (hasEscapedText) {
+    // The marker lets the importer recover original text without guessing for third-party CSVs.
+    allHeaders.push(TEXT_ENCODING_COLUMN);
+  }
+  const lines = hasEscapedText ? dataLines.map(line => `${line},${TEXT_ENCODING_VERSION}`) : dataLines;
+  return [encodeCsvRow(allHeaders), ...lines].join("\n") + "\n";
 }
 
 /**
  * Strict All-or-Nothing pre-flight validator for bulk product CSV rows
  */
+function csvRupiah(raw: string, field: string): number {
+  const amount = raw.replace(/^rp\.?\s*/i, "");
+  if (!/^\d+$/.test(amount) && !/^\d{1,3}([.,])\d{3}(?:\1\d{3})*$/.test(amount)) {
+    throw new AdminInputError(field, `${field} must be a non-negative whole rupiah amount.`);
+  }
+  return rupiah(Number(amount.replace(/[.,]/g, "")), field);
+}
+
+function csvStockQuantity(raw: string, allowNegative = false): number | null {
+  const text = raw.normalize("NFKC").replace(/[\u200B\uFEFF]/g, "").trim().replace(/^'\s*/, "");
+  const negative = /^[-\u2212]/.test(text);
+  if (negative && !allowNegative) return null;
+  const unsigned = text.replace(/^[+\-\u2212]/, "");
+  const grouped = unsigned.match(/^([1-9]\d{0,2}([., ])\d{3}(?:\2\d{3})*)(?:([.,])0+)?$/);
+  const decimal = unsigned.match(/^(\d+)(?:[.,]0+)?$/);
+  const digits = grouped && grouped[2] !== grouped[3] ? grouped[1].replace(/[., ]/g, "") : decimal?.[1];
+  if (!digits) return null;
+  const value = Number(digits);
+  return Number.isSafeInteger(value) && value <= MAX_QUANTITY ? (negative ? -value : value) : null;
+}
+
 export function validateBulkCsvRows(
   rows: Record<string, any>[],
-  existingSkus: Set<string>
+  existingSkus: Set<string>,
+  categories: readonly Category[] = [],
 ): {
   isValid: boolean;
   errors: CsvRowError[];
@@ -345,15 +416,24 @@ export function validateBulkCsvRows(
   const errors: CsvRowError[] = [];
   const preview: CsvImportPreviewItem[] = [];
   const seenSkusInBatch = new Set<string>();
+  const categoriesBySlug = new Map(categories.map(category => [category.slug.toLowerCase(), category]));
+  const categoryNameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  const categoriesByName = new Map(categories.map(category => [categoryNameKey(category.name), category]));
+  const categoriesByNormalizedName = new Map<string, Category | null>();
+  for (const category of categories) {
+    const key = categorySlugFromName(category.name);
+    if (key) categoriesByNormalizedName.set(key, categoriesByNormalizedName.has(key) ? null : category);
+  }
 
   rows.forEach((row, index) => {
     const rowNumber = index + 2; // +1 for 0-index, +1 for header row
     const sku = (row.sku || "").trim().toUpperCase();
     const name = (row.name || "").trim();
-    const categoryRaw = (row.category || row.category_slug || "").trim();
+    const categoryRaw = (row.category || row.category_name || row.category_slug || "").trim();
     const retailPriceRaw = (row.retail_price || row.price || "").trim();
-    const stockOnHandRaw = (row.stock_on_hand || "").trim();
+    const stockOnHandRaw = (row.stock_on_hand || row.on_hand || "").trim();
     const stockDeltaRaw = (row.stock_delta || "").trim();
+    const expectedStockRaw = (row.stock_expected || "").trim();
     const parentSku = (row.parent_sku || "").trim().toUpperCase() || null;
     const variantName = (row.variant_name || "").trim() || null;
 
@@ -387,25 +467,45 @@ export function validateBulkCsvRows(
     }
 
     // 3. Category Validation
-    const normalizedCat = normalizeCategory(categoryRaw);
-    if (!normalizedCat) {
+    const categoryText = categoryNameKey(categoryRaw);
+    const categoryKey = categorySlugFromName(categoryRaw);
+    const registeredCategory = categoriesBySlug.get(categoryText) ?? categoriesByName.get(categoryText)
+      ?? categoriesBySlug.get(categoryKey) ?? categoriesByNormalizedName.get(categoryKey);
+    const normalizedCat = registeredCategory?.slug ?? normalizeCategory(categoryRaw);
+    const catalogCategory = normalizedCat ? categoriesBySlug.get(normalizedCat.toLowerCase()) : undefined;
+    const hardwareCategory = normalizedCat ? hardwareBySlug.get(normalizedCat) : undefined;
+    if (!normalizedCat || normalizedCat === PREBUILT_CATEGORY) {
       errors.push({
         rowNumber,
         sku: sku || `ROW-${rowNumber}`,
         field: "category",
-        message: `Row ${rowNumber}: Invalid or unrecognized category '${categoryRaw}'. Use standard names like CPU, GPU, Motherboard, RAM, Power Supply, Case, Cooling, Storage.`,
+        message: normalizedCat === PREBUILT_CATEGORY
+          ? `Row ${rowNumber}: Use the product editor for prebuilt PCs so their individual components are preserved.`
+          : `Row ${rowNumber}: Unrecognized category '${categoryRaw}'. Use a category from Products & Stock or add it there first.`,
       });
     }
 
     // 4. Retail Price Validation
-    const retailPrice = Number(retailPriceRaw.replace(/[^0-9.-]/g, ""));
-    if (isNaN(retailPrice) || retailPrice < 0 || retailPriceRaw.length === 0) {
-      errors.push({
-        rowNumber,
-        sku: sku || `ROW-${rowNumber}`,
-        field: "retail_price",
-        message: `Row ${rowNumber}: 'retail_price' must be a valid non-negative number. Got '${retailPriceRaw}'.`,
-      });
+    const readPrice = (raw: string, field: string, optional = false) => {
+      if (optional && !raw) return null;
+      try {
+        return csvRupiah(raw, field);
+      } catch (error) {
+        if (!(error instanceof AdminInputError)) throw error;
+        errors.push({ rowNumber, sku: sku || `ROW-${rowNumber}`, field, message: `Row ${rowNumber}: ${error.message}` });
+        return null;
+      }
+    };
+    const retailPrice = readPrice(retailPriceRaw, "retail_price");
+    const salePrice = readPrice((row.sale_price || "").trim(), "sale_price", true);
+    const costPrice = readPrice((row.cost_price || "").trim(), "cost_price", true);
+    if (retailPrice !== null) {
+      try {
+        checkSalePrice(retailPrice, salePrice);
+      } catch (error) {
+        if (!(error instanceof AdminInputError)) throw error;
+        errors.push({ rowNumber, sku, field: error.field, message: `Row ${rowNumber}: ${error.message}` });
+      }
     }
 
     // 5. Dual-Mode Stock Column Validation
@@ -421,22 +521,22 @@ export function validateBulkCsvRows(
       });
     } else {
       if (stockOnHandRaw.length > 0) {
-        const val = Number(stockOnHandRaw.replace(/[^0-9.-]/g, ""));
-        if (isNaN(val) || val < 0) {
+        const val = csvStockQuantity(stockOnHandRaw);
+        if (val === null) {
           errors.push({
             rowNumber,
             sku: sku || `ROW-${rowNumber}`,
             field: "stock_on_hand",
-            message: `Row ${rowNumber}: 'stock_on_hand' must be a non-negative integer. Got '${stockOnHandRaw}'.`,
+            message: `Row ${rowNumber}: Stock on hand must be a whole number from 0 to ${MAX_QUANTITY}. Read '${stockOnHandRaw}'.`,
           });
         } else {
-          stockOnHand = Math.floor(val);
+          stockOnHand = val;
         }
       }
 
       if (stockDeltaRaw.length > 0) {
-        const val = Number(stockDeltaRaw.replace(/[^0-9.-]/g, ""));
-        if (isNaN(val)) {
+        const val = csvStockQuantity(stockDeltaRaw, true);
+        if (val === null) {
           errors.push({
             rowNumber,
             sku: sku || `ROW-${rowNumber}`,
@@ -444,8 +544,21 @@ export function validateBulkCsvRows(
             message: `Row ${rowNumber}: 'stock_delta' must be a valid integer. Got '${stockDeltaRaw}'.`,
           });
         } else {
-          stockDelta = Math.floor(val);
+          stockDelta = val;
         }
+      }
+    }
+
+    let expectedStock: number | undefined;
+    if (stockOnHand !== null && expectedStockRaw) {
+      const value = csvStockQuantity(expectedStockRaw);
+      if (value === null) {
+        errors.push({
+          rowNumber, sku, field: "stock_expected",
+          message: `Row ${rowNumber}: 'stock_expected' must be a non-negative integer.`,
+        });
+      } else {
+        expectedStock = value;
       }
     }
 
@@ -465,20 +578,18 @@ export function validateBulkCsvRows(
       if (header.startsWith("spec_")) {
         const specKey = header.replace(/^spec_/, "").trim();
         const specVal = row[header].trim();
-        if (specKey && specVal) {
+        if (["__proto__", "constructor", "prototype"].includes(specKey)) {
+          errors.push({ rowNumber, sku, field: header, message: `Row ${rowNumber}: Invalid specification key.` });
+        } else if (specKey && specVal && !MANAGED_PRODUCT_SPECS.has(specKey)) {
           specs[specKey] = specVal;
         }
       }
     });
 
-    // Optional numbers
-    const salePriceRaw = (row.sale_price || "").trim();
-    const salePrice = salePriceRaw ? Number(salePriceRaw.replace(/[^0-9.-]/g, "")) : null;
-
-    const costPriceRaw = (row.cost_price || "").trim();
-    const costPrice = costPriceRaw ? Number(costPriceRaw.replace(/[^0-9.-]/g, "")) : null;
-
     const statusRaw = (row.status || "").trim().toUpperCase();
+    if (statusRaw && !["ACTIVE", "DRAFT", "ARCHIVED"].includes(statusRaw)) {
+      errors.push({ rowNumber, sku, field: "status", message: `Row ${rowNumber}: Use ACTIVE, DRAFT, or ARCHIVED.` });
+    }
     const status: "ACTIVE" | "DRAFT" | "ARCHIVED" =
       statusRaw === "DRAFT" || statusRaw === "ARCHIVED" ? statusRaw : "ACTIVE";
 
@@ -488,13 +599,17 @@ export function validateBulkCsvRows(
       parentSku,
       name,
       variantName,
-      brand: (row.brand || "Tethera").trim(),
+      brand: row.brand?.trim() || "Incus",
       categorySlug: normalizedCat || "components",
-      retailPrice: isNaN(retailPrice) ? 0 : retailPrice,
-      salePrice: salePrice && !isNaN(salePrice) ? salePrice : null,
-      costPrice: costPrice && !isNaN(costPrice) ? costPrice : null,
+      categoryName: hardwareCategory?.name ?? catalogCategory?.name ?? normalizedCat ?? undefined,
+      ...(catalogCategory && { categoryId: catalogCategory.id }),
+      categorySlot: hardwareCategory ? hardwareCategory.slot : catalogCategory ? catalogCategory.pc_builder_slot ?? null : undefined,
+      retailPrice: retailPrice ?? 0,
+      salePrice,
+      costPrice,
       stockOnHand,
       stockDelta,
+      expectedStock,
       status,
       description: (row.description || "").trim() || null,
       specs,

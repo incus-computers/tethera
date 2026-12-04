@@ -1,4 +1,4 @@
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
 
@@ -11,6 +11,8 @@ import {
   generateSampleCsvTemplate,
   validateBulkCsvRows,
 } from "@/lib/csv/productCsv";
+import { encodeCsvCell, encodeCsvRow } from "@/lib/csv/spreadsheetCsv";
+import type { Product } from "@/lib/db/types";
 
 describe("P2.1 Bulk Catalog CSV Engine", () => {
   describe("Category Normalization", () => {
@@ -42,6 +44,40 @@ describe("P2.1 Bulk Catalog CSV Engine", () => {
   });
 
   describe("CSV Serializer and Parser", () => {
+    it("escapes spreadsheet text prefixes, including whitespace and full-width characters", () => {
+      for (const label of ["=label", "+label", "-label", "@label", "  =label", "\u200B+label",
+        "   \tlabel", "\rlabel", "\nlabel", "\0label", " ＝label", "＋label", "－label", "＠label"]) {
+        expect(encodeCsvCell(label)).toBe(`"'${label}"`);
+      }
+      expect(encodeCsvRow([-1200, 0, 15.5, "-1200", null, undefined])).toBe("-1200,0,15.5,\"'-1200\",,");
+      expect(encodeCsvRow(['Label, part; name', 'A "quoted" label', 'First line\r\nSecond line']))
+        .toBe('"Label, part; name","A ""quoted"" label","First line\r\nSecond line"');
+    });
+
+    it("round-trips protected catalog values, newlines and dynamically named columns", () => {
+      const fixture: Product = {
+        id: "part", slug: "part", sku: "-SKU", name: "  +Product name", brand: "'Brand",
+        category_slug: "cpu", retail_price: 125000, cost_price: 70000, images: [], warranty_months: 24, is_active: true,
+        description: 'First line, "quoted"; text\r\nSecond line # updated',
+        specs: { 'label, "series"': "  @config", weight: 12 },
+      };
+      const csv = generateCatalogCsv([fixture], new Map());
+      expect(csv).toContain(',"spec_label, ""series""",spec_weight,_incus_text_encoding');
+      expect(csv).toContain(`"'-SKU",,"'  +Product name",,"''Brand",cpu,125000,,70000,0`);
+      expect(csv).toContain(",12,apostrophe-v1");
+      expect(parseProductCsv(csv).rows).toMatchObject([{
+        sku: "-SKU", name: "+Product name", brand: "'Brand", description: fixture.description,
+        'spec_label, "series"': "@config", spec_weight: "12",
+      }]);
+      expect(validateBulkCsvRows(parseProductCsv(csv).rows, new Set(["-SKU"])).preview[0])
+        .toMatchObject({ sku: "-SKU", isExistingProduct: true, retailPrice: 125000 });
+    });
+
+    it("preserves original apostrophes in third-party and legacy CSV imports", () => {
+      expect(parseProductCsv("sku,name\r\nPART,'+Display label\r\n").rows)
+        .toEqual([{ sku: "PART", name: "'+Display label" }]);
+    });
+
     it("generates a valid sample CSV starter template with prefixed spec columns", () => {
       const template = generateSampleCsvTemplate();
       expect(template).toContain("sku,parent_sku,name,variant_name,brand,category,retail_price,sale_price,cost_price,stock_on_hand,stock_delta,status,description");
@@ -66,6 +102,48 @@ CPU-AMD-9800X3D,,AMD Ryzen 7 9800X3D,,AMD,CPU,8999000,,7200000,25,,ACTIVE,"High 
   });
 
   describe("All-or-Nothing Pre-Flight Validator", () => {
+    it("imports whole stock quantities from spreadsheet formatting and human-readable headers", () => {
+      const csv = [
+        "SKU;Name;Category Name;Retail Price;Stock On Hand",
+        "A;Power supply;Power Supplies (PSU);100000;12.0",
+        "B;SSD;Solid State Storage (SSD);100000;12,00",
+        "C;Case;PC Cases / Chassis;100000;1.234,00",
+        "D;Mouse;Mice;100000;+1\u202f234",
+        "E;Mousepad;Mousepads;100000;'0",
+      ].join("\r\n");
+      const { errors, preview } = validateBulkCsvRows(parseProductCsv(csv).rows, new Set());
+      expect(errors).toEqual([]);
+      expect(preview[0].brand).toBe("Incus");
+      expect(preview.map(({ stockOnHand, categorySlug }) => [stockOnHand, categorySlug])).toEqual([
+        [12, "power-supplies"], [12, "storage"], [1234, "cases"], [1234, "mouse"], [0, "mousepad"],
+      ]);
+    });
+
+    it("keeps stock validation and prevents extra CSV columns from shifting inventory values", () => {
+      const headers = "sku,name,category,retail_price,stock_on_hand\n";
+      const row = "TEST,Processor,Processors (CPUs),100000,";
+      const validate = (input: string) => validateBulkCsvRows(parseProductCsv(headers + row + input).rows, new Set());
+      expect(validate('"1,250"').preview[0].stockOnHand).toBe(1250);
+      for (const value of ["-1", "12.5", "0.001", "2147483648", "NaN"]) {
+        expect(validate(value).errors[0]).toMatchObject({ field: "stock_on_hand" });
+      }
+      expect(() => validate("1,250")).toThrow("CSV row 2 has more columns than the header");
+    });
+
+    it("matches registered categories by name or slug and rejects unregistered ones", () => {
+      const category = { id: "cat-network-adapters", slug: "network-adapters", name: "Network Adapters", sort_order: 100, pc_builder_slot: null };
+      const row = { sku: "ADAPTER", name: "USB Network Adapter", retail_price: "150000" };
+      const result = validateBulkCsvRows([
+        { ...row, category: category.name },
+        { ...row, sku: "ADAPTER-2", category: category.slug },
+        { ...row, sku: "ADAPTER-3", category: "Network / Adapters" },
+      ], new Set(), [category]);
+      expect(result.isValid).toBe(true);
+      expect(result.preview.map(({ categoryId, categorySlug, categorySlot }) => ({ categoryId, categorySlug, categorySlot })))
+        .toEqual(Array(3).fill({ categoryId: category.id, categorySlug: category.slug, categorySlot: null }));
+      expect(validateBulkCsvRows([{ ...row, category: category.slug }], new Set()).errors[0]).toMatchObject({ field: "category" });
+    });
+
     it("passes validation for valid hardware rows with spec columns", () => {
       const rows = [
         {
@@ -191,7 +269,7 @@ CPU-AMD-9800X3D,,AMD Ryzen 7 9800X3D,,AMD,CPU,8999000,,7200000,25,,ACTIVE,"High 
       const res = await exportGET(req);
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("text/csv");
-      expect(res.headers.get("content-disposition")).toContain("attachment; filename=");
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename="incus-catalog-export-\d{8}\.csv"$/);
       const text = await res.text();
       expect(text).toContain("sku,parent_sku,name,variant_name,brand,category");
       expect(text).toContain("AMD-100-100000910WOF");
@@ -205,7 +283,7 @@ CPU-AMD-9800X3D,,AMD Ryzen 7 9800X3D,,AMD,CPU,8999000,,7200000,25,,ACTIVE,"High 
       });
       const res = await exportGET(req);
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-disposition")).toContain("tethera-catalog-sample-template.csv");
+      expect(res.headers.get("content-disposition")).toBe('attachment; filename="incus-catalog-sample-template.csv"');
       const text = await res.text();
       expect(text).toContain("CPU-AMD-9800X3D");
       expect(text).toContain("spec_socket");
@@ -216,7 +294,7 @@ CPU-AMD-9800X3D,,AMD Ryzen 7 9800X3D,,AMD,CPU,8999000,,7200000,25,,ACTIVE,"High 
     it("blocks SUPPORT_AGENT lacking products:write with 403 Forbidden", async () => {
       const { POST: importPOST } = await import("@/app/api/admin/products/bulk/import/route");
       const { NextRequest } = await import("next/server");
-      const req = new NextRequest("http://localhost:3000/api/admin/products/bulk/import", {
+      const req = staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
         method: "POST",
         headers: { cookie: fixtureCookie("SUPPORT_AGENT") },
         body: JSON.stringify({ csvContent: "sku,name,category,retail_price\nCPU-TEST,Test,CPU,1000\n" }),
@@ -235,7 +313,7 @@ CPU-AMD-9800X3D,,AMD Ryzen 7 9800X3D,,AMD,CPU,8999000,,7200000,25,,ACTIVE,"High 
 NEW-GOOD-ITEM-1,Good Item 1,CPU,5000000,10
 BAD-ROW-ITEM-2,Bad Item 2,UnknownCategory,-9999,5
 `;
-      const req = new NextRequest("http://localhost:3000/api/admin/products/bulk/import", {
+      const req = staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
         method: "POST",
         headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
         body: JSON.stringify({ csvContent: badCsv }),
@@ -252,7 +330,7 @@ BAD-ROW-ITEM-2,Bad Item 2,UnknownCategory,-9999,5
       expect(goodProduct).toBeNull();
     });
 
-    it("atomically creates new products and updates existing inventory with ledger tracking", async () => {
+    it("creates products and replays CSV movements without adding stock twice", async () => {
       const { POST: importPOST } = await import("@/app/api/admin/products/bulk/import/route");
       const { NextRequest } = await import("next/server");
       const { db } = await import("@/lib/db");
@@ -268,17 +346,19 @@ ${testSkuNew},,NextGen Flagship CPU,,AMD,CPU,9999000,,7999000,30,,ACTIVE,Brand n
 ${testSkuExisting},,AMD Ryzen 7 7800X3D 8-Core 16-Thread Processor,,AMD,CPU,7199000,,,,+10,ACTIVE,Stock adjustment via CSV delta,,,
 `;
 
-      const req = new NextRequest("http://localhost:3000/api/admin/products/bulk/import", {
+      const requestKey = `batch-${Date.now()}`;
+      const request = () => staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
         method: "POST",
         headers: {
           cookie: fixtureCookie("CATALOG_MANAGER"),
+          "Idempotency-Key": requestKey,
           "x-forwarded-for": "10.0.4.88",
           "user-agent": "StaffBulkUploader/2.0",
         },
         body: JSON.stringify({ csvContent: validCsv }),
       });
 
-      const res = await importPOST(req);
+      const res = await importPOST(request());
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.success).toBe(true);
@@ -308,6 +388,48 @@ ${testSkuExisting},,AMD Ryzen 7 7800X3D 8-Core 16-Thread Processor,,AMD,CPU,7199
       expect(bulkLog).toBeDefined();
       expect(bulkLog?.actor_name).toBe("CATALOG MANAGER");
       expect(bulkLog?.after_state?.summary?.created).toBe(1);
+
+      const replay = await importPOST(request());
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toEqual(json);
+      expect((await db.inventory.getByProductAndStore("cpu-1"))?.stock_on_hand).toBe(initialStock + 10);
+      expect((await db.inventoryLedger.getMovementsByProduct("cpu-1")).map(row => row.id)).toEqual(ledgerMovements.map(row => row.id));
+      expect(await db.products.findMany({ sku: testSkuNew })).toHaveLength(1);
+
+      const staleCsv = `sku,name,brand,category,retail_price,stock_on_hand,stock_expected
+${testSkuExisting},Stale count,AMD,CPU,7199000,${initialStock + 5},${initialStock}`;
+      const stale = await importPOST(staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
+        method: "POST",
+        headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
+        body: JSON.stringify({ csvContent: staleCsv }),
+      }));
+      expect(stale.status).toBe(409);
+      expect((await db.inventory.getByProductAndStore("cpu-1"))?.stock_on_hand).toBe(initialStock + 10);
+      expect((await db.products.findById("cpu-1"))?.name).not.toBe("Stale count");
+    });
+
+    it("restores the demo to its prior state if a later stock write fails", async () => {
+      const { POST } = await import("@/app/api/admin/products/bulk/import/route");
+      const { db } = await import("@/lib/db");
+      const before = await db.products.findById("cpu-1");
+      const balance = await db.inventory.getByProductAndStore("cpu-1");
+      const newSku = "ATOMIC-ROLLBACK-DEMO";
+      const priorLogs = await db.auditLogs.getRecentLogs(10, "catalog");
+      const originalLedger = await db.inventoryLedger.getMovementsByProduct("cpu-1");
+      const csvContent = `sku,name,category,retail_price,stock_on_hand,stock_expected
+${newSku},Atomic demo new part,cpu,120000,12,
+${before?.sku},Atomic demo late error,cpu,100000,90,${(balance?.stock_on_hand ?? 0) + 1}
+`;
+      const response = await POST(staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
+        method: "POST", headers: { cookie: fixtureCookie("CATALOG_MANAGER"), "Idempotency-Key": "fixture-atomic-failure" },
+        body: JSON.stringify({ csvContent }),
+      }));
+      expect(response.status).toBe(409);
+      expect(await db.products.findOne({ sku: newSku })).toBeNull();
+      expect(await db.products.findById("cpu-1")).toEqual(before);
+      expect(await db.inventory.getByProductAndStore("cpu-1")).toEqual(balance);
+      expect(await db.inventoryLedger.getMovementsByProduct("cpu-1")).toEqual(originalLedger);
+      expect(await db.auditLogs.getRecentLogs(10, "catalog")).toEqual(priorLogs);
     });
   });
 });

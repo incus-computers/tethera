@@ -1,10 +1,12 @@
 import { PREBUILT_SYSTEMS, PrebuiltSystem } from "./mockHardware";
+import type { BrandLogo } from "./brandLogos";
 
 export interface HomepageModuleItem {
   id: "promotional_banners" | "brand_marquee" | "custom_pc_hero" | "prebuilt_systems" | "component_catalog";
   name: string;
   description: string;
   enabled: boolean;
+  brandLogos?: BrandLogo[];
 }
 
 export interface CustomPcHeroConfig {
@@ -95,6 +97,19 @@ export const DEFAULT_HOMEPAGE_LAYOUT: HomepageLayoutConfig = {
   customPcHero: DEFAULT_CUSTOM_PC_HERO,
   featuredPrebuiltIds: DEFAULT_FEATURED_PREBUILT_IDS,
 };
+
+const homepageSectionLabels: Record<HomepageModuleItem["id"], string> = {
+  brand_marquee: "Brand logos",
+  promotional_banners: "Homepage banners",
+  custom_pc_hero: "PC builder showcase",
+  prebuilt_systems: "Ready to Go PCs",
+  component_catalog: "Item Catalog",
+};
+
+export function homepageSectionName(section: HomepageModuleItem) {
+  const original = DEFAULT_HOMEPAGE_MODULES.find(module => module.id === section.id);
+  return section.name === original?.name ? homepageSectionLabels[section.id] : section.name;
+}
 
 export function resolveActivePrebuilts(
   featuredIds?: string[],

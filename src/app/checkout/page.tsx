@@ -29,7 +29,7 @@ import {
   RefreshCw,
   Edit2,
 } from "lucide-react";
-import { useCartStore } from "@/lib/store/useCartStore";
+import { cartAssemblyFee, useCartStore } from "@/lib/store/useCartStore";
 import { useLocationStore } from "@/lib/store/useLocationStore";
 import { useAuthStore } from "@/lib/store/useAuthStore";
 import { formatRupiah } from "@/lib/utils/currency";
@@ -46,6 +46,7 @@ import {
   DEFAULT_EXPRESS_PROVIDERS,
 } from "@/components/shipping/CourierLogo";
 import { ShippingRateOption } from "@/lib/shipping/types";
+import { estimateShippingInsurance } from "@/lib/shipping/insurance";
 import { IncusLogo } from "@/components/navigation/IncusLogo";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import type { FinancialSnapshot } from "@/lib/checkout/financials";
@@ -67,7 +68,7 @@ export default function CheckoutPage() {
     setFulfillmentMethod,
     clearCart,
   } = useCartStore();
-  const { userLocation, selectedRate, setSelectedRate } = useLocationStore();
+  const { userLocation, setSelectedRate } = useLocationStore();
 
   // Mobile Order Summary Accordion State
   const [isMobileSummaryOpen, setIsMobileSummaryOpen] = useState(false);
@@ -116,24 +117,60 @@ export default function CheckoutPage() {
   const [discountError, setDiscountError] = useState<string | null>(null);
 
   const [paymentDemo,setPaymentDemo]=useState(false);
-  const [serverRates,setServerRates]=useState<ShippingRateOption[]|null>(null),[loadingRates,setLoadingRates]=useState(false),[rateError,setRateError]=useState("");
+  const [rateResult, setRateResult] = useState<{ request: string; rates: ShippingRateOption[] } | { request: string; error: string } | null>(null);
+  const isDelivery = selectedFulfillment !== "click_and_collect";
+  const validPostcode = /^\d{5}$/.test(postalCode.trim());
+  const shippingRequest = isDelivery && validPostcode && (items.length || customPCs.length)
+    ? JSON.stringify({ shippingAddress: { postalCode: postalCode.trim() }, items, customPCs })
+    : null;
+  const currentRateResult = rateResult?.request === shippingRequest ? rateResult : null;
+  const serverRates = currentRateResult && "rates" in currentRateResult ? currentRateResult.rates : null;
+  const rateError = currentRateResult && "error" in currentRateResult ? currentRateResult.error : "";
+  const standardRates = serverRates?.filter(rate => !isExpressRate(rate)) ?? [];
+  const expressRates = serverRates?.filter(isExpressRate) ?? [];
+
+  useEffect(() => {
+    if (!shippingRequest) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      try {
+        const session = await fetch("/api/checkout/session", { signal });
+        if (!session.ok) throw new Error("Could not check courier rates. Refresh checkout to try again.");
+        const response = await fetch("/api/checkout/shipping-rates", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: shippingRequest, signal,
+        });
+        const result = await response.json();
+        if (signal.aborted) return;
+        if (!response.ok || !result.success || !Array.isArray(result.rates)) {
+          throw new Error(result.error || "Could not check courier rates. Refresh checkout to try again.");
+        }
+        const rates: ShippingRateOption[] = result.rates;
+        if (!rates.length) throw new Error("No insured courier can deliver this basket to the entered postcode.");
+        const standard = rates.filter(rate => !isExpressRate(rate));
+        const express = rates.filter(isExpressRate);
+        const keepSelection = (options: ShippingRateOption[]) => (previous: ShippingRateOption) =>
+          options.find(rate => rate.courierId === previous.courierId && rate.serviceCode === previous.serviceCode) ?? options[0] ?? rates[0];
+        setSelectedStandardRate(keepSelection(standard));
+        setSelectedExpressRate(keepSelection(express));
+        setSelectedFulfillment(current => {
+          if (current === "click_and_collect" || (current === "express" && express.length)) return current;
+          return standard.length ? "standard" : "express";
+        });
+        setRateResult({ request: shippingRequest, rates });
+      } catch (error) {
+        if (!signal.aborted) setRateResult({
+          request: shippingRequest, error: error instanceof Error ? error.message : "Could not check courier rates. Refresh checkout to try again.",
+        });
+      }
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [shippingRequest]);
+
   const shippingContext=JSON.stringify({items,customPCs,streetAddress,apartmentUnit,subdistrict,city,province,postalCode,deliveryNotes,firstName,lastName,recipientPhone,contactEmailOrPhone});
-  const shippingContextRef=useRef(shippingContext);shippingContextRef.current=shippingContext;
-  useEffect(()=>{setServerRates(null);},[shippingContext]);
-  const fetchShippingOptions=async()=>{
-    const signature=shippingContext;setLoadingRates(true);setRateError("");
-    try{
-      const session=await fetch("/api/checkout/session");if(!session.ok)throw new Error("Could not initialize checkout.");
-      const response=await fetch("/api/checkout/shipping-rates",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({customer:{name:`${firstName} ${lastName}`.trim()||user?.fullName,email:contactEmailOrPhone.includes("@")?contactEmailOrPhone:user?.email||"",phone:recipientPhone||(!contactEmailOrPhone.includes("@")?contactEmailOrPhone:"")},fulfillmentType:"delivery",shippingAddress:{street:streetAddress,unit:apartmentUnit,subdistrict,city,province,postalCode,deliveryNotes},items,customPCs})});
-      const result=await response.json();if(!response.ok||!result.success)throw new Error(result.error||"Could not retrieve insured rates.");
-      if(shippingContextRef.current!==signature)throw new Error("Address or basket changed. Load rates again.");
-      if(!result.rates.length)throw new Error("No insured pickup service is available for these packages and destination.");
-      setServerRates(result.rates);
-      const standard=result.rates.find((r:ShippingRateOption)=>!isExpressRate(r)),express=result.rates.find((r:ShippingRateOption)=>isExpressRate(r));
-      setSelectedStandardRate(standard||result.rates[0]);setSelectedExpressRate(express||result.rates[0]);
-      setSelectedFulfillment(standard?"standard":"express");
-    }catch(e:any){setServerRates(null);setRateError(e.message);}finally{setLoadingRates(false);}
-  };
 
   useEffect(()=>{fetch("/api/auth/environment").then(r=>r.json()).then(d=>setPaymentDemo(d.demo===true)).catch(()=>{});},[]);
 
@@ -196,29 +233,33 @@ export default function CheckoutPage() {
 
   // Order Calculation Values
   const rawSubtotal = getSubtotal();
-  const shippingFee =
-    selectedFulfillment === "click_and_collect"
-      ? 0
-      : selectedFulfillment === "standard"
-      ? (!paymentDemo&&!serverRates?0:selectedStandardRate.price)
-      : (!paymentDemo&&!serverRates?0:selectedExpressRate.price);
+  const selectedCourier = isDelivery && serverRates
+    ? (selectedFulfillment === "standard" ? selectedStandardRate : selectedExpressRate)
+    : null;
+  const deliveryFee = selectedCourier ? selectedCourier.price - (selectedCourier.insuranceFee ?? 0) : 0;
+  const insuranceFee = isDelivery
+    ? selectedCourier?.insuranceFee ?? estimateShippingInsurance(rawSubtotal - cartAssemblyFee(customPCs))
+    : 0;
+  const subtotalWithInsurance = rawSubtotal + insuranceFee;
+  const shippingFee = deliveryFee + insuranceFee;
 
   const discountAmount = useMemo(() => {
     if (!appliedDiscount) return 0;
     if (appliedDiscount.discountType === "free_shipping") {
-      return Math.min(shippingFee, appliedDiscount.amount);
+      return Math.min(deliveryFee, appliedDiscount.amount);
     }
     return appliedDiscount.amount;
-  }, [appliedDiscount, shippingFee]);
-  const quoteSignature=JSON.stringify({shippingContext,selectedFulfillment,selectedStandardRate,selectedExpressRate,promoCode:appliedDiscount?.code||null,owner:user?.id||"guest"});
+  }, [appliedDiscount, deliveryFee]);
+  const quoteSignature=JSON.stringify({shippingContext,selectedFulfillment,selectedCourier,promoCode:appliedDiscount?.code||null,owner:user?.id||"guest"});
   const quoteSignatureRef=useRef(quoteSignature);quoteSignatureRef.current=quoteSignature;
   const [verifiedQuote,setVerifiedQuote]=useState<{signature:string;financial:FinancialSnapshot}|null>(null);
   const [reviewingTotal,setReviewingTotal]=useState(false),[quoteError,setQuoteError]=useState("");
   const currentQuote=verifiedQuote?.signature===quoteSignature?verifiedQuote.financial:null;
-  const grandTotal = currentQuote?.total??Math.max(0, rawSubtotal + shippingFee - discountAmount);
+  const grandTotal = currentQuote?.total??Math.max(0, subtotalWithInsurance + deliveryFee - discountAmount);
   async function requestQuote(code:string|null){
+    if (isDelivery && !selectedCourier) throw new Error("Delivery rates must be available before reviewing the total.");
     const session=await fetch("/api/checkout/session");if(!session.ok)throw new Error("Could not initialize checkout.");
-    const response=await fetch("/api/checkout/quote",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({customer:{name:`${firstName} ${lastName}`.trim()||user?.fullName,email:contactEmailOrPhone.includes("@")?contactEmailOrPhone:user?.email||"",phone:recipientPhone||(!contactEmailOrPhone.includes("@")?contactEmailOrPhone:"")},fulfillmentType:selectedFulfillment==="click_and_collect"?"click_and_collect":"delivery",shippingAddress:{street:streetAddress,unit:apartmentUnit,subdistrict,city,province,postalCode,deliveryNotes},items,customPCs,selectedRate:selectedFulfillment==="standard"?selectedStandardRate:selectedFulfillment==="express"?selectedExpressRate:null,promoCode:code})});
+    const response=await fetch("/api/checkout/quote",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({customer:{name:`${firstName} ${lastName}`.trim()||user?.fullName,email:contactEmailOrPhone.includes("@")?contactEmailOrPhone:user?.email||"",phone:recipientPhone||(!contactEmailOrPhone.includes("@")?contactEmailOrPhone:"")},fulfillmentType:isDelivery?"delivery":"click_and_collect",shippingAddress:{street:streetAddress,unit:apartmentUnit,subdistrict,city,province,postalCode,deliveryNotes},items,customPCs,selectedRate:selectedCourier,promoCode:code})});
     const data=await response.json();if(!response.ok||!data.success)throw new Error(data.error||data.detail||"Could not verify checkout.");return data;
   }
   async function reviewTotal(){
@@ -226,8 +267,22 @@ export default function CheckoutPage() {
     try{const data=await requestQuote(appliedDiscount?.code||null);if(quoteSignatureRef.current!==signature)throw new Error("Checkout changed. Review the total again.");setVerifiedQuote({signature,financial:data.financialSnapshot});}catch(err){setQuoteError(err instanceof Error?err.message:"Could not verify total.");}finally{setReviewingTotal(false);}
   }
   const quoteSummary=()=><div className="space-y-3 pt-4 border-t border-slate-200 dark:border-zinc-800">
-    {currentQuote?<FinancialSummary order={{financialSnapshot:currentQuote}}/>:<><div className="flex justify-between text-sm"><span>{t("Estimated total")}</span><span>{formatRupiah(grandTotal)}</span></div><p className="text-xs text-slate-500">{t("Complete your contact and fulfillment details to review merchandise, assembly, shipping, discounts and included tax.")}</p></>}
-    <button type="button" onClick={reviewTotal} disabled={reviewingTotal} className="text-xs underline disabled:opacity-50">{reviewingTotal?t("Checking total..."):t("Review current total")}</button>
+    {currentQuote ? <FinancialSummary order={{financialSnapshot:currentQuote}} checkout /> : (
+      <div className="space-y-2 text-xs">
+        <div className="flex justify-between gap-4"><span>{t("Items and assembly")}</span><span>{formatRupiah(rawSubtotal)}</span></div>
+        {isDelivery && <div className="flex justify-between gap-4">
+          <Link href="/shipping-insurance" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+            {t(selectedCourier ? "Shipping insurance" : "Shipping insurance (estimate)")}
+          </Link>
+          <span>{formatRupiah(insuranceFee)}</span>
+        </div>}
+        <div className="flex justify-between gap-4 font-semibold"><span>{t("Subtotal")}</span><span>{formatRupiah(subtotalWithInsurance)}</span></div>
+        {isDelivery && <div className="flex justify-between gap-4"><span>{t("Delivery")}</span><span>{selectedCourier ? formatRupiah(deliveryFee) : t("Delivery quote pending")}</span></div>}
+        {discountAmount > 0 && <div className="flex justify-between gap-4"><span>{t("Discount")}</span><span>−{formatRupiah(discountAmount)}</span></div>}
+        {(!isDelivery || selectedCourier) && <div className="flex justify-between gap-4 border-t border-slate-200 pt-2 font-semibold dark:border-zinc-800"><span>{t("Estimated total")}</span><span>{formatRupiah(grandTotal)}</span></div>}
+      </div>
+    )}
+    <button type="button" onClick={reviewTotal} disabled={reviewingTotal || (isDelivery && !selectedCourier)} className="text-xs underline disabled:opacity-50">{reviewingTotal?t("Checking total..."):t("Review current total")}</button>
     {quoteError&&<p role="alert" className="text-xs text-red-600">{t(quoteError)}</p>}
   </div>;
 
@@ -331,7 +386,7 @@ export default function CheckoutPage() {
       return;
     }
     if (selectedFulfillment !== "click_and_collect") {
-      if(!paymentDemo&&!serverRates){setPaymentError("Load current insured shipping rates before paying.");return;}
+      if(!selectedCourier){setPaymentError("Delivery rates must be available before payment.");return;}
       if (!streetAddress.trim()) {
         setPaymentError(t("Please provide a street address for courier dispatch."));
         window.scrollTo({ top: 350, behavior: "smooth" });
@@ -395,8 +450,11 @@ export default function CheckoutPage() {
         const quoteResponse = await fetch("/api/checkout/quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
         const quote = await quoteResponse.json();
         if (!quoteResponse.ok || !quote.success) throw new Error(quote.error || quote.detail || "Could not verify checkout.");
-        if (quote.total !== grandTotal && !window.confirm(`The current verified total is ${formatRupiah(quote.total)} (items ${formatRupiah(quote.subtotal)}, assembly ${formatRupiah(quote.assemblyFee)}, shipping ${formatRupiah(quote.shippingFee)}, discount ${formatRupiah(quote.discountAmount)}). Continue with this total?`)) return;
-        attempt = { signature, key: crypto.randomUUID(), payload: { ...draft, expectedTotal: quote.total } };
+        const shownInsuranceFee = currentQuote?.shipping.insuranceFee ?? insuranceFee;
+        const shownDeliveryFee = currentQuote ? currentQuote.shippingFee - shownInsuranceFee : deliveryFee;
+        if ((quote.total !== grandTotal || quote.insuranceFee !== shownInsuranceFee || quote.deliveryFee !== shownDeliveryFee) &&
+          !window.confirm(`The verified total is ${formatRupiah(quote.total)}. Delivery is ${formatRupiah(quote.deliveryFee)} and shipping insurance is ${formatRupiah(quote.insuranceFee)}. Continue with this total?`)) return;
+        attempt = { signature, key: crypto.randomUUID(), payload: { ...draft, expectedTotal: quote.total, expectedInsuranceFee: quote.insuranceFee } };
         // Persist before the first create request so a lost response can be retried safely.
         try { sessionStorage.setItem("tethera_pending_checkout", JSON.stringify(attempt)); }
         catch { throw new Error("Enable session storage so checkout can be retried safely."); }
@@ -516,7 +574,7 @@ export default function CheckoutPage() {
           {t("Looks like you haven't added any PC components or custom builds yet.")}</p>
         <Link
           href="/components"
-          className="mt-2 inline-flex items-center gap-2 px-6 py-3 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold transition-all shadow-sm min-h-[44px]"
+          className="mt-2 inline-flex items-center gap-2 px-6 py-3 bg-slate-200 text-slate-950 hover:bg-slate-300 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:text-white rounded-xl text-xs font-bold transition-all shadow-sm min-h-[44px]"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{t("Continue Shopping")}</span>
@@ -549,7 +607,7 @@ export default function CheckoutPage() {
             )}
           </button>
           <span className="text-base font-black text-zinc-900 dark:text-white">
-            {formatRupiah(grandTotal)}
+            {isDelivery && !selectedCourier && !currentQuote ? t("Delivery quote pending") : formatRupiah(grandTotal)}
           </span>
         </div>
 
@@ -724,7 +782,7 @@ export default function CheckoutPage() {
                 <button
                   type="button"
                   onClick={() => setPaymentError(null)}
-                  className="text-red-400 hover:text-red-700 dark:hover:text-red-200 p-1 rounded-lg min-w-[32px] min-h-[32px] flex items-center justify-center cursor-pointer"
+                  className="text-red-700 hover:text-red-900 dark:text-red-400 dark:hover:text-red-200 p-1 rounded-lg min-w-[32px] min-h-[32px] flex items-center justify-center cursor-pointer"
                   aria-label="Dismiss notification"
                 >
                   <X className="w-4 h-4" />
@@ -958,8 +1016,8 @@ export default function CheckoutPage() {
                           />
                         </div>
 
-                        {/* City, Sub-district (Kecamatan), Postal Code */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {/* City, subdistrict, province, and postcode */}
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div>
                             <label htmlFor="city" className="sr-only">{t("City")}</label>
                             <input
@@ -985,10 +1043,24 @@ export default function CheckoutPage() {
                             />
                           </div>
                           <div>
+                            <label htmlFor="province" className="sr-only">{t("Province")}</label>
+                            <input
+                              id="province"
+                              type="text"
+                              required
+                              placeholder={t("Province")}
+                              value={province}
+                              onChange={(e) => setProvince(e.target.value)}
+                              className="w-full px-3.5 py-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs sm:text-sm text-zinc-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-zinc-900 min-h-[44px]"
+                            />
+                          </div>
+                          <div>
                             <label htmlFor="postal-code" className="sr-only">{t("Postal code")}</label>
                             <input
                               id="postal-code"
                               type="text"
+                              inputMode="numeric"
+                              autoComplete="postal-code"
                               placeholder={t("Postal code")}
                               value={postalCode}
                               onChange={(e) => setPostalCode(e.target.value)}
@@ -1028,13 +1100,17 @@ export default function CheckoutPage() {
                       <div className="flex items-center justify-between">
                         <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
                           {t("Shipping method")}</h3>
-                        <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">
+                        {serverRates && <span className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">
                           {selectedFulfillment === "express" ? "Express Courier" : "Standard Courier"}
-                        </span>
+                        </span>}
                       </div>
 
-                      <div className="space-y-2 text-xs"><button type="button" disabled={loadingRates} onClick={fetchShippingOptions} className="min-h-[44px] rounded-lg border border-slate-400 px-4 py-2">{loadingRates?"Checking packages and coverage...":"Load current insured shipping rates"}</button><p>{t("Rates use the catalog packed measurements and full declared goods value. Availability and final pricing are checked again before payment.")}</p>{rateError&&<p role="alert" className="text-red-600">{t(rateError)}</p>}</div>
-                      <div className="space-y-3" role="radiogroup" aria-label="Courier Shipping Options">
+                      {rateError ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{t(rateError)}</p> : (
+                        <p role="status" className="text-xs text-slate-600 dark:text-zinc-400">
+                          {t(serverRates ? "Courier prices include shipping insurance." : validPostcode ? "Checking available couriers…" : "Enter your postcode to see delivery options.")}
+                        </p>
+                      )}
+                      {serverRates && <div className="space-y-3" role="radiogroup" aria-label="Courier Shipping Options">
                         {/* ========================================================= */}
                         {/* 1. STANDARD DELIVERY TIER */}
                         {/* ========================================================= */}
@@ -1049,7 +1125,7 @@ export default function CheckoutPage() {
                           <button
                             type="button"
                             role="radio"
-                            disabled={!paymentDemo&&!serverRates?.some(rate=>!isExpressRate(rate))}
+                            disabled={!standardRates.length}
                             aria-checked={selectedFulfillment === "standard"}
                             onClick={() => {
                               if (selectedFulfillment !== "standard") {
@@ -1083,14 +1159,14 @@ export default function CheckoutPage() {
                                 <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
                                   {expandedTier === "standard"
                                     ? "Select courier option below"
-                                    : (!paymentDemo&&!serverRates?"Awaiting verified options":`${selectedStandardRate.courierName} (${selectedStandardRate.serviceName})`)}
+                                    : standardRates.length ? `${selectedStandardRate.courierName} (${selectedStandardRate.serviceName})` : (serverRates ? "Unavailable" : "Awaiting verified options")}
                                 </p>
                               </div>
                             </div>
 
                             <div className="shrink-0 text-right flex items-center gap-3">
                               <span className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100 block">
-                                {!paymentDemo&&!serverRates?"Quote required":selectedStandardRate.priceFormatted}
+                                {standardRates.length > 0 && selectedStandardRate.priceFormatted}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <div
@@ -1123,7 +1199,7 @@ export default function CheckoutPage() {
                           >
                             <div className="overflow-hidden border-t border-slate-100 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/40 px-3 pt-2 pb-2.5">
                               <div className="ml-3 pl-3.5 border-l-2 border-slate-200 dark:border-zinc-700/60 space-y-1">
-                                {(serverRates?.filter(rate=>!isExpressRate(rate)) || (paymentDemo?DEFAULT_STANDARD_PROVIDERS:[])).map((rate) => {
+                                {standardRates.map((rate) => {
                                   const isSelected =
                                     selectedStandardRate.courierId === rate.courierId &&
                                     selectedStandardRate.serviceCode === rate.serviceCode;
@@ -1189,7 +1265,7 @@ export default function CheckoutPage() {
                           <button
                             type="button"
                             role="radio"
-                            disabled={!paymentDemo&&!serverRates?.some(isExpressRate)}
+                            disabled={!expressRates.length}
                             aria-checked={selectedFulfillment === "express"}
                             onClick={() => {
                               if (selectedFulfillment !== "express") {
@@ -1224,14 +1300,14 @@ export default function CheckoutPage() {
                                 <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
                                   {expandedTier === "express"
                                     ? "Select an express courier option below"
-                                    : (!paymentDemo&&!serverRates?"Awaiting verified options":`${selectedExpressRate.courierName} (${selectedExpressRate.serviceName})`)}
+                                    : expressRates.length ? `${selectedExpressRate.courierName} (${selectedExpressRate.serviceName})` : (serverRates ? "Unavailable" : "Awaiting verified options")}
                                 </p>
                               </div>
                             </div>
 
                             <div className="shrink-0 text-right flex items-center gap-3">
                               <span className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100 block">
-                                {!paymentDemo&&!serverRates?"Quote required":selectedExpressRate.priceFormatted}
+                                {expressRates.length > 0 && selectedExpressRate.priceFormatted}
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <div
@@ -1264,7 +1340,7 @@ export default function CheckoutPage() {
                           >
                             <div className="overflow-hidden border-t border-slate-100 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/40 px-3 pt-2 pb-2.5">
                               <div className="ml-3 pl-3.5 border-l-2 border-slate-200 dark:border-zinc-700/60 space-y-1">
-                                {(serverRates?.filter(isExpressRate) || (paymentDemo?DEFAULT_EXPRESS_PROVIDERS:[])).map((rate) => {
+                                {expressRates.map((rate) => {
                                   const isSelected =
                                     selectedExpressRate.courierId === rate.courierId &&
                                     selectedExpressRate.serviceCode === rate.serviceCode;
@@ -1315,7 +1391,7 @@ export default function CheckoutPage() {
                             </div>
                           </div>
                         </div>
-                      </div>
+                      </div>}
                     </div>
                   </div>
                 </div>
@@ -1365,7 +1441,7 @@ export default function CheckoutPage() {
                     <label
                       onClick={() => setSelectedChannel("qris")}
                       className={`p-4 flex items-center justify-between cursor-pointer select-none text-xs ${
-                        selectedChannel === "qris" ? "bg-slate-50/90 dark:bg-zinc-900/90" : "hover:bg-slate-50/50"
+                        selectedChannel === "qris" ? "bg-slate-50/90 dark:bg-zinc-900/90" : "hover:bg-slate-50/50 dark:hover:bg-zinc-900/50"
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -1416,7 +1492,7 @@ export default function CheckoutPage() {
                       className={`p-4 flex items-center justify-between cursor-pointer select-none text-xs ${
                         selectedChannel.includes("_va") || selectedChannel === "mandiri_bill"
                           ? "bg-slate-50/90 dark:bg-zinc-900/90"
-                          : "hover:bg-slate-50/50"
+                          : "hover:bg-slate-50/50 dark:hover:bg-zinc-900/50"
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -1494,7 +1570,7 @@ export default function CheckoutPage() {
                     <label
                       onClick={() => setSelectedChannel("credit_card")}
                       className={`p-4 flex items-center justify-between cursor-pointer select-none text-xs ${
-                        selectedChannel === "credit_card" ? "bg-slate-50/90 dark:bg-zinc-900/90" : "hover:bg-slate-50/50"
+                        selectedChannel === "credit_card" ? "bg-slate-50/90 dark:bg-zinc-900/90" : "hover:bg-slate-50/50 dark:hover:bg-zinc-900/50"
                       }`}
                     >
                       <div className="flex items-center gap-3">
@@ -1582,7 +1658,7 @@ export default function CheckoutPage() {
                 <div className="pt-4">
                   <button
                     type="submit"
-                    disabled={isProcessingPayment || !profile || !["published","demo"].includes(profile.status)}
+                    disabled={isProcessingPayment || (isDelivery && !selectedCourier) || !profile || !["published","demo"].includes(profile.status)}
                     className="w-full min-h-[48px] py-4 px-6 bg-[#52E394] hover:brightness-105 active:brightness-95 text-[#0A0B0E] font-semibold text-sm sm:text-base rounded-md transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isProcessingPayment ? (
@@ -1593,7 +1669,7 @@ export default function CheckoutPage() {
                     ) : (
                       <>
                         <ShieldCheck className="w-5 h-5 text-[#0A0B0E]" />
-                        <span>{t("Pay now -")} {formatRupiah(grandTotal)}</span>
+                        <span>{isDelivery && !selectedCourier ? t("Delivery quote required") : `${t("Pay now -")} ${formatRupiah(grandTotal)}`}</span>
                       </>
                     )}
                   </button>
@@ -1607,6 +1683,8 @@ export default function CheckoutPage() {
                 {t("Refund policy")}</Link>
               <Link href="/shipping" className="hover:underline min-h-[44px] flex items-center">
                 {t("Shipping policy")}</Link>
+              <Link href="/shipping-insurance" target="_blank" rel="noopener noreferrer" className="hover:underline min-h-[44px] flex items-center">
+                {t("Shipping insurance")}</Link>
               <Link href="/privacy" className="hover:underline min-h-[44px] flex items-center">
                 {t("Privacy policy")}</Link>
               <Link href="/terms" className="hover:underline min-h-[44px] flex items-center">

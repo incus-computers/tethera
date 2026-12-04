@@ -82,7 +82,7 @@ export function FluxCustomerDrawer({
         {/* Header */}
         <div className="p-5 border-b border-white/10 flex items-center justify-between gap-4 bg-[#0E1015]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#37baf2]/30 to-[#52E394]/20 border border-[#37baf2]/40 flex items-center justify-center font-bold text-sm text-[#37baf2] shrink-0">
+            <div className="w-10 h-10 rounded-xl admin-avatar border border-[#37baf2]/40 flex items-center justify-center font-bold text-sm shrink-0">
               {customer.full_name ? customer.full_name.charAt(0).toUpperCase() : "C"}
             </div>
             <div className="min-w-0">

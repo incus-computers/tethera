@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { receiveReturn } from "@/lib/refunds/service";
 import { BaseRepository, InventoryReservationRow } from "@/lib/db";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
 
@@ -153,7 +153,7 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
       expect(saleMovement?.reference_order_id).toBe(order.id);
     });
 
-    it("logs RETURN only for separately inspected item quantities", async () => {
+    it("keeps refunds and receipts separate from manual inventory adjustments", async () => {
       // Create paid order
       const { order } = await db.orders.createOrderWithItems(
         {
@@ -190,8 +190,7 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
 
       for(const status of ["approved","item_received","inspected"] as const)await db.rma.updateRmaStatus(rma.id,{status,handledBy:"staff-lead"});
       const details=await db.orders.getOrderWithItems(order.id);
-      await new BaseRepository<InventoryReservationRow>("inventory_reservations").create({order_id:order.id,product_id:"psu-1",store_id:"00000000-0000-0000-0000-000000000001",quantity:1,status:"settled",expires_at:new Date().toISOString()});
-      // Financial refund and physical recovery are distinct operations.
+      const stockBefore = (await db.inventory.getByProductAndStore("psu-1"))!.stock_on_hand;
       const refundRes = await db.rma.processRefund({
         orderId: order.id,
         requestKey:randomUUID(),
@@ -205,15 +204,19 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
       expect(refundRes.refund.status).toBe("completed");
       expect(refundRes.refund.restock_inventory).toBe(false);
       expect(await db.inventoryLedger.getMovementsByOrder(order.id)).toHaveLength(0);
-      await receiveReturn({rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:details.items[0].id,quantity:1,disposition:"restock"}]},"staff-lead");
+      await receiveReturn({rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:details.items[0].id,quantity:1}]},"staff-lead");
+      expect((await db.inventory.getByProductAndStore("psu-1"))!.stock_on_hand).toBe(stockBefore);
+      expect(await db.inventoryLedger.getMovementsByOrder(order.id)).toHaveLength(0);
 
-      // Verify RETURN entry in inventory ledger
-      const orderMovements = await db.inventoryLedger.getMovementsByOrder(order.id);
-      const returnMovement = orderMovements.find((m) => m.product_id === "psu-1");
-      expect(returnMovement).toBeDefined();
-      expect(returnMovement?.reason_code).toBe("RETURN");
-      expect(returnMovement?.delta_quantity).toBeGreaterThan(0);
-      expect(returnMovement?.actor_id).toBe("staff-lead");
+      const adjustment = await inventoryPOST(staffRequest("http://localhost:3000/api/admin/inventory", {
+        method: "POST",
+        headers: { cookie: fixtureCookie("FULFILLMENT_OPERATOR"), "Idempotency-Key": randomUUID() },
+        body: JSON.stringify({ productId: "psu-1", deltaQuantity: 1, reasonCode: "RETURN" }),
+      }));
+      expect(adjustment.status).toBe(200);
+      expect(await adjustment.json()).toMatchObject({ inventory: { stock_on_hand: stockBefore + 1 },
+        ledgerEntry: { reason_code: "RETURN", delta_quantity: 1 } });
+      expect(await db.inventoryLedger.getMovementsByOrder(order.id)).toHaveLength(0);
     });
 
     it("rejects paid cancellation without automatically restocking inventory", async () => {
@@ -296,7 +299,7 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
     });
 
     it("blocks SUPPORT_AGENT from adjusting inventory with 403 Forbidden", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/inventory", {
+      const req = staffRequest("http://localhost:3000/api/admin/inventory", {
         method: "POST",
         headers: { cookie: fixtureCookie("SUPPORT_AGENT") },
         body: JSON.stringify({
@@ -314,7 +317,7 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
     });
 
     it("rejects inventory adjustment with invalid reasonCode with 400 Bad Request", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/inventory", {
+      const req = staffRequest("http://localhost:3000/api/admin/inventory", {
         method: "POST",
         headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
         body: JSON.stringify({
@@ -335,10 +338,11 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
       const initialLogs = await db.auditLogs.getRecentLogs(20, "inventory");
       const initialLogCount = initialLogs.length;
 
-      const req = new NextRequest("http://localhost:3000/api/admin/inventory", {
+      const req = staffRequest("http://localhost:3000/api/admin/inventory", {
         method: "POST",
         headers: {
           cookie: fixtureCookie("FULFILLMENT_OPERATOR"),
+          "Idempotency-Key": randomUUID(),
           "x-forwarded-for": "10.0.1.50",
           "user-agent": "StaffInventoryScanner/1.0",
         },
@@ -372,9 +376,9 @@ describe("Phase 3 Milestone 4: Stock Movement & Inventory Ledger (INV-01, INV-02
     });
 
     it("allows staff to record DAMAGE write-off reducing stock", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/inventory", {
+      const req = staffRequest("http://localhost:3000/api/admin/inventory", {
         method: "POST",
-        headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
+        headers: { cookie: fixtureCookie("CATALOG_MANAGER"), "Idempotency-Key": randomUUID() },
         body: JSON.stringify({
           productId: "clr-1",
           deltaQuantity: -2,

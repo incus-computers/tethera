@@ -14,10 +14,11 @@ import {
   Minus,
   Plus,
 } from "lucide-react";
-import { useCartStore, CartStandardItem, CartCustomPC } from "../../lib/store/useCartStore";
+import { useCartStore, cartAssemblyFee, CartStandardItem, CartCustomPC } from "../../lib/store/useCartStore";
 import { formatRupiah } from "../../lib/utils/currency";
 import { MOCK_COMPONENTS, PREBUILT_SYSTEMS } from "../../lib/data/mockHardware";
 import { cartPartSummary } from "../../lib/builder/cartParts";
+import { estimateShippingInsurance } from "@/lib/shipping/insurance";
 export function getItemPricing(cartItem: CartStandardItem) {
   const item = cartItem.item;
   const mock = MOCK_COMPONENTS.find((m) => m.id === item.id);
@@ -136,6 +137,7 @@ function CartDrawerComponent() {
       totalSavings: savings,
     };
   }, [items, customPCs]);
+  const insuranceEstimate = estimateShippingInsurance(subtotal - cartAssemblyFee(customPCs));
 
   // Close on Escape key when the cart is open
   useEffect(() => {
@@ -422,16 +424,24 @@ function CartDrawerComponent() {
           {(items.length > 0 || customPCs.length > 0) && (
             <div className="p-5 sm:p-6 bg-slate-50 dark:bg-zinc-950/90 border-t border-slate-200 dark:border-zinc-800 space-y-4 shrink-0 max-h-[75dvh] overflow-y-auto overscroll-contain scrollbar-thin">
               <div className="space-y-1.5 text-xs text-slate-600 dark:text-zinc-400 pt-1">
+                <div className="flex justify-between gap-3">
+                  <span>{t("Items and assembly")}</span>
+                  <span className="text-right tabular-nums">
+                    {totalSavings > 0 && <span className="mr-2 text-slate-500 line-through dark:text-zinc-500">{formatRupiah(originalSubtotal)}</span>}
+                    {formatRupiah(subtotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <Link href="/shipping-insurance" onClick={closeCart} className="underline underline-offset-2">
+                    {t("Shipping insurance (estimate)")}
+                  </Link>
+                  <span>{formatRupiah(insuranceEstimate)}</span>
+                </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t("Subtotal")}</span>
+                  <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t("Estimated subtotal for delivery")}</span>
                   <div className="text-right tabular-nums">
-                    {totalSavings > 0 && (
-                      <span className="block text-xs text-slate-400 line-through dark:text-zinc-500">
-                        {formatRupiah(originalSubtotal)}
-                      </span>
-                    )}
                     <span className="block text-xl font-bold text-zinc-900 dark:text-zinc-100 sm:text-2xl">
-                      {formatRupiah(subtotal)}
+                      {formatRupiah(subtotal + insuranceEstimate)}
                     </span>
                   </div>
                 </div>
@@ -443,7 +453,7 @@ function CartDrawerComponent() {
                   </div>
                 )}
 
-                <p>{t("Delivery is calculated at checkout.")}</p>
+                <p>{t("The courier fee and final insurance cost are calculated at checkout. Click & Collect has no insurance charge.")}</p>
               </div>
 
               <div className="text-[11px] text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowRight, Box, ChevronDown, Cpu, Disc, Fan, HardDrive, Headphones, Keyboard, Layers, Monitor, Mouse, Network, Plus, RectangleHorizontal, RotateCcw, Share2, ShieldCheck, ShoppingCart, Trash2, Wrench, X, Zap, type LucideIcon } from "lucide-react";
+import { AlertTriangle, AppWindow, ArrowRight, ChevronDown, CircuitBoard, Cpu, Fan, HardDrive, Headphones, Keyboard, MemoryStick, Mouse, Network, PcCase, PlugZap, Plus, RectangleHorizontal, RotateCcw, Share2, ShieldCheck, ShoppingCart, Trash2, Wrench, X, Zap, type LucideIcon } from "lucide-react";
 import { useBuilderStore, type BuilderSlotKey } from "../../lib/store/useBuilderStore";
 import { ComponentItem, SERVICE_TIERS } from "../../lib/data/mockHardware";
 import { builderDisplayName, prebuiltModelName } from "../../lib/data/prebuiltNames";
@@ -13,14 +13,15 @@ import { formatRupiah } from "../../lib/utils/currency";
 import { WhatsAppInquiryButton } from "../whatsapp/WhatsAppInquiryButton";
 import { InlineComponentPicker } from "./InlineComponentPicker";
 import { BuildCodeControls } from "./BuildCodeControls";
+import { GpuIcon } from "./GpuIcon";
 import { customizedCartSlots, prebuiltCartBaseline } from "../../lib/builder/cartParts";
 import { type BuildSnapshot, snapshotParts, snapshotUrl } from "../../lib/builder/snapshots";
 import styles from "./PCBuilderView.module.css";
 
 const definitions: Record<BuilderSlotKey, { name: string; icon: LucideIcon }> = {
-  cpu: { name: "CPU", icon: Cpu }, gpu: { name: "Graphics card", icon: Monitor }, ram: { name: "RAM", icon: HardDrive },
-  storage_primary: { name: "Primary storage", icon: HardDrive }, storage_secondary: { name: "Secondary storage", icon: HardDrive }, storage_tertiary: { name: "Tertiary storage", icon: HardDrive }, motherboard: { name: "Motherboard", icon: Layers }, cooler: { name: "CPU cooler", icon: Fan },
-  case: { name: "Case", icon: Box }, psu: { name: "Power supply", icon: Zap }, os: { name: "Operating system", icon: Disc },
+  cpu: { name: "CPU", icon: Cpu }, gpu: { name: "Graphics card", icon: GpuIcon }, ram: { name: "RAM", icon: MemoryStick },
+  storage_primary: { name: "Primary storage", icon: HardDrive }, storage_secondary: { name: "Secondary storage", icon: HardDrive }, storage_tertiary: { name: "Tertiary storage", icon: HardDrive }, motherboard: { name: "Motherboard", icon: CircuitBoard }, cooler: { name: "CPU cooler", icon: Fan },
+  case: { name: "Case", icon: PcCase }, psu: { name: "Power supply", icon: PlugZap }, os: { name: "Operating system", icon: AppWindow },
   mouse: { name: "Mouse", icon: Mouse }, keyboard: { name: "Keyboard", icon: Keyboard }, headphones: { name: "Headphones", icon: Headphones },
   mousepad: { name: "Mousepad", icon: RectangleHorizontal }, other_peripherals: { name: "Accessories", icon: Network },
 };
@@ -31,8 +32,9 @@ const partGroups: { name: string; keys: BuilderSlotKey[] }[] = [
 const orderedSlots = partGroups.flatMap(group => group.keys);
 function priceDifference(value: number) { return value ? `${value < 0 ? "−" : "+"}${formatRupiah(Math.abs(value))}` : "No price change"; }
 
-export function PCBuilderView() {
+export function PCBuilderView({ catalog }: { catalog: ComponentItem[] }) {
   const [activeSlot, setActiveSlot] = useState<BuilderSlotKey | null>("gpu");
+  const [interactive, setInteractive] = useState(false);
   const [notice, setNotice] = useState("");
   const [entryWarning, setEntryWarning] = useState("");
   const [shareFallback, setShareFallback] = useState("");
@@ -46,12 +48,14 @@ export function PCBuilderView() {
   const { slots, originalSlots, selectedService, originalService, buildName, sourceProductId, loadBuild, restoreBuild, selectSlotItem, removeSlotItem, setServiceTier, getWattage, getTotalPrice, getCompatibility, getBuildShareUrl } = useBuilderStore();
   const displayBuildName = buildName ? builderDisplayName(buildName) : null;
 
+  useEffect(() => setInteractive(true), []);
+
   const applySavedBuild = useCallback((snapshot: BuildSnapshot, code: string) => {
-    const resolved = resolveBuilderParts(snapshotParts(snapshot));
+    const resolved = resolveBuilderParts(snapshotParts(snapshot), catalog);
     loadBuild(resolved.slots, { name: snapshot.name || undefined, sourceProductId: snapshot.sourceProductId || undefined, serviceId: snapshot.serviceId });
     setEntryWarning(resolved.rejected.length ? "Some saved parts are no longer available. Choose replacements for the missing parts below." : "");
     setShareFallback(""); setSimulationCode(code); setNotice(`Build ${code} loaded.`);
-  }, [loadBuild]);
+  }, [loadBuild, catalog]);
 
   function loadSavedBuild(snapshot: BuildSnapshot, code: string) {
     applySavedBuild(snapshot, code);
@@ -82,11 +86,11 @@ export function PCBuilderView() {
     setLoadingCode(false);
     setSimulationCode("");
     if (!params.has("parts")) { setEntryWarning(""); return; }
-    const resolved = resolveBuilderParts(params.get("parts") || "");
+    const resolved = resolveBuilderParts(params.get("parts") || "", catalog);
     loadBuild(resolved.slots, { name: prebuiltModelName(params.get("name") || "") || undefined, sourceProductId: params.get("source") || undefined, serviceId: params.get("service") || undefined });
     setEntryWarning(resolved.rejected.length ? "Some linked parts could not be loaded. Choose replacements for the missing parts below." : "");
     setNotice(""); setShareFallback("");
-  }, [search, loadBuild, applySavedBuild]);
+  }, [search, loadBuild, applySavedBuild, catalog]);
 
   const compatibility = getCompatibility();
   const { estimated, recommendedPsu } = getWattage();
@@ -148,13 +152,13 @@ export function PCBuilderView() {
     const isChanged = item?.id !== original?.id;
     return <article key={key} id={`builder-part-${key}`} className={`${styles.part} ${expanded ? styles.openPart : ""}`}>
       <div className={styles.partHeader}>
-        <button className={styles.partToggle} aria-expanded={expanded} aria-controls={`builder-options-${key}`} aria-label={`${item ? "Change" : "Select"} ${def.name.toLowerCase()}`} aria-describedby={isChanged ? `builder-change-${key}` : undefined} onClick={() => setActiveSlot(expanded ? null : key)}>
+        <button className={styles.partToggle} disabled={!interactive} aria-expanded={expanded} aria-controls={`builder-options-${key}`} aria-label={`${item ? "Change" : "Select"} ${def.name.toLowerCase()}`} aria-describedby={isChanged ? `builder-change-${key}` : undefined} onClick={() => setActiveSlot(expanded ? null : key)}>
           <span className={styles.partIcon}><Icon size={22} /></span><span className={styles.partName}><small>{def.name}{isChanged && <><span className={styles.changedDot} aria-hidden="true" /><span id={`builder-change-${key}`} className={styles.srOnly}>Changed component</span></>}</small><strong>{item?.name || "Choose a component"}</strong></span>
           <span className={styles.partPricing}>{sourceProductId && isChanged && <span className={styles.originalComponent}>(Original component: {original?.name || "None"})</span>}<span className={styles.partPrice}>{item ? formatRupiah(item.price) : "Not selected"}</span></span><span className={styles.partAction}>{expanded ? "Close" : item ? "Change" : "Select"}{expanded ? <X size={14} /> : <Plus size={14} />}</span>
         </button>
         {item && <button className={styles.removePart} aria-label={`Remove ${def.name.toLowerCase()}`} onClick={() => { removeSlotItem(key); setNotice(`${def.name} removed.`); }}><Trash2 size={14} /></button>}
       </div>
-      <div id={`builder-options-${key}`} hidden={!expanded}>{expanded && <InlineComponentPicker key={key} slot={key} name={def.name} slots={slots} onSelect={item => choose(key, item)} />}</div>
+      <div id={`builder-options-${key}`} hidden={!expanded}>{expanded && <InlineComponentPicker key={key} slot={key} name={def.name} slots={slots} catalog={catalog} onSelect={item => choose(key, item)} />}</div>
     </article>;
   }
   function renderReadiness(showMissingParts = false) {

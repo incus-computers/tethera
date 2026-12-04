@@ -1,5 +1,5 @@
 export type StoreLocale = "id" | "en";
-export type PolicyKey = "privacy" | "terms" | "warranty" | "shipping";
+export type PolicyKey = "privacy" | "terms" | "warranty" | "shipping" | "insurance";
 export interface PolicyDocument { title: string; sections: { heading: string; text: string }[]; }
 export interface StorefrontProfile {
   status: "unconfigured" | "draft" | "published" | "demo";

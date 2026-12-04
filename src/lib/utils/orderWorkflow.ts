@@ -9,6 +9,8 @@ export interface WorkflowStage {
   nextActionLabel?: string;
 }
 
+export const COMPLETED_ORDER_STATUSES = ["completed", "delivered", "delivery_arrived", "collected", "finished"] as const;
+
 export const WORKFLOW_STAGES: WorkflowStage[] = [
   {
     key: "order_received",
@@ -59,8 +61,18 @@ export const WORKFLOW_STAGES: WorkflowStage[] = [
   },
 ];
 
-export function getWorkflowStageIndex(status: string): number {
+export function getOrderWorkflowStages(fulfillmentType: string): WorkflowStage[] {
+  if (fulfillmentType !== "click_and_collect") return WORKFLOW_STAGES;
+  return [
+    ...WORKFLOW_STAGES.slice(0, 3),
+    { key: "ready_for_pickup", label: "Ready for Pickup", shortLabel: "Ready for Pickup" },
+    { key: "collected", label: "Collected", shortLabel: "Collected" },
+  ];
+}
+
+export function getWorkflowStageIndex(status: string, fulfillmentType?: string): number {
   const s = (status || "").toLowerCase().trim();
+  if (fulfillmentType === "click_and_collect" && ["collected", "finished", "completed"].includes(s)) return 4;
   switch (s) {
     case "order_received":
     case "pending":
@@ -85,6 +97,7 @@ export function getWorkflowStageIndex(status: string): number {
     case "on_delivery":
       return 5;
     case "finished":
+    case "completed":
     case "delivered":
     case "delivery_arrived":
     case "collected":
@@ -98,7 +111,6 @@ export function canDispatchOrder(status: string): boolean {
   const s = (status || "").toLowerCase().trim();
   return (
     s === "ready_for_dispatch" ||
-    s === "ready_for_pickup" ||
     s === "finding_courier" ||
     s === "courier_failed" ||
     s === "courier_rejected"
@@ -114,8 +126,40 @@ export function isOrderDispatched(status: string): boolean {
     s === "delivery_arrived" ||
     s === "delivered" ||
     s === "finished" ||
+    s === "completed" ||
     s === "collected"
   );
+}
+
+type StaffOrderState = { status: string; paid_at?: string | null; fulfillment_type: string };
+
+export function canCancelAwaitingPayment(order: StaffOrderState): boolean {
+  return !order.paid_at && ["pending_payment", "order_received"].includes(order.status);
+}
+
+export function getStaffOrderStep(order: StaffOrderState): { nextStatus: string; nextActionLabel: string } | null {
+  const delivery = order.fulfillment_type === "delivery";
+  if (!order.paid_at || (!delivery && order.fulfillment_type !== "click_and_collect")) return null;
+  switch (order.status) {
+    case "order_accepted":
+    case "payment_received":
+    case "processing":
+      return { nextStatus: "finding_stock", nextActionLabel: "Find Stock" };
+    case "assembly_in_progress":
+    case "assembling":
+      return { nextStatus: "testing_bench", nextActionLabel: "Start Testing" };
+    case "finding_stock":
+    case "testing_bench":
+    case "quality_check":
+    case "packed":
+      return delivery
+        ? { nextStatus: "ready_for_dispatch", nextActionLabel: "Mark Ready for Dispatch" }
+        : { nextStatus: "ready_for_pickup", nextActionLabel: "Mark Ready for Pickup" };
+    case "ready_for_pickup":
+      return delivery ? null : { nextStatus: "collected", nextActionLabel: "Confirm Pickup" };
+    default:
+      return null;
+  }
 }
 
 export function getNextWorkflowStep(

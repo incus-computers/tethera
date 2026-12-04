@@ -10,7 +10,7 @@ type Action = "login" | "register" | "me" | "logout" | "send-otp" | "verify-otp"
 export function authHandler(action: Action) {
   return async (req: NextRequest) => {
     try {
-      checkOrigin(req);
+      checkOrigin(req, action.startsWith("admin-") ? "staff" : "storefront");
       if (action === "me") return NextResponse.json({ success:true, user:await customerProfile(req) }, { headers: { "Cache-Control":"no-store" } });
       if (action === "admin-me") {
         const result=await verifyAdminClearance(req);
@@ -47,7 +47,7 @@ export function authHandler(action: Action) {
       if (action==="register") return NextResponse.json({success:true,user:await finishRegistration(req,body)});
       const contact=normaliseIdentifier(body.identifier || body.email || body.phone || "");
       if (action==="admin-login") {
-        const result=await authenticateAdminCredentials(contact,body.password,body.totpCode);
+        const result=await authenticateAdminCredentials(contact,body.password);
         const response=NextResponse.json({success:true,user:result.user,demo:isDemoMode()});
         await issueSession(response,"admin",result.providerId,result.contact,result.token,result.expiresAt);
         return response;

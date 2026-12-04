@@ -1,4 +1,5 @@
 import { withApiProtection } from "@/lib/operations/apiProtection";
+import { staffAuditActor } from "@/lib/admin/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { requireAdminPermission } from "@/lib/auth/rbac";
@@ -6,6 +7,8 @@ import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { db } from "@/lib/db";
 import { GatewayError } from "@/lib/payment/gateway";
 import { RefundError } from "@/lib/refunds/contracts";
+import { readReturnBenchTests } from "@/lib/refunds/benchTests";
+import { readReturnDecisions } from "@/lib/refunds/returnDecisions";
 import { createReturn, issueRefund, receiveReturn, reconcileRefund, refundOperations, returnReceipts, returnReceiptItems, transitionReturn } from "@/lib/refunds/service";
 export const dynamic = "force-dynamic";
 function failure(error: unknown) {
@@ -21,7 +24,14 @@ async function handleGET(req: NextRequest) {
     const operations = await refundOperations.findMany(orderId ? {order_id: orderId} : undefined, {limit: 100, orderBy: "updated_at", orderDirection: "desc"});
     const receipts = await returnReceipts.findMany(orderId ? {order_id: orderId} : undefined, {limit: 100});
     const receiptItems = (await Promise.all(receipts.map(receipt => returnReceiptItems.findMany({receipt_id: receipt.id})))).flat();
-    return NextResponse.json({success: true, count: returnRequests.length, returnRequests, operations, receipts, receiptItems});
+    const [benchTests, decisions] = orderId
+      ? await Promise.all([readReturnBenchTests(orderId), readReturnDecisions(orderId)])
+      : [[], []];
+    const receiptLines = orderId ? (await db.orders.getOrderWithItems(orderId)).items.filter(item => item.product_id).map(item => ({
+      id: item.id, name: item.product_title_snapshot ?? item.sku_snapshot ?? item.product_id,
+      variant: item.variant_title_snapshot, quantity: item.quantity, serialRequired: item.serial_tracking_required === true,
+    })) : [];
+    return NextResponse.json({success: true, count: returnRequests.length, returnRequests, operations, receipts, receiptItems, receiptLines, benchTests, decisions});
   } catch (error) { return failure(error); }
 }
 async function handlePUT(req: NextRequest) {
@@ -30,7 +40,7 @@ async function handlePUT(req: NextRequest) {
     if (!access.authorized) return NextResponse.json({success: false, error: access.error}, {status: access.status || 403});
     const body = await req.json();
     if (typeof body.rmaId !== "string" || typeof body.status !== "string") throw new RefundError("Return ID and status are required.", 400);
-    const updated = await transitionReturn(body.rmaId, body.status as any, body.adminNotes, access.user!.id);
+    const updated = await transitionReturn(body.rmaId, body.status as any, body.adminNotes, staffAuditActor(req, access.user!));
     return NextResponse.json({success: true, returnRequest: updated, message: "Return case updated. This does not move money or restock inventory."});
   } catch (error) { return failure(error); }
 }
@@ -38,13 +48,14 @@ async function handlePOST(req: NextRequest) {
   try {
     const access = await requireAdminPermission(req, "refunds:write");
     if (!access.authorized) return NextResponse.json({success: false, error: access.error}, {status: access.status || 403});
-    const body = await req.json(), actor = access.user!.id;
+    const body = await req.json(), actor = staffAuditActor(req, access.user!);
     if (body.action === "receive_items") {
       const result = await receiveReturn({...body, requestKey: req.headers.get("Idempotency-Key")}, actor);
-      return NextResponse.json({success: true, ...result, message: "Inspected return quantities recorded. No refund was issued."});
+      return NextResponse.json({success: true, ...result,
+        message: result.verifiedSerialCount > 0 ? "Serial numbers verified and inspected receipt recorded." : "Inspected return receipt recorded."});
     }
     if (body.action === "create_return") {
-      const result = await createReturn(body.orderId, body.reason, body.customerNotes);
+      const result = await createReturn(body.orderId, body.reason, body.customerNotes, [], actor);
       return NextResponse.json({success: true, returnRequest: result});
     }
     let result;

@@ -22,6 +22,7 @@ export function shipmentEvidence(data:any,reference:string,expectedId?:string){
  if(data.currency!=null&&data.currency!=="IDR")throw new ShippingError("Invalid carrier currency.",409);
  const c=data.courier||{},price=data.price??c.shipment_fee;
  const insurance=c.insurance,insured=insurance?.amount,fee=insurance?.fee;
+ if([insurance?.amount_currency,insurance?.fee_currency].some(currency=>currency!=null&&currency!=="IDR"))throw new ShippingError("Invalid provider insurance currency.",409);
  for(const value of [insured,fee])if(value!=null&&(typeof value!=="number"||!Number.isSafeInteger(value)||value<0))throw new ShippingError("Invalid provider insurance evidence.",409);
  if(price!=null && (typeof price!=="number" || !Number.isSafeInteger(price)||price<0))throw new ShippingError("Invalid carrier charge.",409);
  const text=(v:unknown)=>typeof v==="string"&&v.length<=300?v:null;

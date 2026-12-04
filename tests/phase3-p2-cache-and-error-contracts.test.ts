@@ -1,4 +1,4 @@
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
@@ -162,7 +162,7 @@ describe("P2.3 Cache Invalidation Engine (OPT-BE-02)", () => {
 
   describe("API Route Integration: Cache Revalidation & RFC 7807 Error Responses", () => {
     it("returns RFC 7807 400 Bad Request when admin product creation lacks required fields", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/products", {
+      const req = staffRequest("http://localhost:3000/api/admin/products", {
         method: "POST",
         headers: {
           "content-type": "application/json",

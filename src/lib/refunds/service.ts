@@ -1,10 +1,12 @@
 import "server-only";
+import { auditActorId, auditIdentity, staffRpcCall, type AuditActor } from "@/lib/admin/audit";
 import { randomUUID } from "crypto";
-import { db, BaseRepository, InventoryReservationRow, ProductVariantRow, ReturnRequestRow } from "@/lib/db";
+import { db, BaseRepository, ReturnRequestRow, type Order } from "@/lib/db";
 import { getServerSupabase } from "@/lib/db/client";
 import { DatabaseError } from "@/lib/db/errors";
 import { demoTransaction } from "@/lib/inventory/demoTransaction";
 import { isDemoMode } from "@/lib/runtime/environment";
+import { readOrderLineSerials } from "@/lib/orders/serials";
 import { paymentAttempts, PaymentAttempt } from "@/lib/payment/attempts";
 import { getGatewayStatus, requestGatewayRefund } from "@/lib/payment/gateway";
 import { refundConfig, refundStatus, refundablePayment } from "./provider";
@@ -14,13 +16,12 @@ export const refundOperations = new BaseRepository<RefundOperation>("refund_oper
 const events = new BaseRepository<any>("refund_events");
 export const returnReceipts = new BaseRepository<any>("return_receipts");
 export const returnReceiptItems = new BaseRepository<any>("return_receipt_items");
-const holds = new BaseRepository<InventoryReservationRow>("inventory_reservations");
-const variants = new BaseRepository<ProductVariantRow>("product_variants");
-async function rpc(name: string, args: Record<string, unknown>) {
+const demoReturnSerials = new BaseRepository<{ id: string; receipt_item_id: string }>("return_receipt_serials");
+async function rpc(name: string, args: Record<string, unknown>, actor?: AuditActor) {
   const client = getServerSupabase();
   if (!client) throw new RefundError("Persistent refund storage is required.", 503);
   try {
-    const {data, error} = await client.rpc(name, args);
+    const {data, error} = await client.rpc(...staffRpcCall(name, args, actor));
     if (error) {
       if (["PT409", "PT404"].includes(error.code)) throw new RefundError(error.message, error.code === "PT404" ? 404 : 409);
       throw new DatabaseError(name, "refund_operations", error.code);
@@ -32,8 +33,8 @@ async function rpc(name: string, args: Record<string, unknown>) {
     throw new DatabaseError(name, "refund_operations");
   }
 }
-async function audit(actor: string, action: string, entity: string, id: string, after: any) {
-  await db.auditLogs.log({actor_id: actor, actor_name: actor, role: "ADMIN", action, entity_type: entity, entity_id: id, after_state: after});
+async function audit(actor: AuditActor, action: string, entity: string, id: string, after: Record<string, unknown>, before?: Record<string, unknown>) {
+  await db.auditLogs.log({...auditIdentity(actor, "ADMIN"), action, entity_type: entity, entity_id: id, before_state: before, after_state: after});
 }
 async function completedTotal(orderId: string) {
   return (await db.rma.refunds.findMany({order_id: orderId, status: "completed"})).reduce((sum, row) => sum + Number(row.amount), 0);
@@ -43,10 +44,10 @@ async function operationResult(operation: RefundOperation) {
   return {operation, refund: await db.rma.refunds.findOne({operation_id: operation.id} as any), orderStatus: order?.status, pending: operation.state !== "completed"};
 }
 
-export async function prepareRefund(params: any, actor: string, verified?: any) {
+export async function prepareRefund(params: any, actor: AuditActor, verified?: any) {
   const input = refundInput(params), key = requestKey(params.requestKey), hash = fingerprint(input);
   const environment = isDemoMode() ? "demo" : refundConfig(true).environment;
-  if (!isDemoMode()) return rpc("prepare_refund", {p_key: key, p_fingerprint: hash, p_input: input, p_environment: environment, p_actor: actor, p_verified: verified});
+  if (!isDemoMode()) return rpc("prepare_refund", {p_key: key, p_fingerprint: hash, p_input: input, p_environment: environment, p_actor: auditActorId(actor), p_verified: verified}, actor);
   return demoTransaction(async () => {
     const order = await db.orders.findById(input.order_id);
     if (!order) throw new RefundError("Order not found.", 404);
@@ -64,7 +65,7 @@ export async function prepareRefund(params: any, actor: string, verified?: any) 
     if (previous.some(row => !(row as any).operation_id)) throw new RefundError("Historical refund records need reconciliation.");
     if ((await refundOperations.findMany({order_id: order.id})).some(row => row.state !== "completed")) throw new RefundError("Reconcile the unresolved refund first.");
     if (await completedTotal(order.id) + input.amount > order.total) throw new RefundError("Refund exceeds the remaining paid amount.");
-    const operation = await refundOperations.create({id: randomUUID(), ...input, request_key: key, fingerprint: hash, actor, environment, state: "creating", updated_at: new Date().toISOString()});
+    const operation = await refundOperations.create({id: randomUUID(), ...input, request_key: key, fingerprint: hash, actor: auditActorId(actor), environment, state: "creating", updated_at: new Date().toISOString()});
     await audit(actor, "REFUND_PREPARED", "refund", operation.id, {order_id: order.id, amount: input.amount});
     return {may_create: true, operation};
   });
@@ -90,7 +91,11 @@ export async function applyRefundEvidence(operation: RefundOperation, evidence: 
     const updated = await refundOperations.update(fresh.id, {state: "completed", provider_refund_id: record.id, evidence, updated_at: new Date().toISOString()});
     const orderStatus = total === order.total ? "refunded" : "partially_refunded";
     await db.orders.update(order.id, {status: orderStatus});
-    await audit(fresh.actor, "REFUND_CONFIRMED", "refund", fresh.id, {order_id: order.id, amount: fresh.amount, order_status: orderStatus});
+    await db.auditLogs.log({
+      actor_id: "system", actor_name: "Payment reconciliation", role: "SYSTEM", action: "REFUND_CONFIRMED",
+      entity_type: "refund", entity_id: fresh.id, before_state: { status: fresh.state },
+      after_state: { order_id: order.id, amount: fresh.amount, order_status: orderStatus, status: "completed" },
+    });
     return {operation: updated, refund, orderStatus, pending: false};
   });
 }
@@ -106,7 +111,7 @@ export async function reconcileRefund(operation: RefundOperation) {
   const status = refundStatus(attempt, await getGatewayStatus(attempt.provider_order_id));
   return applyRefundEvidence(operation, {...status, refunds: undefined, refund: status.refunds.find(record => record.key === operation.request_key) ?? null});
 }
-export async function issueRefund(params: any, actor: string) {
+export async function issueRefund(params: any, actor: AuditActor) {
   const input = refundInput(params), key = requestKey(params.requestKey);
   const existing = await refundOperations.findOne({request_key: key});
   if (existing) {
@@ -151,74 +156,93 @@ export async function reconcileRefunds(orderId?: string,limit=50) {
   return results;
 }
 
-export async function createReturn(orderId: string, reason: string, notes?: string | null, photos: string[] = []) {
+export async function createReturn(orderId: string, reason: string, notes?: string | null, photos: string[] = [], actor?: AuditActor) {
   reason = text(reason, "return reason");
+  if (reason.toLowerCase() === "warranty_claim") throw new RefundError("Submit warranty claims through the Warranty section.", 409);
   if ((notes && notes.length > 2000) || !Array.isArray(photos) || photos.length > 10 || photos.some(photo => typeof photo !== "string" || photo.length > 2000 || !/^https:\/\//.test(photo))) throw new RefundError("Invalid return details.", 400);
-  if (!isDemoMode()) return rpc("create_return_request", {p_order_id: orderId, p_reason: reason, p_notes: notes || null, p_photos: photos});
+  if (!isDemoMode()) return rpc("create_return_request", {p_order_id: orderId, p_reason: reason, p_notes: notes || null, p_photos: photos}, actor);
   return demoTransaction(async () => {
     const order = await db.orders.findById(orderId);
     if (!order?.paid_at) throw new RefundError("A paid order is required for a return.");
-    const prior = (await db.rma.returnRequests.findMany({order_id: orderId})).find(row => !["rejected", "completed"].includes(row.status));
+    const prior = (await db.rma.returnRequests.findMany({order_id: orderId})).find(row => !row.warranty_order_item_id && !["rejected", "completed"].includes(row.status));
     if (prior) return prior;
     const id = randomUUID();
-    return db.rma.returnRequests.create({id, rma_number: "RMA-" + id, order_id: orderId, customer_id: order.customer_id, customer_email: order.customer_email, status: "requested", reason,
+    const created = await db.rma.returnRequests.create({id, rma_number: "RMA-" + id, order_id: orderId, customer_id: order.customer_id, customer_email: order.customer_email, status: "requested", reason,
       customer_notes: notes || null, photos, requested_at: new Date().toISOString()});
+    if (actor) await audit(actor, "RMA_CREATED", "rma", id, {status: created.status});
+    return created;
   });
 }
-export async function transitionReturn(id: string, status: ReturnRequestRow["status"], notes: string | null | undefined, actor: string) {
+export async function transitionReturn(id: string, status: ReturnRequestRow["status"], notes: string | null | undefined, actor: AuditActor) {
   if (notes && notes.length > 2000) throw new RefundError("Return notes too long.", 400);
-  if (!isDemoMode()) return rpc("transition_return_request", {p_rma_id: id, p_status: status, p_notes: notes ?? null, p_actor: actor});
+  if (!isDemoMode()) return rpc("transition_return_request", {p_rma_id: id, p_status: status, p_notes: notes ?? null, p_actor: auditActorId(actor)}, actor);
   return demoTransaction(async () => {
     const rma = await db.rma.returnRequests.findById(id);
     if (!rma) throw new RefundError("Return request not found.", 404);
     const next: Record<string, string[]> = {requested: ["approved", "rejected"], approved: ["item_received", "rejected"], item_received: ["inspected"], inspected: ["completed"], completed: [], rejected: []};
     if (status !== rma.status && !next[rma.status]?.includes(status)) throw new RefundError("Invalid return status transition.");
-    const updated = await db.rma.returnRequests.update(id, {status, handled_by: actor, ...(notes !== undefined ? {admin_notes: notes} : {}),
+    const updated = await db.rma.returnRequests.update(id, {status, handled_by: auditActorId(actor), ...(notes !== undefined ? {admin_notes: notes} : {}),
       ...(status === "inspected" ? {inspected_at: rma.inspected_at || new Date().toISOString()} : {}), ...(["completed", "rejected"].includes(status) ? {resolved_at: rma.resolved_at || new Date().toISOString()} : {})});
-    await audit(actor, "RMA_STATUS_UPDATED", "rma", id, {status}); return updated;
+    await audit(actor, "RMA_STATUS_UPDATED", "rma", id, {status, notes_changed: notes !== undefined && notes !== rma.admin_notes}, {status: rma.status});
+    return updated;
   });
 }
 
-export async function receiveReturn(params: any, actor: string) {
+async function deliveryAllocations(order: Order) {
+  const fulfillments = await db.fulfillments.getFulfillmentsByOrder(order.id);
+  return new Set(fulfillments.flatMap(({ fulfillment, items }) =>
+    fulfillment.shipped_at || ["shipped", "in_transit", "delivered"].includes(fulfillment.status)
+      ? items.map(item => item.id) : []));
+}
+
+export async function receiveReturn(params: any, actor: AuditActor) {
   const input = receiptInput(params), key = requestKey(params.requestKey), hash = fingerprint(input);
-  if (!isDemoMode()) return rpc("receive_return_items", {p_key: key, p_fingerprint: hash, p_input: input, p_actor: actor});
+  if (!isDemoMode()) return rpc("receive_return_items", {p_key: key, p_fingerprint: hash, p_input: input, p_actor: auditActorId(actor)}, actor);
   return demoTransaction(async () => {
     const rma = await db.rma.returnRequests.findById(input.rma_id);
     if (!rma) throw new RefundError("Return request not found.", 404);
     const order = await db.orders.findById(rma.order_id), prior = await returnReceipts.findOne({request_key: key});
     if (prior) {
       if (prior.rma_id !== rma.id || prior.fingerprint !== hash) throw new RefundError("Receipt key conflicts with previous request.");
-      return {receipt: prior, replayed: true};
+      const items = await returnReceiptItems.findMany({ receipt_id: prior.id });
+      const counts = await Promise.all(items.map(item => demoReturnSerials.count({ receipt_item_id: item.id })));
+      return {receipt: prior, replayed: true, verifiedSerialCount: counts.reduce((sum, count) => sum + count, 0)};
     }
-    if (!order?.paid_at || rma.status !== "inspected") throw new RefundError("Inspect this paid return before inventory recovery.");
+    if (!order?.paid_at || rma.status !== "inspected") throw new RefundError("Inspect this paid return before recording a receipt.");
     const lines = (await db.orders.getOrderWithItems(order.id)).items, receipts = await returnReceiptItems.findMany();
-    const sold = await holds.findMany({order_id: order.id, status: "settled"});
-    const receipt = await returnReceipts.create({id: randomUUID(), request_key: key, fingerprint: hash, order_id: order.id, rma_id: rma.id, actor});
+    const receipt = await returnReceipts.create({id: randomUUID(), request_key: key, fingerprint: hash, order_id: order.id, rma_id: rma.id, actor: auditActorId(actor)});
+    const tracked = lines.some(line => line.serial_tracking_required && input.items.some(item => item.order_item_id === line.id));
+    const delivered = tracked && order.fulfillment_type === "delivery" ? await deliveryAllocations(order) : new Set<string>();
+    const collected = tracked && order.fulfillment_type === "click_and_collect" && (order.status === "collected" ||
+      Boolean(await db.auditLogs.findOne({ entity_type: "order", entity_id: order.id, action: "ORDER_PICKUP_CONFIRMED" })));
+    let verifiedSerialCount = 0;
     for (const item of input.items) {
       const line = lines.find(row => row.id === item.order_item_id);
       if (!line?.product_id) throw new RefundError("Returned item does not belong to this order.", 400);
       const used = receipts.filter(row => row.order_item_id === line.id).reduce((sum, row) => sum + row.quantity, 0);
       if (used + item.quantity > line.quantity) throw new RefundError("Return exceeds ordered quantity.");
-      const matching = sold.filter(row => row.product_id === line.product_id && (row.variant_id || null) === (line.variant_id || null));
-      const sameLines = new Set(lines.filter(row => row.product_id === line.product_id && (row.variant_id || null) === (line.variant_id || null)).map(row => row.id));
-      const consumed = receipts.filter(row => sameLines.has(row.order_item_id)).reduce((sum, row) => sum + row.quantity, 0);
-      if (new Set(matching.map(row => row.store_id)).size !== 1 || consumed + item.quantity > matching.reduce((sum, row) => sum + row.quantity, 0)) throw new RefundError("Return has no remaining settled inventory coverage.");
-      const saved = await returnReceiptItems.create({receipt_id: receipt.id, ...item}); receipts.push(saved);
-      if (item.disposition === "quarantine") continue;
-      const store = matching[0].store_id;
-      let previous: number;
-      if (line.variant_id) {
-        const variant = await variants.findById(line.variant_id);
-        if (!variant || variant.product_id !== line.product_id) throw new RefundError("Return variant inventory needs reconciliation.");
-        previous = variant.stock_quantity; await variants.update(variant.id, {stock_quantity: previous + item.quantity});
-      } else {
-        const inventory = await db.inventory.getByProductAndStore(line.product_id, store);
-        if (!inventory) throw new RefundError("Return inventory needs reconciliation.");
-        previous = inventory.stock_on_hand; await db.inventory.update(inventory.id, {stock_on_hand: previous + item.quantity});
-      }
-      await db.inventoryLedger.recordAdjustment({productId: line.product_id, variantId: line.variant_id, storeId: store, deltaQuantity: item.quantity, previousStock: previous, newStock: previous + item.quantity, reasonCode: "RETURN", referenceOrderId: order.id, actorId: actor, notes: "Inspected receipt " + receipt.id});
+      const numbers = item.serial_numbers;
+      let serialIds: string[] = [];
+      if (line.serial_tracking_required) {
+        if (numbers?.length !== item.quantity) throw new RefundError("Enter one serial number per returned unit.", 400);
+        serialIds = (await readOrderLineSerials(line.id))
+          .filter(serial => serial.order_id === order.id && numbers.includes(serial.serial_number.toUpperCase()) &&
+            (collected || (serial.fulfillment_item_id && delivered.has(serial.fulfillment_item_id))))
+          .map(serial => serial.id);
+        if (serialIds.length !== item.quantity) {
+          throw new RefundError("A serial number does not match a unit shipped or collected for this order line.");
+        }
+        for (const id of serialIds) {
+          if (await demoReturnSerials.findById(id)) throw new RefundError("A serial number has already been recorded on a return for this order.");
+        }
+      } else if (numbers?.length) throw new RefundError("This order line does not require serial numbers.", 400);
+      const saved = await returnReceiptItems.create({
+        receipt_id: receipt.id, order_item_id: line.id, quantity: item.quantity, disposition: "recorded",
+      });
+      for (const id of serialIds) await demoReturnSerials.create({ id, receipt_item_id: saved.id });
+      verifiedSerialCount += serialIds.length;
     }
-    await audit(actor, "RETURN_RECEIVED", "rma", rma.id, {receipt_id: receipt.id, items: input.items});
-    return {receipt, replayed: false};
+    await audit(actor, "RETURN_RECEIVED", "rma", rma.id, {receipt_id: receipt.id, items_count: input.items.length});
+    return {receipt, replayed: false, verifiedSerialCount};
   });
 }

@@ -52,12 +52,12 @@ export default function PrebuiltSystemsChoicePage() {
           href="/prebuilts"
           onMouseEnter={() => setHoveredChoice("gaming")}
           onMouseLeave={() => setHoveredChoice(null)}
-          className={`group relative flex flex-col justify-between bg-[#12141A] text-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 lg:p-10 overflow-hidden border transition-all duration-300 min-h-[460px] sm:min-h-[500px] focus:outline-none focus:ring-2 focus:ring-[#37baf2] select-none ${
+          className={`group relative flex flex-col justify-between bg-white dark:bg-[#12141A] text-slate-950 dark:text-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 lg:p-10 overflow-hidden border transition-all duration-300 min-h-[460px] sm:min-h-[500px] focus:outline-none focus:ring-2 focus:ring-[#37baf2] select-none ${
             hoveredChoice === "gaming"
               ? "brightness-110 contrast-105 scale-[1.01] border-[#37baf2] shadow-2xl shadow-[#37baf2]/20 ring-1 ring-[#37baf2]/50 opacity-100 z-10"
               : hoveredChoice === "workstation"
-              ? "brightness-50 contrast-90 scale-[0.99] opacity-40 border-white/5"
-              : "brightness-100 opacity-95 border-white/10 hover:border-white/20"
+              ? "brightness-50 contrast-90 scale-[0.99] opacity-40 border-slate-200 dark:border-white/5"
+              : "brightness-100 opacity-95 border-slate-200 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20"
           }`}
         >
           {/* Ambient Lighting Glow Behind Visuals */}
@@ -70,19 +70,19 @@ export default function PrebuiltSystemsChoicePage() {
 
           {/* Top Section: Breadcrumb & Headline */}
           <div className="relative z-10 space-y-3 sm:space-y-4">
-            <div className="flex items-center gap-2 text-xs sm:text-sm text-[#8B949E] font-medium">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-[#8B949E] font-medium">
               <span>Desktop computers</span>
-              <span className="text-[#555D68]" aria-hidden="true">
+              <span className="text-slate-500 dark:text-[#555D68]" aria-hidden="true">
                 /
               </span>
-              <span className="text-[#37baf2] font-semibold">Gaming</span>
+              <span className="text-sky-800 dark:text-[#37baf2] font-semibold">Gaming</span>
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight leading-tight group-hover:text-[#37baf2] transition-colors">
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-950 dark:text-white tracking-tight leading-tight group-hover:text-sky-800 dark:group-hover:text-[#37baf2] transition-colors">
                 Gaming PCs
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-300 max-w-lg font-normal leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-zinc-300 max-w-lg font-normal leading-relaxed">
                 Your next great game starts here. Explore Incus ready-to-go gaming PCs
                 or build a system around the way you play.
               </p>
@@ -113,9 +113,9 @@ export default function PrebuiltSystemsChoicePage() {
           </div>
 
           {/* Bottom Action Footer */}
-          <div className="relative z-10 pt-4 border-t border-white/10 flex items-center justify-between">
-            <div className="text-xs text-zinc-400">
-              <span className="text-white font-bold">Ready to ship</span> or same-day Click &amp; Collect
+          <div className="relative z-10 pt-4 border-t border-slate-200 dark:border-white/10 flex items-center justify-between">
+            <div className="text-xs text-slate-600 dark:text-zinc-400">
+              <span className="text-slate-950 dark:text-white font-bold">Ready to ship</span> or same-day Click &amp; Collect
             </div>
 
             <span className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#37baf2] text-[#0A0B0E] text-xs sm:text-sm font-bold inline-flex items-center gap-2 group-hover:bg-[#52c6f5] transition-all shadow-md">
@@ -130,12 +130,12 @@ export default function PrebuiltSystemsChoicePage() {
           href="/prebuilts/workstations"
           onMouseEnter={() => setHoveredChoice("workstation")}
           onMouseLeave={() => setHoveredChoice(null)}
-          className={`group relative flex flex-col justify-between bg-[#12141A] text-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 lg:p-10 overflow-hidden border transition-all duration-300 min-h-[460px] sm:min-h-[500px] focus:outline-none focus:ring-2 focus:ring-[#37baf2] select-none ${
+          className={`group relative flex flex-col justify-between bg-white dark:bg-[#12141A] text-slate-950 dark:text-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 lg:p-10 overflow-hidden border transition-all duration-300 min-h-[460px] sm:min-h-[500px] focus:outline-none focus:ring-2 focus:ring-[#37baf2] select-none ${
             hoveredChoice === "workstation"
               ? "brightness-110 contrast-105 scale-[1.01] border-[#37baf2] shadow-2xl shadow-[#37baf2]/20 ring-1 ring-[#37baf2]/50 opacity-100 z-10"
               : hoveredChoice === "gaming"
-              ? "brightness-50 contrast-90 scale-[0.99] opacity-40 border-white/5"
-              : "brightness-100 opacity-95 border-white/10 hover:border-white/20"
+              ? "brightness-50 contrast-90 scale-[0.99] opacity-40 border-slate-200 dark:border-white/5"
+              : "brightness-100 opacity-95 border-slate-200 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20"
           }`}
         >
           {/* Ambient Lighting Glow Behind Visuals */}
@@ -148,19 +148,19 @@ export default function PrebuiltSystemsChoicePage() {
 
           {/* Top Section: Breadcrumb & Headline */}
           <div className="relative z-10 space-y-3 sm:space-y-4">
-            <div className="flex items-center gap-2 text-xs sm:text-sm text-[#8B949E] font-medium">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-[#8B949E] font-medium">
               <span>Desktop computers</span>
-              <span className="text-[#555D68]" aria-hidden="true">
+              <span className="text-slate-500 dark:text-[#555D68]" aria-hidden="true">
                 /
               </span>
-              <span className="text-[#37baf2] font-semibold">Workstations</span>
+              <span className="text-sky-800 dark:text-[#37baf2] font-semibold">Workstations</span>
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight leading-tight group-hover:text-[#37baf2] transition-colors">
+              <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-slate-950 dark:text-white tracking-tight leading-tight group-hover:text-sky-800 dark:group-hover:text-[#37baf2] transition-colors">
                 Workstations
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-300 max-w-lg font-normal leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-zinc-300 max-w-lg font-normal leading-relaxed">
                 High-compute precision systems engineered for 3D rendering, machine learning,
                 CAD modeling, and demanding multi-threaded creator workflows.
               </p>
@@ -191,9 +191,9 @@ export default function PrebuiltSystemsChoicePage() {
           </div>
 
           {/* Bottom Action Footer */}
-          <div className="relative z-10 pt-4 border-t border-white/10 flex items-center justify-between">
-            <div className="text-xs text-zinc-400">
-              <span className="text-white font-bold">Precision certified</span> with 3-year warranty
+          <div className="relative z-10 pt-4 border-t border-slate-200 dark:border-white/10 flex items-center justify-between">
+            <div className="text-xs text-slate-600 dark:text-zinc-400">
+              <span className="text-slate-950 dark:text-white font-bold">Precision certified</span> with 3-year warranty
             </div>
 
             <span className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#37baf2] text-[#0A0B0E] text-xs sm:text-sm font-bold inline-flex items-center gap-2 group-hover:bg-[#52c6f5] transition-all shadow-md">

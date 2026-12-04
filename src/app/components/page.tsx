@@ -5,10 +5,9 @@ import React, { useState, useMemo, useEffect, useRef, Suspense, useCallback } fr
 import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import {
-  MOCK_COMPONENTS,
   CATEGORY_SLUG_MAP,
-  getExpandedCatalogItems,
 } from "../../lib/data/mockHardware";
+import { useComponentCatalog } from "@/lib/data/useComponentCatalog";
 import { useCartStore } from "../../lib/store/useCartStore";
 import { formatRupiah } from "../../lib/utils/currency";
 import {
@@ -112,7 +111,7 @@ export default function ComponentsCatalogPage() {
 
   const { addStandardItem, openCart } = useCartStore();
 
-  const allComponents = useMemo(() => getExpandedCatalogItems(MOCK_COMPONENTS), []);
+  const { items: allComponents, loading, error: catalogError } = useComponentCatalog();
 
   const brands = useMemo(
     () => ["All", ...Array.from(new Set(allComponents.map((item) => item.brand))).sort()],
@@ -124,7 +123,7 @@ export default function ComponentsCatalogPage() {
     let min = Number.POSITIVE_INFINITY;
     let max = 0;
     for (const item of allComponents) {
-      const price = item.sale_price && item.sale_price < item.price ? item.sale_price : item.price;
+      const price = item.sale_price != null && item.sale_price < item.price ? item.sale_price : item.price;
       if (price < min) min = price;
       if (price > max) max = price;
     }
@@ -269,7 +268,7 @@ export default function ComponentsCatalogPage() {
       if (inStockOnly && item.stockCount <= 0) return false;
 
       // Price bounds
-      const effectivePrice = item.sale_price && item.sale_price < item.price ? item.sale_price : item.price;
+      const effectivePrice = item.sale_price != null && item.sale_price < item.price ? item.sale_price : item.price;
       if (minPriceNum !== null && !Number.isNaN(minPriceNum) && effectivePrice < minPriceNum) {
         return false;
       }
@@ -296,14 +295,14 @@ export default function ComponentsCatalogPage() {
     const copy = [...filtered];
     if (sortBy === "price-asc") {
       copy.sort((a, b) => {
-        const pA = a.sale_price && a.sale_price < a.price ? a.sale_price : a.price;
-        const pB = b.sale_price && b.sale_price < b.price ? b.sale_price : b.price;
+        const pA = a.sale_price != null && a.sale_price < a.price ? a.sale_price : a.price;
+        const pB = b.sale_price != null && b.sale_price < b.price ? b.sale_price : b.price;
         return pA - pB;
       });
     } else if (sortBy === "price-desc") {
       copy.sort((a, b) => {
-        const pA = a.sale_price && a.sale_price < a.price ? a.sale_price : a.price;
-        const pB = b.sale_price && b.sale_price < b.price ? b.sale_price : b.price;
+        const pA = a.sale_price != null && a.sale_price < a.price ? a.sale_price : a.price;
+        const pB = b.sale_price != null && b.sale_price < b.price ? b.sale_price : b.price;
         return pB - pA;
       });
     } else if (sortBy === "newest") {
@@ -595,7 +594,9 @@ export default function ComponentsCatalogPage() {
             <Search className="w-6 h-6" />
           </div>
           <div className="space-y-1">
-            <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">No components found</h3>
+            <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+              {loading ? "Loading components…" : catalogError ? "Components are temporarily unavailable" : "No components found"}
+            </h3>
             <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
               No products match your current search and filter criteria. Try adjusting your query or resetting filters.
             </p>
@@ -635,7 +636,7 @@ export default function ComponentsCatalogPage() {
 
                       {/* Top Left Badges: Red Discount Percentage & Out of Stock */}
                       <div className="absolute top-2 left-2 z-10 pointer-events-none flex flex-col gap-1 items-start">
-                        {item.sale_price && item.sale_price < item.price && (
+                        {item.sale_price != null && item.sale_price < item.price && (
                           <span className="px-2 py-1 sm:px-2.5 sm:py-1 rounded-md text-xs sm:text-sm font-black tracking-tight leading-none bg-red-600 text-white shadow-md">
                             -{Math.round(((item.price - item.sale_price) / item.price) * 100)}%
                           </span>
@@ -653,7 +654,7 @@ export default function ComponentsCatalogPage() {
                           e.preventDefault();
                           e.stopPropagation();
                           addStandardItem(
-                            item.sale_price && item.sale_price < item.price
+                            item.sale_price != null && item.sale_price < item.price
                               ? { ...item, price: item.sale_price, originalPrice: item.price }
                               : item
                           );
@@ -684,16 +685,16 @@ export default function ComponentsCatalogPage() {
                     <div className="flex items-baseline justify-between gap-2">
                       <div className="flex items-baseline gap-1 sm:gap-1.5 min-w-0">
                         <span className="text-sm sm:lg font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
-                          {formatRupiah(item.sale_price && item.sale_price < item.price ? item.sale_price : item.price)}
+                          {formatRupiah(item.sale_price != null && item.sale_price < item.price ? item.sale_price : item.price)}
                         </span>
-                        {item.sale_price && item.sale_price < item.price && (
+                        {item.sale_price != null && item.sale_price < item.price && (
                           <span className="text-[10px] sm:text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 px-1 sm:px-1.5 py-0.5 rounded border border-rose-200 dark:border-rose-900/60 leading-tight shrink-0">
                             -{Math.round(((item.price - item.sale_price) / item.price) * 100)}%
                           </span>
                         )}
                       </div>
 
-                      {item.sale_price && item.sale_price < item.price && (
+                      {item.sale_price != null && item.sale_price < item.price && (
                         <div className="flex flex-col items-end text-right shrink-0">
                           <span className="text-[11px] sm:text-xs font-bold text-slate-400 dark:text-zinc-500 line-through leading-none">
                             {formatRupiah(item.price)}

@@ -194,22 +194,22 @@ function OrderTrackerContent() {
     : 0;
 
   return (
-    <div className="min-h-screen bg-[#07090E] text-slate-100 py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#07090E] text-slate-900 dark:text-slate-100 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-8">
         {/* Navigation & Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-white/10">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-400 mb-1">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-800 dark:text-sky-400 mb-1">
               <ShieldCheck className="w-4 h-4" />
               <span>Customer Self-Service Portal</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white">
               Live Order & Delivery Tracking
             </h1>
           </div>
           <Link
             href="/"
-            className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors min-h-[44px] px-3 py-2 rounded-lg border border-white/10 hover:border-white/20"
+            className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white transition-colors min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 hover:border-slate-400 dark:hover:border-white/20"
           >
             <span>Back to Storefront</span>
             <ArrowRight className="w-4 h-4" />
@@ -218,18 +218,18 @@ function OrderTrackerContent() {
 
         {/* Search / Lookup Form */}
         {!orderData && (
-          <div className="bg-[#0D111A] border border-white/10 rounded-2xl p-6 sm:p-8 shadow-xl">
-            <h2 className="text-lg font-semibold text-white mb-2">
+          <div className="bg-white dark:bg-[#0D111A] border border-slate-200 dark:border-white/10 rounded-2xl p-6 sm:p-8 shadow-xl">
+            <h2 className="text-lg font-semibold text-slate-950 dark:text-white mb-2">
               Track Your Purchase as a Guest
             </h2>
-            <p className="text-sm text-slate-400 mb-6">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
               Enter your Tethera Order Number (e.g. TET-20261105-1234) and the email address used during checkout to inspect real-time courier dispatch or collection pickup codes.
             </p>
 
             <form onSubmit={handleManualSearch} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5 uppercase tracking-wide">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5 uppercase tracking-wide">
                     {t("Order Number")}</label>
                   <input
                     type="text"
@@ -237,11 +237,11 @@ function OrderTrackerContent() {
                     placeholder="TET-20261105-XXXX"
                     value={orderNumberInput}
                     onChange={(e) => setOrderNumberInput(e.target.value)}
-                    className="w-full bg-[#141A26] border border-white/15 focus:border-sky-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none min-h-[44px]"
+                    className="w-full bg-slate-50 dark:bg-[#141A26] border border-slate-300 dark:border-white/15 focus:border-sky-500 rounded-xl px-4 py-2.5 text-sm text-slate-950 dark:text-white placeholder:text-slate-500 focus:outline-none min-h-[44px]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5 uppercase tracking-wide">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5 uppercase tracking-wide">
                     {t("Email Address")}</label>
                   <input
                     type="email"
@@ -249,13 +249,13 @@ function OrderTrackerContent() {
                     placeholder="customer@domain.com"
                     value={emailInput}
                     onChange={(e) => setEmailInput(e.target.value)}
-                    className="w-full bg-[#141A26] border border-white/15 focus:border-sky-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none min-h-[44px]"
+                    className="w-full bg-slate-50 dark:bg-[#141A26] border border-slate-300 dark:border-white/15 focus:border-sky-500 rounded-xl px-4 py-2.5 text-sm text-slate-950 dark:text-white placeholder:text-slate-500 focus:outline-none min-h-[44px]"
                   />
                 </div>
               </div>
 
               {errorMessage && (
-                <div className="flex items-center gap-2 p-3 bg-red-950/40 border border-red-500/30 rounded-xl text-red-300 text-xs sm:text-sm">
+                <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-950/40 border border-red-500/30 rounded-xl text-red-800 dark:text-red-300 text-xs sm:text-sm">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{errorMessage}</span>
                 </div>
@@ -288,20 +288,20 @@ function OrderTrackerContent() {
         {orderData && (
           <div className="space-y-6">
             {/* Top Bar Summary */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="bg-white dark:bg-[#0D111A] border border-slate-200 dark:border-white/10 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+                  <span className="text-xs uppercase tracking-wider text-slate-600 dark:text-slate-400 font-semibold">
                     Order Ref
                   </span>
-                  <span className="text-xl font-mono font-bold text-white">
+                  <span className="text-xl font-mono font-bold text-slate-950 dark:text-white">
                     {orderData.orderNumber}
                   </span>
-                  <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/30 uppercase tracking-wide">
+                  <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-sky-500/10 text-sky-800 dark:text-sky-400 border border-sky-500/30 uppercase tracking-wide">
                     {orderData.status.replace(/_/g, " ")}
                   </span>
                 </div>
-                <div className="text-xs text-slate-400 mt-1">
+                <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                   Placed on {formatDate(orderData.createdAt)}
                 </div>
               </div>
@@ -309,11 +309,11 @@ function OrderTrackerContent() {
               <div className="flex items-center gap-3 flex-wrap">
                 <button
                   onClick={handleCopyShareLink}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-xs font-medium text-slate-300 hover:text-white transition-colors min-h-[44px]"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors min-h-[44px]"
                 >
                   {copiedLink ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
                       <span>Link Copied</span>
                     </>
                   ) : (
@@ -330,7 +330,7 @@ function OrderTrackerContent() {
                     setOrderNumberInput("");
                     setEmailInput("");
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-transparent hover:bg-white/5 border border-white/10 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition-colors min-h-[44px]"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-transparent hover:bg-slate-100 dark:hover:bg-white/5 border border-slate-200 dark:border-white/10 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white transition-colors min-h-[44px]"
                 >
                   <span>Track Another</span>
                 </button>
@@ -338,8 +338,8 @@ function OrderTrackerContent() {
             </div>
 
             {/* Stepper Timeline */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-2xl p-6 sm:p-8">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400 mb-6">
+            <div className="bg-white dark:bg-[#0D111A] border border-slate-200 dark:border-white/10 rounded-2xl p-6 sm:p-8">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-6">
                 Fulfillment Trajectory
               </h3>
 
@@ -360,10 +360,10 @@ function OrderTrackerContent() {
                       <div
                         className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-all ${
                           isCompleted
-                            ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-400"
+                            ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-400"
                             : isCurrent
                             ? "bg-sky-500 text-slate-950 border-sky-400 font-bold animate-pulse"
-                            : "bg-white/5 border-white/10 text-slate-500"
+                            : "bg-slate-100 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-500"
                         }`}
                       >
                         {isCompleted ? (
@@ -377,15 +377,15 @@ function OrderTrackerContent() {
                         <div
                           className={`text-xs font-semibold ${
                             isCurrent
-                              ? "text-sky-400"
+                              ? "text-sky-800 dark:text-sky-400"
                               : isCompleted
-                              ? "text-white"
-                              : "text-slate-400"
+                              ? "text-slate-950 dark:text-white"
+                              : "text-slate-600 dark:text-slate-400"
                           }`}
                         >
                           {stage.label}
                         </div>
-                        <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug mt-0.5">
                           {stage.desc}
                         </div>
                       </div>
@@ -398,44 +398,44 @@ function OrderTrackerContent() {
             {/* Specialized Fulfillment Cards */}
             {orderData.fulfillmentType === "click_and_collect" ? (
               /* Click & Collect Card */
-              <div className="bg-[#0D111A] border border-amber-500/30 rounded-2xl p-6 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent">
-                <div className="flex items-center gap-2 text-amber-400 text-xs font-bold uppercase tracking-wider mb-2">
+              <div className="bg-white dark:bg-[#0D111A] border border-amber-500/30 rounded-2xl p-6 bg-gradient-to-r from-amber-500/5 via-transparent to-transparent">
+                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-400 text-xs font-bold uppercase tracking-wider mb-2">
                   <Store className="w-4 h-4" />
                   <span>In-Store Click & Collect Pickup Bay</span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
                   <div>
-                    <div className="text-xs text-slate-400 mb-1">
+                    <div className="text-xs text-slate-600 dark:text-slate-400 mb-1">
                       Secret 4-Digit Collection PIN
                     </div>
                     <div className="flex items-center gap-3">
-                      <div className="text-3xl sm:text-4xl font-mono font-black tracking-widest text-white bg-black/40 px-4 py-2 rounded-xl border border-white/15">
+                      <div className="text-3xl sm:text-4xl font-mono font-black tracking-widest text-slate-950 dark:text-white bg-slate-100 dark:bg-black/40 px-4 py-2 rounded-xl border border-slate-300 dark:border-white/15">
                         {orderData.pickupCode || "PENDING"}
                       </div>
                       {orderData.pickupCode && (
                         <button
                           onClick={handleCopyPin}
-                          className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-slate-300 hover:text-white transition-colors min-h-[44px]"
+                          className="p-2.5 bg-slate-100 dark:bg-white/5 hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 rounded-xl text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition-colors min-h-[44px]"
                           title="Copy PIN"
                         >
                           {copiedPin ? (
-                            <Check className="w-4 h-4 text-emerald-400" />
+                            <Check className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                           ) : (
                             <Copy className="w-4 h-4" />
                           )}
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 mt-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-2">
                       Present this 4-digit code and a valid identity document at the collection counter.
                     </p>
                   </div>
 
                   {orderData.pickupStore && (
-                    <div className="text-xs text-slate-300 space-y-1 bg-white/5 p-4 rounded-xl border border-white/10">
-                      <div className="font-semibold text-white flex items-center gap-1.5 mb-1 text-sm">
-                        <MapPin className="w-4 h-4 text-amber-400" />
+                    <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1 bg-slate-100 dark:bg-white/5 p-4 rounded-xl border border-slate-200 dark:border-white/10">
+                      <div className="font-semibold text-slate-950 dark:text-white flex items-center gap-1.5 mb-1 text-sm">
+                        <MapPin className="w-4 h-4 text-amber-800 dark:text-amber-400" />
                         <span>{orderData.pickupStore.name}</span>
                       </div>
                       <div>{orderData.pickupStore.address}</div>
@@ -447,8 +447,8 @@ function OrderTrackerContent() {
               </div>
             ) : (
               /* Courier Delivery Card */
-              <div className="bg-[#0D111A] border border-sky-500/20 rounded-2xl p-6">
-                <div className="flex items-center gap-2 text-sky-400 text-xs font-bold uppercase tracking-wider mb-2">
+              <div className="bg-white dark:bg-[#0D111A] border border-sky-500/20 rounded-2xl p-6">
+                <div className="flex items-center gap-2 text-sky-800 dark:text-sky-400 text-xs font-bold uppercase tracking-wider mb-2">
                   <Truck className="w-4 h-4" />
                   <span>Courier Delivery Tracking</span>
                 </div>
@@ -456,25 +456,25 @@ function OrderTrackerContent() {
                 {orderData.shipments?.map(shipment=><div key={shipment.id} className="rounded-xl border border-sky-500/20 p-3 my-3 text-xs space-y-2"><p>{shipment.carrier} / {shipment.serviceCode} ? {shipment.status.replace(/_/g," ")}</p><p>Waybill: {shipment.waybillId||"Awaiting courier assignment"}</p>{shipment.insuranceStatus&&<p>Insurance: {shipment.insuranceStatus==="confirmed"?"Provider confirmed":"Awaiting verification"}</p>}{shipment.trackingUrl&&<a className="underline" href={shipment.trackingUrl} target="_blank" rel="noopener noreferrer">Track this parcel</a>}</div>)}
                 {orderData.courierInfo ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
-                    <div className="space-y-2 text-xs text-slate-300">
+                    <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
                       <div>
-                        <span className="text-slate-400">Carrier Service: </span>
-                        <span className="text-white font-semibold">
+                        <span className="text-slate-600 dark:text-slate-400">Carrier Service: </span>
+                        <span className="text-slate-950 dark:text-white font-semibold">
                           {orderData.courierInfo.serviceName}
                         </span>
                       </div>
                       {orderData.courierInfo.waybillId && (
                         <div>
-                          <span className="text-slate-400">Air Waybill (AWB): </span>
-                          <span className="font-mono text-white font-semibold">
+                          <span className="text-slate-600 dark:text-slate-400">Air Waybill (AWB): </span>
+                          <span className="font-mono text-slate-950 dark:text-white font-semibold">
                             {orderData.courierInfo.waybillId}
                           </span>
                         </div>
                       )}
                       {orderData.courierInfo.driverName && (
                         <div>
-                          <span className="text-slate-400">Driver / Plate: </span>
-                          <span className="text-white font-semibold">
+                          <span className="text-slate-600 dark:text-slate-400">Driver / Plate: </span>
+                          <span className="text-slate-950 dark:text-white font-semibold">
                             {orderData.courierInfo.driverName}{" "}
                             {orderData.courierInfo.vehiclePlate
                               ? `(${orderData.courierInfo.vehiclePlate})`
@@ -484,8 +484,8 @@ function OrderTrackerContent() {
                       )}
                       {orderData.courierInfo.estimatedArrival && (
                         <div>
-                          <span className="text-slate-400">ETA: </span>
-                          <span className="text-emerald-400 font-semibold">
+                          <span className="text-slate-600 dark:text-slate-400">ETA: </span>
+                          <span className="text-emerald-800 dark:text-emerald-400 font-semibold">
                             {orderData.courierInfo.estimatedArrival}
                           </span>
                         </div>
@@ -498,7 +498,7 @@ function OrderTrackerContent() {
                           href={orderData.courierInfo.trackingUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 px-4 py-2 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-400 rounded-xl text-xs font-semibold transition-colors min-h-[44px]"
+                          className="inline-flex items-center gap-2 px-4 py-2 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-800 dark:text-sky-400 rounded-xl text-xs font-semibold transition-colors min-h-[44px]"
                         >
                           <span>Open Live Carrier Map</span>
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -507,7 +507,7 @@ function OrderTrackerContent() {
                     </div>
                   </div>
                 ) : (
-                  <div className="text-xs text-slate-400 py-3">
+                  <div className="text-xs text-slate-600 dark:text-slate-400 py-3">
                     Logistics allocation is being prepared by our Mangga Dua fulfillment center. Courier dispatch details and live tracking links will be populated shortly.
                   </div>
                 )}
@@ -515,53 +515,53 @@ function OrderTrackerContent() {
             )}
 
             {/* Line Items & Total */}
-            <div className="bg-[#0D111A] border border-white/10 rounded-2xl p-6 sm:p-8 space-y-4">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            <div className="bg-white dark:bg-[#0D111A] border border-slate-200 dark:border-white/10 rounded-2xl p-6 sm:p-8 space-y-4">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Order Items Summary
               </h3>
 
-              <div className="divide-y divide-white/5">
+              <div className="divide-y divide-slate-200 dark:divide-white/5">
                 {orderData.items.map((item, i) => (
                   <div
                     key={i}
                     className="py-3 flex items-center justify-between gap-4 text-xs sm:text-sm"
                   >
                     <div>
-                      <div className="font-semibold text-white">{item.name}</div>
+                      <div className="font-semibold text-slate-950 dark:text-white">{item.name}</div>
                       {item.sku && (
                         <div className="text-[11px] font-mono text-slate-500">
                           SKU: {item.sku}
                         </div>
                       )}
-                      <div className="text-slate-400">
+                      <div className="text-slate-600 dark:text-slate-400">
                         Qty: {item.quantity} x Rp {item.unitPrice.toLocaleString("id-ID")}
                       </div>
                     </div>
-                    <div className="font-mono font-bold text-white text-right">
+                    <div className="font-mono font-bold text-slate-950 dark:text-white text-right">
                       Rp {item.totalPrice.toLocaleString("id-ID")}
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="pt-4 border-t border-white/10 space-y-1.5 text-xs sm:text-sm">
-                <div className="flex justify-between text-slate-400">
+              <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-1.5 text-xs sm:text-sm">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>{t("Subtotal")}</span>
-                  <span className="font-mono text-white">
+                  <span className="font-mono text-slate-950 dark:text-white">
                     Rp {orderData.subtotal.toLocaleString("id-ID")}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-400">
+                <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>Shipping & Delivery Fee</span>
-                  <span className="font-mono text-white">
+                  <span className="font-mono text-slate-950 dark:text-white">
                     {orderData.shippingFee === 0
                       ? t("FREE")
                       : `Rp ${orderData.shippingFee.toLocaleString("id-ID")}`}
                   </span>
                 </div>
-                <div className="flex justify-between text-base font-bold text-white pt-2 border-t border-white/10">
+                <div className="flex justify-between text-base font-bold text-slate-950 dark:text-white pt-2 border-t border-slate-200 dark:border-white/10">
                   <span>Grand Total</span>
-                  <span className="font-mono text-sky-400">
+                  <span className="font-mono text-sky-800 dark:text-sky-400">
                     Rp {orderData.total.toLocaleString("id-ID")}
                   </span>
                 </div>
@@ -578,7 +578,7 @@ export default function OrderTrackPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#07090E] flex items-center justify-center text-slate-400">
+        <div className="min-h-screen bg-slate-50 dark:bg-[#07090E] flex items-center justify-center text-slate-600 dark:text-slate-400">
           <div className="flex items-center gap-3">
             <div className="w-5 h-5 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
             <span>Loading tracking system...</span>

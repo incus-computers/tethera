@@ -1,0 +1,35 @@
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  border: 1px solid var(--admin-border, #394352);
+  border-radius: .75rem;
+  background: var(--admin-panel, #161921);
+  color: var(--admin-title, #f1f5f9);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 30%);
+}
+
+.dialog::backdrop { background: rgb(5 9 14 / 70%); }
+.dialog form { display: grid; gap: 1rem; padding: 1.25rem; }
+.dialog h2 { font-size: 1.25rem; font-weight: 600; }
+.dialog label { display: grid; gap: .4rem; font-size: .9375rem; }
+.dialog input, .dialog button {
+  min-height: 44px;
+  padding: .5rem .8rem;
+  border: 1px solid var(--admin-border, #394352);
+  border-radius: .45rem;
+}
+.dialog input { background: var(--admin-input, #10131a); }
+.dialog :is(input, button):focus-visible { outline: 2px solid var(--admin-chart-line, #37baf2); outline-offset: 2px; }
+.dialog p { color: var(--admin-muted, #aab5c3); font-size: .9375rem; overflow-wrap: anywhere; }
+.dialog [role="alert"] { color: var(--admin-danger, #fda4af); font-size: .875rem; }
+:global(html:not(.dark) [data-admin-theme]) .dialog [role="alert"] { color: #9f1239; }
+.dialog footer { display: flex; justify-content: flex-end; gap: .6rem; }
+.dialog button:hover:not(:disabled) { background: var(--admin-hover-surface, #242b36); }
+.dialog button[type="submit"] { background: #52e394; border-color: transparent; color: #0a1b12; font-weight: 600; }
+.dialog button[type="submit"]:hover:not(:disabled) { background: #7becaa; }
+.dialog button.danger[type="submit"] { background: #be123c; color: #fff; }
+.dialog button.danger[type="submit"]:hover:not(:disabled) { background: #9f1239; }
+.dialog button:disabled { opacity: .5; cursor: not-allowed; }

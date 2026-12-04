@@ -173,7 +173,7 @@ export function FluxCrmTab({
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#37baf2]/30 to-[#52E394]/20 border border-[#37baf2]/40 flex items-center justify-center font-bold text-sm text-[#37baf2] shrink-0">
+                      <div className="w-10 h-10 rounded-xl admin-avatar border border-[#37baf2]/40 flex items-center justify-center font-bold text-sm shrink-0">
                         {cust.full_name ? cust.full_name.charAt(0).toUpperCase() : "C"}
                       </div>
                       <div className="min-w-0">

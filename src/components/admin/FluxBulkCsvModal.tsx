@@ -1,350 +1,362 @@
-"use client";
+﻿"use client";
 
-import React, { useState, useRef } from "react";
-import {
-  X,
-  Upload,
-  Download,
-  FileSpreadsheet,
-  AlertTriangle,
-  CheckCircle2,
-  Loader2,
-  FileText,
-} from "lucide-react";
-import { parseProductCsv, validateBulkCsvRows, CsvRowError, CsvImportPreviewItem } from "@/lib/csv/productCsv";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle2, Download, FileSpreadsheet, History, Upload, X } from "lucide-react";
+import { parseProductCsv, validateBulkCsvRows, type CsvRowError, type CsvImportPreviewItem } from "@/lib/csv/productCsv";
+import { MAX_CSV_IMPORT_REQUEST_BYTES } from "@/lib/csv/importLimits";
+import { formatRupiah } from "@/lib/utils/currency";
+import styles from "./FluxBulkCsvModal.module.css";
 
-interface FluxBulkCsvModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-  existingSkus?: string[];
+interface Review {
+  body: string;
+  rowCount: number;
+  preview: CsvImportPreviewItem[];
+  errors: CsvRowError[];
+  requestKey: string;
 }
 
-export function FluxBulkCsvModal({
-  isOpen,
-  onClose,
-  onSuccess,
-  existingSkus = [],
-}: FluxBulkCsvModalProps) {
+interface ImportSummary {
+  created: number;
+  updated: number;
+  stockAdjusted: number;
+}
+
+interface ImportHistoryEntry {
+  id: string;
+  fileName?: string | null;
+  createdAt?: string | null;
+  rolledBackAt?: string | null;
+  summary: ImportSummary;
+  canUndo: boolean;
+}
+
+const importEndpoint = "/api/admin/products/bulk/import";
+
+const PAGE_SIZE = 12;
+const sizeMessage = "This file is too large for one import. Split it into smaller CSVs.";
+
+function stockLabel(row: CsvImportPreviewItem) {
+  if (row.stockOnHand != null) return `Set to ${row.stockOnHand}`;
+  if (row.stockDelta != null) return row.stockDelta > 0 ? `+${row.stockDelta}` : String(row.stockDelta);
+  return "Unspecified";
+}
+
+export function FluxBulkCsvModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const [file, setFile] = useState<File | null>(null);
-  const [csvContent, setCsvContent] = useState<string>("");
-  const [isParsing, setIsParsing] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errors, setErrors] = useState<CsvRowError[]>([]);
-  const [preview, setPreview] = useState<CsvImportPreviewItem[]>([]);
-  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
-  const [apiError, setApiError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [reading, setReading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [page, setPage] = useState(0);
+  const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [completedId, setCompletedId] = useState<string | null>(null);
+  const [undone, setUndone] = useState(false);
+  const [undoTarget, setUndoTarget] = useState<Pick<ImportHistoryEntry, "id" | "fileName"> | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [history, setHistory] = useState<{ imports: ImportHistoryEntry[]; hasMore: boolean } | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const [undoError, setUndoError] = useState("");
+  const [message, setMessage] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const cancelUndo = useRef<HTMLButtonElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const selection = useRef(0);
+  const importInFlight = useRef(false);
+  const titleId = useId();
 
-  if (!isOpen) return null;
-
-  const handleFileSelect = (selectedFile: File) => {
-    if (!selectedFile.name.endsWith(".csv")) {
-      setApiError("Please select a valid .csv spreadsheet file.");
-      return;
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) {
+      element.showModal();
+      chooser.current?.focus({ preventScroll: true });
     }
+    return () => { selection.current++; };
+  }, []);
 
-    setFile(selectedFile);
-    setApiError(null);
-    setUploadSuccess(null);
-    setIsParsing(true);
+  useEffect(() => { if (undoTarget) cancelUndo.current?.focus(); }, [undoTarget]);
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const text = (e.target?.result as string) || "";
-      setCsvContent(text);
-
+  useEffect(() => {
+    if (!showHistory) return;
+    const controller = new AbortController();
+    setHistory(null);
+    setHistoryError("");
+    void (async () => {
       try {
-        const { rows } = parseProductCsv(text);
-        if (rows.length === 0) {
-          setErrors([
-            {
-              rowNumber: 1,
-              sku: "FILE",
-              field: "content",
-              message: "The selected CSV file has no product rows.",
-            },
-          ]);
-          setPreview([]);
-          setIsParsing(false);
-          return;
-        }
-
-        const skuSet = new Set(existingSkus.map((s) => s.toUpperCase()));
-        const validation = validateBulkCsvRows(rows, skuSet);
-
-        setErrors(validation.errors);
-        setPreview(validation.preview);
-      } catch (err: any) {
-        setApiError(`Failed to parse CSV: ${err.message}`);
-      } finally {
-        setIsParsing(false);
+        const response = await fetch(`${importEndpoint}?page=${historyPage}`, { signal: controller.signal, cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.detail || result.error || "Could not load import history.");
+        if (!controller.signal.aborted) setHistory(result);
+      } catch (error) {
+        if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : "Could not load import history.");
       }
-    };
+    })();
+    return () => controller.abort();
+  }, [showHistory, historyPage]);
 
-    reader.onerror = () => {
-      setApiError("Could not read the selected file.");
-      setIsParsing(false);
-    };
+  function close() {
+    if (importInFlight.current) return;
+    dialog.current?.close();
+    onClose();
+  }
 
-    reader.readAsText(selectedFile);
-  };
-
-  const handleDownloadTemplate = () => {
-    window.open("/api/admin/products/bulk/export?template=true", "_blank");
-  };
-
-  const handleExecuteImport = async () => {
-    if (!csvContent || errors.length > 0) return;
-
-    setIsSubmitting(true);
-    setApiError(null);
+  async function selectFile(next: File) {
+    if (importInFlight.current || summary) return;
+    const attempt = ++selection.current;
+    setFile(next);
+    setReview(null);
+    setMessage("");
+    setPage(0);
+    setReading(true);
 
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("tethera_admin_token") || "superadmin" : "superadmin";
+      if (!/\.csv$/i.test(next.name)) throw new Error("Choose a .csv file.");
+      if (next.size > MAX_CSV_IMPORT_REQUEST_BYTES) throw new Error(sizeMessage);
+      const contents = await next.text();
+      if (attempt !== selection.current) return;
+      const body = JSON.stringify({ csvContent: contents });
+      if (new TextEncoder().encode(body).byteLength > MAX_CSV_IMPORT_REQUEST_BYTES) throw new Error(sizeMessage);
+      const { rows } = parseProductCsv(contents);
+      if (!rows.length) throw new Error("This CSV contains no product rows.");
+      const categories = await fetch("/api/categories", { cache: "no-store" }).then(async response => {
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error();
+        return data.categories;
+      }).catch(() => { throw new Error("Could not load product categories. Try choosing the CSV again."); });
+      if (attempt !== selection.current) return;
+      const { errors, preview } = validateBulkCsvRows(rows, new Set(), categories);
+      setReview({ body, errors, preview, rowCount: rows.length, requestKey: crypto.randomUUID() });
+    } catch (failure) {
+      if (attempt === selection.current) {
+        setMessage(failure instanceof Error ? failure.message : "Could not read this CSV.");
+      }
+    } finally {
+      if (attempt === selection.current) setReading(false);
+    }
+  }
 
-      const res = await fetch("/api/admin/products/bulk/import", {
+  async function importProducts() {
+    if (!review || review.errors.length || reading || importInFlight.current || summary) return;
+    importInFlight.current = true;
+    setSubmitting(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(importEndpoint, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ csvContent }),
+        headers: { "Content-Type": "application/json", "Idempotency-Key": review.requestKey,
+          "X-Import-Filename": encodeURIComponent(file?.name ?? "") },
+        body: review.body,
       });
-
-      const json = await res.json();
-
-      if (!res.ok || !json.success) {
-        if (json.errors && Array.isArray(json.errors)) {
-          setErrors(json.errors);
-          setApiError(json.message || "Validation failed during import.");
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        if (Array.isArray(result.errors) && result.errors.length) {
+          setReview({ ...review, errors: result.errors });
+          setPage(0);
         } else {
-          setApiError(json.error || json.message || "Failed to process import.");
+          setMessage(result.detail || result.error || result.message || "Could not import the products.");
         }
         return;
       }
 
-      setUploadSuccess(
-        `Import completed! ${json.summary.created} products created, ${json.summary.updated} products updated (${json.summary.stockAdjusted} stock adjustments logged).`
-      );
+      setSummary(result.summary);
+      setCompletedId(result.importId);
       onSuccess();
-    } catch (err: any) {
-      setApiError(err.message || "An unexpected network error occurred.");
+    } catch {
+      setMessage("Could not confirm the import. Retry with this file to check the result.");
     } finally {
-      setIsSubmitting(false);
+      importInFlight.current = false;
+      setSubmitting(false);
     }
-  };
+  }
 
-  const resetState = () => {
-    setFile(null);
-    setCsvContent("");
-    setErrors([]);
-    setPreview([]);
-    setUploadSuccess(null);
-    setApiError(null);
-  };
+  function confirmUndo(target: Pick<ImportHistoryEntry, "id" | "fileName">) {
+    setUndoError("");
+    setUndoTarget(target);
+  }
 
-  const newCount = preview.filter((p) => !p.isExistingProduct).length;
-  const updateCount = preview.filter((p) => p.isExistingProduct).length;
+  async function undoImport() {
+    if (!undoTarget || importInFlight.current) return;
+    const { id } = undoTarget;
+    importInFlight.current = true;
+    setSubmitting(true);
+    setUndoError("");
+    try {
+      const response = await fetch(`${importEndpoint}?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.detail || result.error || "Could not undo this import.");
+      if (id === completedId) setUndone(true);
+      setHistory(previous => previous && ({ ...previous, imports: previous.imports.map(entry => entry.id === id
+        ? { ...entry, rolledBackAt: result.rolledBackAt, canUndo: false } : entry) }));
+      setUndoTarget(null);
+      onSuccess();
+    } catch (error) {
+      setUndoError(error instanceof Error ? error.message : "Could not confirm the undo. Try again to check the result.");
+    } finally {
+      importInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  const errors = review?.errors ?? [];
+  const rowCount = review?.rowCount ?? 0;
+  const pageCount = Math.ceil((errors.length || rowCount) / PAGE_SIZE);
+  const offset = page * PAGE_SIZE;
+  const countLabel = `${rowCount} ${rowCount === 1 ? "row" : "rows"}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-[#12141A] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#37baf2]/10 border border-[#37baf2]/20 flex items-center justify-center text-[#37baf2] shrink-0">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-white tracking-tight">
-                Bulk Catalog CSV Import
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Update prices, restock inventory, or upload new hardware in bulk
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-            aria-label="Close modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId}
+      onCancel={event => { event.preventDefault(); close(); }}>
+      <header className={styles.header}>
+        <div>
+          <h2 id={titleId}>{undoTarget ? "Undo import" : showHistory ? "Import history" : "Bulk product import"}</h2>
+          {!undoTarget && !showHistory && <p>Upload a CSV to add products or update existing products by SKU.</p>}
         </div>
+        <button type="button" className={styles.iconButton} aria-label="Close bulk import" disabled={submitting} onClick={close}><X size={21} /></button>
+      </header>
 
-        {/* Content Body */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
-          {/* Instructions and Template Download */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-white/[0.02] border border-white/5">
-            <div className="text-xs text-zinc-300 space-y-1">
-              <div className="font-semibold text-white">Need the correct column format?</div>
-              <p className="text-zinc-400 text-[11px]">
-                Download our sample template with pre-filled hardware examples and spec columns.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleDownloadTemplate}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white inline-flex items-center gap-2 transition-colors shrink-0"
-            >
-              <Download className="w-4 h-4 text-[#37baf2]" />
-              <span>Download Template</span>
-            </button>
-          </div>
-
-          {/* Upload Drop Zone */}
-          {!file ? (
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-white/10 hover:border-[#37baf2]/40 rounded-2xl p-8 text-center cursor-pointer transition-all bg-white/[0.01] hover:bg-white/[0.03] space-y-3 group"
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".csv"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleFileSelect(f);
-                }}
-              />
-              <div className="w-12 h-12 rounded-full bg-[#37baf2]/10 border border-[#37baf2]/20 flex items-center justify-center text-[#37baf2] mx-auto group-hover:scale-110 transition-transform">
-                <Upload className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-sm font-bold text-white">
-                  Click to select or drag and drop CSV file
+      <div className={styles.body}>
+        {undoTarget ? (
+          <section className={styles.review}>
+            {undoTarget.fileName && <h3>{undoTarget.fileName}</h3>}
+            <p>Restore the previous product details and stock counts for this batch. Products created by it will be made inactive.</p>
+            <p className={styles.muted}>Later changes to an affected product or stock count can block the entire undo.</p>
+            {undoError && <p role="alert" className={styles.error}>{undoError}</p>}
+          </section>
+        ) : showHistory ? (
+          <section className={styles.review} aria-label="Recent imports">
+            {historyError && <p role="alert" className={styles.error}>{historyError}</p>}
+            {!history && !historyError && <p className={styles.muted} role="status">Loading imports…</p>}
+            {history?.imports.length === 0 && <p className={styles.muted}>No imports on this page.</p>}
+            {history && history.imports.length > 0 && <ul className={styles.history}>
+              {history.imports.map(entry => <li key={entry.id}>
+                <div>
+                  <strong>{entry.fileName || "CSV import"}</strong>
+                  {entry.createdAt && <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time>}
+                  <span>{entry.summary.created} created · {entry.summary.updated} updated · {entry.summary.stockAdjusted} stock adjustments</span>
                 </div>
-                <div className="text-xs text-zinc-400">
-                  Standard comma-separated format (.csv) up to 10MB
+                {entry.canUndo ? <button type="button" onClick={() => confirmUndo(entry)}>Undo import</button>
+                  : <span>{entry.rolledBackAt ? "Undone" : "No undo snapshot"}</span>}
+              </li>)}
+            </ul>}
+            {(historyPage > 1 || history?.hasMore) && <nav className={styles.pager} aria-label="Import history pages">
+              <span>Page {historyPage}</span>
+              <button type="button" disabled={historyPage <= 1} onClick={() => setHistoryPage(historyPage - 1)}>Previous</button>
+              <button type="button" disabled={!history?.hasMore} onClick={() => setHistoryPage(historyPage + 1)}>Next</button>
+            </nav>}
+          </section>
+        ) : summary ? (
+          <section className={styles.complete} role="status" aria-label="Import result">
+            <h3><CheckCircle2 size={20} aria-hidden="true" /> {undone ? "Import undone" : "Import complete"}</h3>
+            {!undone && <dl>
+              <div><dt>Products created</dt><dd>{summary.created}</dd></div>
+              <div><dt>Products updated</dt><dd>{summary.updated}</dd></div>
+              <div><dt>Stock adjustments</dt><dd>{summary.stockAdjusted}</dd></div>
+            </dl>}
+          </section>
+        ) : (
+          <>
+            <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label="CSV file" hidden
+              onChange={event => {
+                const next = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (next) void selectFile(next);
+              }} />
+            <div className={styles.fileArea} data-dragging={dragging || undefined}
+              onDragOver={event => {
+                if (!event.dataTransfer.types.includes("Files")) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = submitting ? "none" : "copy";
+                if (!submitting) setDragging(true);
+              }}
+              onDragLeave={event => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+              }}
+              onDrop={event => {
+                event.preventDefault();
+                setDragging(false);
+                const dropped = event.dataTransfer.files[0];
+                if (dropped) void selectFile(dropped);
+              }}>
+              {file ? (
+                <div className={styles.selectedFile}>
+                  <FileSpreadsheet size={22} aria-hidden="true" />
+                  <div><strong>{file.name}</strong>{review && <span>{countLabel}</span>}</div>
+                  <button type="button" disabled={submitting} onClick={() => fileInput.current?.click()}>Change file</button>
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <FileText className="w-6 h-6 text-[#37baf2] shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">{file.name}</div>
-                  <div className="text-xs text-zinc-400">
-                    {(file.size / 1024).toFixed(1)} KB &bull; {preview.length} rows detected
-                  </div>
+              ) : (
+                <div className={styles.dropZone}>
+                  <Upload size={26} aria-hidden="true" />
+                  <p>Drop a CSV here or choose a file.</p>
+                  <button ref={chooser} type="button" className={styles.primary} onClick={() => fileInput.current?.click()}>Choose CSV</button>
+                  <a href="/api/admin/products/bulk/export?template=true" download><Download size={16} aria-hidden="true" />Download CSV template</a>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={resetState}
-                className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
-              >
-                Change File
-              </button>
+              )}
             </div>
-          )}
-
-          {/* Parsing Spinner */}
-          {isParsing && (
-            <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
-              <Loader2 className="w-4 h-4 animate-spin text-[#37baf2]" />
-              <span>Validating spreadsheet rows...</span>
-            </div>
-          )}
-
-          {/* Validation Errors Callout */}
-          {errors.length > 0 && (
-            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-2.5">
-              <div className="flex items-center gap-2 text-rose-400 text-xs font-bold">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>
-                  Validation Failed: {errors.length} issue(s) detected. Upload halted.
-                </span>
-              </div>
-              <div className="max-h-40 overflow-y-auto divide-y divide-white/5 text-xs text-zinc-300 pr-1">
-                {errors.map((err, idx) => (
-                  <div key={idx} className="py-1.5 flex items-start gap-2">
-                    <span className="font-mono text-[11px] text-rose-300 font-bold shrink-0">
-                      Row {err.rowNumber}:
-                    </span>
-                    <span className="text-zinc-300">{err.message}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* API Error Callout */}
-          {apiError && (
-            <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 font-medium flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{apiError}</span>
-            </div>
-          )}
-
-          {/* Upload Success Callout */}
-          {uploadSuccess && (
-            <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 font-medium flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-              <span>{uploadSuccess}</span>
-            </div>
-          )}
-
-          {/* Pre-flight Change Summary */}
-          {preview.length > 0 && errors.length === 0 && !uploadSuccess && (
-            <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Pre-flight Check Passed: 100% Valid
-                </span>
-                <span className="text-zinc-400">{preview.length} total products</span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
-                  <div className="text-zinc-400 text-[11px]">New Products to Create</div>
-                  <div className="text-base font-bold text-white mt-0.5">{newCount}</div>
-                </div>
-                <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
-                  <div className="text-zinc-400 text-[11px]">Existing Products to Update</div>
-                  <div className="text-base font-bold text-white mt-0.5">{updateCount}</div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Actions */}
-        <div className="p-5 border-t border-white/10 flex items-center justify-end gap-3 shrink-0 bg-[#0E1015]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-zinc-400 hover:text-white transition-colors"
-          >
-            Cancel
-          </button>
-
-          <button
-            type="button"
-            disabled={!file || errors.length > 0 || isSubmitting || Boolean(uploadSuccess)}
-            onClick={handleExecuteImport}
-            className="min-h-[44px] px-5 py-2 rounded-xl bg-[#37baf2] hover:bg-[#52c6f5] disabled:opacity-50 disabled:cursor-not-allowed text-[#0A0B0E] text-sm font-bold inline-flex items-center gap-2 transition-all shadow-md shadow-[#37baf2]/20 flux-interactive-btn active:scale-95"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Processing Upload...</span>
-              </>
+            {reading && <p role="status" className={styles.muted}>Checking CSV…</p>}
+            {message && <p role="alert" className={styles.error}>{message}</p>}
+            {review && (errors.length ? (
+              <section className={styles.review} aria-label="CSV issues">
+                <h3 role="alert">{errors.length} {errors.length === 1 ? "issue needs" : "issues need"} attention</h3>
+                <p className={styles.muted}>Fix these rows in your spreadsheet, then choose the corrected CSV.</p>
+                <ul className={styles.issues}>
+                  {errors.slice(offset, offset + PAGE_SIZE).map((error, index) => (
+                    <li key={offset + index}><strong>Row {error.rowNumber}</strong><span>{error.message.replace(/^Row \d+:\s*/, "")}</span></li>
+                  ))}
+                </ul>
+              </section>
             ) : (
-              <>
-                <Upload className="w-4 h-4" />
-                <span>Confirm &amp; Import</span>
-              </>
+              <section className={styles.review} aria-label="Import preview">
+                <h3>Review products</h3>
+                <div className={styles.tableScroll} role="region" aria-label="CSV product rows" tabIndex={0}>
+                  <table className={styles.table}>
+                    <thead><tr><th scope="col">Row</th><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Retail price</th><th scope="col">Stock in CSV</th></tr></thead>
+                    <tbody>
+                      {review.preview.slice(offset, offset + PAGE_SIZE).map(row => (
+                        <tr key={row.rowNumber}>
+                          <td>{row.rowNumber}</td>
+                          <th scope="row">{row.name}<small>{row.sku}</small></th>
+                          <td>{row.categoryName}</td>
+                          <td>{formatRupiah(row.retailPrice)}</td>
+                          <td>{stockLabel(row)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ))}
+            {pageCount > 1 && (
+              <nav className={styles.pager} aria-label="CSV review pages">
+                <span>Page {page + 1} of {pageCount}</span>
+                <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+                <button type="button" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Next</button>
+              </nav>
             )}
-          </button>
-        </div>
+          </>
+        )}
       </div>
-    </div>
+
+      <footer className={styles.footer}>
+        {undoTarget ? <>
+          <button ref={cancelUndo} type="button" disabled={submitting} onClick={() => setUndoTarget(null)}>Cancel</button>
+          <button type="button" className={styles.danger} disabled={submitting} onClick={() => void undoImport()}>{submitting ? "Undoing…" : "Confirm undo"}</button>
+        </> : showHistory ? <button type="button" onClick={() => setShowHistory(false)}>{summary ? "Back to result" : "Back to import"}</button> : <>
+          <button type="button" className={styles.historyToggle} disabled={submitting} onClick={() => { setHistoryPage(1); setShowHistory(true); }}>
+            <History size={16} aria-hidden="true" /> Import history
+          </button>
+          {summary ? <>
+            {completedId && !undone && <button type="button" onClick={() => confirmUndo({ id: completedId, fileName: file?.name })}>Undo import</button>}
+            <button type="button" className={styles.primary} onClick={close}>Done</button>
+          </> : <>
+            {review && errors.length === 0 && <p>Changes are saved together. A failed import saves none of the rows.</p>}
+            <button type="button" disabled={submitting} onClick={close}>Cancel</button>
+            {file && <button type="button" className={styles.primary} disabled={!review || reading || errors.length > 0 || submitting}
+              onClick={() => void importProducts()}>{submitting ? "Importing…" : review ? `Import ${countLabel}` : "Import CSV"}</button>}
+          </>}
+        </>}
+      </footer>
+    </dialog>
   );
 }

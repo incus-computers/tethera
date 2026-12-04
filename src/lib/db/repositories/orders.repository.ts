@@ -1,14 +1,16 @@
 import "server-only";
+import { randomInt } from "node:crypto";
 import { DatabaseError, databaseError } from "../errors";
 import { BaseRepository } from "./base.repository";
 import { Order, OrderItem, CourierDispatchInfo, InventoryReservationRow, ProductVariantRow } from "../types";
 import { inventoryRepository } from "./inventory.repository";
+import { productsRepository } from "./products.repository";
 import { FLAGSHIP_STORE_ID } from "./stores.repository";
 
 const INITIAL_SAMPLE_ORDERS: Order[] = [
   {
     id: "ord-1001",
-    order_number: "TET-2026-0901",
+    order_number: "INC20260901",
     customer_id: "cust-001",
     customer_name: "Alex Rivera",
     customer_email: "alex.gamer@example.com",
@@ -36,7 +38,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1002",
-    order_number: "TET-2026-0902",
+    order_number: "INC20260902",
     customer_id: "cust-002",
     customer_name: "Budi Santoso",
     customer_email: "budi.builder@techcorp.id",
@@ -56,6 +58,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     assembly_fee: 250000,
     total: 29305000,
     status: "order_accepted",
+    paid_at: new Date(Date.now() - 1000 * 60 * 40).toISOString(),
     payment_method: "QRIS Instant Pay",
     payment_reference: "QRIS-771239",
     notes: "Custom PC build with thermal stress testing requested.",
@@ -63,7 +66,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1003",
-    order_number: "TET-2026-0903",
+    order_number: "INC20260903",
     customer_id: "cust-003",
     customer_name: "Citra Lestari",
     customer_email: "citra.vfx@studio.com",
@@ -84,6 +87,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     assembly_fee: 0,
     total: 42855000,
     status: "finding_stock",
+    paid_at: new Date(Date.now() - 1000 * 60 * 85).toISOString(),
     payment_method: "Mandiri Direct Debit",
     payment_reference: "MDR-992144",
     notes: "Picking items from Aisle A-01 and Storage Rack B.",
@@ -91,7 +95,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1004",
-    order_number: "TET-2026-0904",
+    order_number: "INC20260904",
     customer_id: "cust-004",
     customer_name: "Dimas Prasetyo",
     customer_email: "dimas.p@gmail.com",
@@ -110,6 +114,14 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     assembly_fee: 0,
     total: 7234000,
     status: "finding_courier",
+    paid_at: new Date(Date.now() - 1000 * 60 * 115).toISOString(),
+    courier_info: {
+      provider: "biteship",
+      courier_company: "jne",
+      service_code: "jne-reg",
+      service_name: "JNE REG (Reguler)",
+      status: "pending",
+    },
     payment_method: "GoPay Instant",
     payment_reference: "GOPAY-110992",
     notes: "Items packed in anti-static tamper-evident box. Ready for courier assignment.",
@@ -117,7 +129,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1005",
-    order_number: "TET-2026-0905",
+    order_number: "INC20260905",
     customer_id: "cust-005",
     customer_name: "Eko Wicaksono",
     customer_email: "eko.w@designhaus.co",
@@ -136,6 +148,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     assembly_fee: 0,
     total: 21531000,
     status: "on_delivery",
+    paid_at: new Date(Date.now() - 1000 * 60 * 145).toISOString(),
     courier_info: {
       provider: "gojek",
       service_code: "gosend-instant",
@@ -156,7 +169,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1006",
-    order_number: "TET-2026-0906",
+    order_number: "INC20260906",
     customer_id: "cust-006",
     customer_name: "Grace Tan",
     customer_email: "grace.tan@cyber.sg",
@@ -175,6 +188,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     assembly_fee: 0,
     total: 9427000,
     status: "delivery_arrived",
+    paid_at: new Date(Date.now() - 1000 * 60 * 235).toISOString(),
     courier_info: {
       provider: "grab",
       service_code: "grabexpress-instant",
@@ -194,7 +208,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
   },
   {
     id: "ord-1007",
-    order_number: "TET-2026-0907",
+    order_number: "INC20260907",
     customer_id: "cust-007",
     customer_name: "Faris Alamsyah",
     customer_email: "faris.alam@yahoo.com",
@@ -208,6 +222,7 @@ const INITIAL_SAMPLE_ORDERS: Order[] = [
     status: "ready_for_pickup",
     payment_method: "BCA Virtual Account",
     payment_reference: "VA-1123490",
+    paid_at: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
     notes: "Ready at Mangga Dua Flagship Counter 1. PIN sent to customer.",
     created_at: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
   },
@@ -305,7 +320,21 @@ export class OrdersRepository extends BaseRepository<Order> {
     }
     if(!this.getClient()){
       const {demoTransaction}=await import("@/lib/inventory/demoTransaction");
-      return demoTransaction(async()=>{const old=await this.findById(id);const next=await super.update(id,patch);if(old&&next){const {orderEffects}=await import("@/lib/jobs/effects");await orderEffects(old,next);}return next;});
+      return demoTransaction(async () => {
+        const old = await this.findById(id);
+        const preview = { ...old, ...patch };
+        if ((patch.status !== undefined || patch.paid_at !== undefined) &&
+            preview.fulfillment_type === "click_and_collect" && preview.paid_at &&
+            preview.status === "ready_for_pickup" && !/^\d{4}$/.test(preview.pickup_code ?? "")) {
+          patch = { ...patch, pickup_code: String(randomInt(1000, 10000)) };
+        }
+        const next = await super.update(id, patch);
+        if (old && next) {
+          const { orderEffects } = await import("@/lib/jobs/effects");
+          await orderEffects(old, next);
+        }
+        return next;
+      });
     }
     return super.update(id,patch);
   }
@@ -343,16 +372,25 @@ export class OrdersRepository extends BaseRepository<Order> {
       return result;
     }
     // Demo storage uses the same all-or-nothing contract, with local compensation.
-    const order = await this.create(orderData);
+    const { demoTransaction } = await import("@/lib/inventory/demoTransaction");
+    const { nextDemoOrderNumber } = await import("@/lib/orders/orderNumbers");
+    return demoTransaction(async () => {
+    const order = await this.create({ ...orderData, order_number: orderData.order_number || await nextDemoOrderNumber() });
     const createdItems: OrderItem[] = [];
     try {
-      for (const item of items) createdItems.push(await this.itemsRepository.create({ ...item, order_id: order.id }));
+      for (const item of items) {
+        const product = item.product_id ? await productsRepository.findById(item.product_id) : null;
+        createdItems.push(await this.itemsRepository.create({
+          ...item, order_id: order.id, serial_tracking_required: product?.serial_tracking_enabled === true,
+        }));
+      }
       return { order, items: createdItems };
     } catch (error) {
       for (const item of createdItems) await this.itemsRepository.delete(item.id);
       await this.delete(order.id);
       throw error;
     }
+    });
   }
 
   async updateStage(

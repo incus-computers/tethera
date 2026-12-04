@@ -1,0 +1,59 @@
+.content {
+  min-width: 0;
+  border: 1px solid var(--admin-border, rgb(255 255 255 / 0.1));
+  border-radius: 12px;
+  background: var(--admin-panel, #12141a);
+  padding: 28px;
+  font-size: 15px;
+}
+
+.content :global(.text-xs) {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.content :global(.text-sm) {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.content .sectionTitle,
+.content legend[class],
+.content h4[class],
+.content details > summary,
+.content .section > label > span:first-child > span:first-child {
+  display: block;
+  margin-bottom: 16px;
+  color: var(--admin-title, #f4f4f5);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.content details > summary {
+  display: list-item;
+}
+
+.content .section > div,
+.content .section > section,
+.content .section > fieldset,
+.content .section > details,
+.content .section > label,
+.content .section > div > div[id="inventory"],
+.content .section > div > details,
+.content .section > div > :global(.rounded-2xl) {
+  border: 0;
+  border-radius: 0;
+  background: transparent !important;
+  padding: 0;
+}
+
+.content .section > label {
+  margin-top: 28px;
+}
+
+@media (max-width: 639px) {
+  .content {
+    padding: 20px;
+  }
+}

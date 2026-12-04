@@ -31,6 +31,10 @@ export interface CartStandardItem {
   originalPrice?: number;
 }
 
+export function cartAssemblyFee(builds: CartCustomPC[]): number {
+  return builds.reduce((total, build) => total + (build.isPrebuilt ? 0 : build.serviceTier.price), 0);
+}
+
 export const CART_STORAGE_KEY = "tethera_cart_storage";
 
 export interface CartState {

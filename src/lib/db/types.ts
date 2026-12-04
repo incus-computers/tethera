@@ -3,6 +3,9 @@
 // Matches PostgreSQL tables defined in supabase/schema.sql
 // ==============================================================================
 
+import type { HardwareSpecs } from "@/lib/data/hardwareSpecs";
+import type { BannerCrop } from "@/lib/media/bannerCrop";
+
 export type MarketplaceProvider = "ginee" | "jubelio";
 export type MarketplaceChannel = "tokopedia" | "shopee" | "lazada" | "tiktok_shop";
 export type FulfillmentType = "delivery" | "click_and_collect";
@@ -36,7 +39,7 @@ export interface CourierDispatchInfo {
   service_code: string;
   service_name: string;
   waybill_id?: string; // Official courier Air Waybill (AWB) number
-  tracking_id: string;
+  tracking_id?: string;
   biteship_order_id?: string;
   tracking_url?: string;
   driver_name?: string;
@@ -46,10 +49,11 @@ export interface CourierDispatchInfo {
   collection_method?: "pickup" | "drop_off";
   pickup_scheduled_time?: string;
   pickup_address?: string;
-  dispatched_at: string;
+  dispatched_at?: string;
   estimated_arrival?: string;
   delivered_at?: string;
   status:
+    | "pending"
     | "dispatched"
     | "scheduled"
     | "allocated"
@@ -122,17 +126,13 @@ export interface Category {
 }
 
 // 3. Products Table
-export interface ProductSpecs {
-  socket?: string;
+export interface ProductSpecs extends HardwareSpecs {
   ram_type?: "DDR4" | "DDR5";
   form_factor?: "ATX" | "Micro-ATX" | "Mini-ITX";
   tdp_watts?: number;
   length_mm?: number;
   max_gpu_length_mm?: number;
   radiator_size_mm?: number;
-  wattage?: number;
-  capacity?: string;
-  speed?: string;
   [key: string]: any;
 }
 
@@ -145,9 +145,13 @@ export interface ProductVariation {
   originalPrice?: number;
   salePrice?: number;
   stockCount: number;
+  stockOnHand?: number;
+  stockReserved?: number;
   attributes: Record<string, string>;
   isActive?: boolean;
   image?: string;
+  revision?: string | null;
+  barcode?: string | null;
 }
 
 export interface Product {
@@ -167,6 +171,7 @@ export interface Product {
   specs: ProductSpecs;
   warranty_months: number;
   is_active: boolean;
+  serial_tracking_enabled?: boolean;
   pc_builder_slot?: PcBuilderSlot | null;
   variations?: ProductVariation[];
   created_at?: string;
@@ -245,6 +250,7 @@ export interface Order {
 
 // 7. Order Items Table
 export interface OrderItem {
+  serial_tracking_required?: boolean;
   checkout_metadata?: Record<string, any> | null;
   discount_snapshot?: number;
   gross_total_snapshot?: number;
@@ -266,6 +272,9 @@ export interface OrderItem {
 
 // 7b. Product Variants Table
 export interface ProductVariantRow {
+  attributes?: Record<string, string> | null;
+  revision?: string | null;
+  barcode?: string | null;
   shipping?: {weight_grams:number;dimensions_cm:{length:number;width:number;height:number};handling:"standard"|"fragile"}|null;
   id: string;
   product_id: string;
@@ -355,6 +364,9 @@ export interface ReturnRequestRow {
   customer_email: string;
   status: "requested" | "approved" | "item_received" | "inspected" | "rejected" | "completed";
   reason: string;
+  warranty_order_item_id?: string | null;
+  warranty_quantity?: number | null;
+  warranty_expires_at?: string | null;
   customer_notes?: string | null;
   admin_notes?: string | null;
   photos?: string[];
@@ -422,6 +434,8 @@ export interface AdminAuditLogRow {
   before_state?: Record<string, any> | null;
   after_state?: Record<string, any> | null;
   ip_address?: string | null;
+  request_id?: string | null;
+  changed_fields?: string[];
   user_agent?: string | null;
   created_at?: string;
 }
@@ -519,17 +533,17 @@ export interface Promotion {
   description: string;
   discount_type: PromotionDiscountType;
   discount_value: number; // e.g. 15 for 15% or 500000 for Rp 500.000
-  min_spend?: number;
-  max_discount?: number;
+  min_spend?: number | null;
+  max_discount?: number | null;
   is_active: boolean;
-  start_date?: string;
-  end_date?: string;
-  starts_at?: string;
-  ends_at?: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
   usage_count: number;
-  usage_limit?: number;
-  max_global_uses?: number;
-  max_uses_per_user?: number;
+  usage_limit?: number | null;
+  max_global_uses?: number | null;
+  max_uses_per_user?: number | null;
   total_discount_given?: number;
   eligible_categories?: string[];
   eligible_product_ids?: string[];
@@ -538,7 +552,7 @@ export interface Promotion {
     buy_quantity: number;
     get_sku: string;
     get_discount_percent: number;
-  };
+  } | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -584,6 +598,7 @@ export interface DynamicBannerSlide {
   secondary_cta_text?: string;
   secondary_cta_link?: string;
   image_url?: string;
+  image_crop?: BannerCrop | null;
   hide_overlay?: boolean;
   perk?: string;
   bg_gradient?: string;

@@ -3,10 +3,26 @@ import { createContext, useContext, useEffect, useState, useCallback, type React
 import { translate } from "@/lib/i18n/messages";
 import { formatIndonesiaDate } from "@/lib/i18n/indonesia";
 import type { StoreLocale, StorefrontProfile } from "@/lib/storefront/types";
+import { useThemeStore } from "@/lib/store/useThemeStore";
+import { themeStorageKeys } from "@/lib/theme";
 const Context = createContext({ locale: "en" as StoreLocale, profile: null as StorefrontProfile | null, refreshProfile:async():Promise<StorefrontProfile|null>=>null });
 export function StorefrontProvider({ children }: { children: ReactNode }) {
   const locale: StoreLocale = "en";
   const [profile, setProfile] = useState<StorefrontProfile | null>(null);
+  useEffect(() => {
+    const { initTheme, syncTheme } = useThemeStore.getState();
+    initTheme();
+    function onThemeChange(event: StorageEvent) {
+      if (event.key === themeStorageKeys[0] || event.key === null) syncTheme();
+    }
+    const systemTheme = window.matchMedia?.("(prefers-color-scheme: dark)");
+    window.addEventListener("storage", onThemeChange);
+    systemTheme?.addEventListener("change", syncTheme);
+    return () => {
+      window.removeEventListener("storage", onThemeChange);
+      systemTheme?.removeEventListener("change", syncTheme);
+    };
+  }, []);
   useEffect(() => {
     // The merchant chose English only. Discard the retired selector preference.
     document.cookie = "tethera_locale=; Path=/; Max-Age=0; SameSite=Lax";

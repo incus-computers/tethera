@@ -11,7 +11,7 @@ import { SERVICE_TIERS } from "@/lib/data/mockHardware";
 import { POST as ratesPOST } from "@/app/api/checkout/shipping-rates/route";
 import { PUT as profilePUT } from "@/app/api/admin/products/shipping/route";
 import { POST as parcelsPOST } from "@/app/api/admin/fulfillments/route";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 let order:any,line:string,product:any,body:any;
 const profile={weight_grams:600,dimensions_cm:{length:30,width:20,height:15},handling:"fragile" as const};
 beforeEach(async()=>{
@@ -82,7 +82,7 @@ describe("measured parcel allocation and complete-order progress",()=>{
   await expect(quoteParcel(body)).rejects.toThrow(/together/);
  });
  it("enforces dispatch permissions on the new quote path",async()=>{
-  const result=await parcelsPOST(new NextRequest("http://localhost/api/admin/fulfillments",{method:"POST",headers:{cookie:fixtureCookie("SUPPORT_AGENT")},body:JSON.stringify({...body,action:"quote"})}));expect(result.status).toBe(403);
+  const result=await parcelsPOST(staffRequest("http://localhost/api/admin/fulfillments",{method:"POST",headers:{cookie:fixtureCookie("SUPPORT_AGENT")},body:JSON.stringify({...body,action:"quote"})}));expect(result.status).toBe(403);
  });
 });
 describe("authoritative packaging and insured rates",()=>{
@@ -101,11 +101,11 @@ describe("authoritative packaging and insured rates",()=>{
   expect(result.assemblyFee).toBeGreaterThan(0);expect(result.packages[0].price).toBe(6000);expect(result.packages[0].weightGrams).toBe(15000);
  });
  it("quotes checkout shipping from server SKU data despite forged browser measurements/value",async()=>{
-  const response=await ratesPOST(new NextRequest("http://localhost/api/checkout/shipping-rates",{method:"POST",headers:{cookie:fixtureCookie("alex.gamer@example.com")},body:JSON.stringify({customer:{name:"Fixture",email:"ignored@example.test",phone:"081234567890"},fulfillmentType:"delivery",shippingAddress:order.shipping_address,items:[{id:product.id,quantity:2,price:1,weightGrams:1}]})}));
+  const response=await ratesPOST(new NextRequest("http://localhost/api/checkout/shipping-rates",{method:"POST",headers:{cookie:fixtureCookie("alex.gamer@example.com")},body:JSON.stringify({shippingAddress:{postalCode:"10730"},items:[{id:product.id,quantity:2,price:1,weightGrams:1}]})}));
   expect(response.status).toBe(200);const data=await response.json();expect(data.insuranceValue).toBe(2000);expect(data.packages[0].weightGrams).toBe(600);expect(data.rates[0].insuranceFee).toBe(10);
  });
  it("saves measured profiles with catalog permission and rejects another product's variant",async()=>{
-  const req=(role:string,extra:any={})=>new NextRequest("http://localhost/api/admin/products/shipping",{method:"PUT",headers:{cookie:fixtureCookie(role)},body:JSON.stringify({productId:product.id,kind:"shipping",profile:{...profile,weight_grams:1900},...extra})});
+  const req=(role:string,extra:any={})=>staffRequest("http://localhost/api/admin/products/shipping",{method:"PUT",headers:{cookie:fixtureCookie(role)},body:JSON.stringify({productId:product.id,kind:"shipping",profile:{...profile,weight_grams:1900},...extra})});
   expect((await profilePUT(req("SUPPORT_AGENT"))).status).toBe(403);expect((await profilePUT(req("CATALOG_MANAGER"))).status).toBe(200);
   expect((await db.products.findById(product.id))!.specs.shipping.weight_grams).toBe(1900);expect((await profilePUT(req("CATALOG_MANAGER",{variantId:"foreign"}))).status).toBe(404);
  });

@@ -30,6 +30,8 @@ The scanner checks active products, actual available stock after holds and activ
 
 ## Staff operation and dummy tests
 
+Pickup readiness queues an email to the order email and a WhatsApp job for the order phone. The email includes the order number, pickup code and collection address. WhatsApp uses the customer's saved update preference. Configure `WHATSAPP_PICKUP_TEMPLATE` with an approved body containing three text parameters in this order, order number, pickup code, collection address. Suggested English template wording is “Your Incus Computers order {{1}} is ready for pickup. Your pickup code is {{2}}. Collect it at Incus Store, {{3}}. Please show your pickup code when collecting.” Set `WHATSAPP_TEMPLATE_LANGUAGE` to that template's approved language. The existing worker schedule processes these jobs. In the demo, notification outcomes are simulated and visible under Background Jobs. A queued pickup message is cancelled if the order has progressed beyond pickup readiness before the first send attempt.
+
 The Orders tab includes **Background jobs & notifications**. Super admins can retry a failed job, resolve a provider-reviewed outcome or cancel queued work, with a required reason. Support/fulfillment roles can inspect a redacted queue; catalog staff do not have queue access. Payloads/HTML/recipient contacts are not included in this overview. Retries of unsafe remote attempts and email attempts outside the idempotency window are refused. Resolve only after checking the provider/money/stock outcome; resolving a queue entry does not correct the underlying financial state automatically.
 
 1. Start `npm run dev:demo`. Data and jobs are isolated in memory. No actual payments, emails, WhatsApp messages or marketplace requests occur.

@@ -1,11 +1,12 @@
 import { create } from "zustand";
 
-export type ThemeMode = "light" | "dark";
+import { themeStorageKeys, type ThemeMode } from "@/lib/theme";
 
 interface ThemeState {
   theme: ThemeMode;
   isMounted: boolean;
   initTheme: () => void;
+  syncTheme: () => void;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
 }
@@ -15,32 +16,20 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   isMounted: false,
 
   initTheme: () => {
-    if (typeof window === "undefined") return;
-    if (get().isMounted) return;
+    if (typeof window !== "undefined" && !get().isMounted) get().syncTheme();
+  },
 
-    let stored: ThemeMode | null = null;
+  syncTheme: () => {
+    let storedTheme: string | null | undefined;
     try {
-      stored = localStorage.getItem("tethera_theme") as ThemeMode | null;
-    } catch {
-      // storage unavailable or restricted (e.g. mobile private mode)
-    }
-
-    const isDocDark = document.documentElement.classList.contains("dark");
-    let effectiveTheme: ThemeMode = "light";
-
-    if (stored === "dark" || stored === "light") {
-      effectiveTheme = stored;
-    } else if (isDocDark || (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
-      effectiveTheme = "dark";
-    }
-
-    if (effectiveTheme === "dark") {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-    }
-
-    set({ theme: effectiveTheme, isMounted: true });
+      storedTheme = themeStorageKeys.map(key => localStorage.getItem(key))
+        .find(value => value === "light" || value === "dark");
+    } catch {}
+    const theme = storedTheme === "light" || storedTheme === "dark"
+      ? storedTheme
+      : window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    set({ theme, isMounted: true });
   },
 
   toggleTheme: () => {
@@ -52,14 +41,10 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   setTheme: (newTheme: ThemeMode) => {
     if (typeof window !== "undefined") {
       // Apply DOM class immediately before any storage operations
-      if (newTheme === "dark") {
-        document.documentElement.classList.add("dark");
-      } else {
-        document.documentElement.classList.remove("dark");
-      }
+      document.documentElement.classList.toggle("dark", newTheme === "dark");
 
       try {
-        localStorage.setItem("tethera_theme", newTheme);
+        localStorage.setItem(themeStorageKeys[0], newTheme);
       } catch {
         // ignore storage errors in restricted mobile environments
       }

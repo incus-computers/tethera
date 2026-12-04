@@ -44,11 +44,11 @@ describe("least-privilege SQL boundary after broad legacy grants",()=>{
  it.each(["anon","authenticated"])("lets %s read active public catalog columns but not costs, stock internals or inactive variants",async role=>{
   expect(await asRole(role,role==="authenticated"?alice:null,"select id from public.products order by id")).toEqual([{id:"visible"}]);
   expect(await asRole(role,role==="authenticated"?alice:null,"select id from public.product_variants order by id")).toEqual([{id:"visible-variant"}]);
-  for(const sql of ["select cost_price from public.products","select * from public.products","select reserved_quantity from public.product_variants","select stock_on_hand from public.store_inventory"])
+  for(const sql of ["select cost_price from public.products","select specs from public.products","select * from public.products","select reserved_quantity from public.product_variants","select attribute_type,attribute_value from public.product_variants","select stock_on_hand from public.store_inventory"])
    await expect(asRole(role,alice,sql)).rejects.toMatchObject({code:"42501"});
  });
  it("hides internal fields even on the customer's own rows",async()=>{
-  for(const sql of ["select unit_cost_snapshot from public.order_items","select notes,pickup_code from public.orders","select admin_notes from public.return_requests","select dispatched_by,notes from public.fulfillments","select crm_status,tags from public.customer_profiles","select anonymous_session_token from public.customer_wishlist"])
+  for(const sql of ["select unit_cost_snapshot,checkout_metadata from public.order_items","select notes,pickup_code from public.orders","select shipping_address from public.orders","select configuration from public.custom_builds","select admin_notes from public.return_requests","select dispatched_by,notes from public.fulfillments","select crm_status,tags from public.customer_profiles","select anonymous_session_token from public.customer_wishlist"])
    await expect(asRole("authenticated",alice,sql)).rejects.toMatchObject({code:"42501"});
  });
  it.each(["anon","authenticated"])("blocks all direct %s writes, including ownership changes and verified-review forgery",async role=>{
@@ -85,6 +85,10 @@ describe("least-privilege SQL boundary after broad legacy grants",()=>{
   expect((await security()).violations).toContain("policy_definition_drift");expect((await pg.query<{r:boolean}>("select public.application_schema_health() r")).rows[0].r).toBe(false);
   await pg.exec("drop policy unsafe_extra_read on public.orders;grant select(cost_price) on public.products to anon;");
   expect((await security()).violations).toContain("private_catalog_column:anon");await pg.exec("revoke select(cost_price) on public.products from anon");
+  await pg.exec("grant select(specs) on public.products to anon");
+  expect((await security()).violations).toContain("private_storefront_column:anon:products.specs");
+  expect((await pg.query<{r:boolean}>("select public.application_schema_health() r")).rows[0].r).toBe(false);
+  await pg.exec("revoke select(specs) on public.products from anon");
   await pg.exec("grant service_role to authenticated");expect((await security()).violations).toContain("unsafe_role:authenticated");await pg.exec("revoke service_role from authenticated");
   await pg.exec("alter default privileges grant execute on functions to public");expect((await security()).violations).toContain("unsafe_creator_default_acl");await pg.exec("alter default privileges revoke execute on functions from public");
   expect((await security()).ok).toBe(true);

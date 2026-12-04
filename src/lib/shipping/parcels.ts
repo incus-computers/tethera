@@ -1,23 +1,26 @@
 import "server-only";
+import { auditActorId, auditIdentity, staffRpcCall, type AuditActor } from "@/lib/admin/audit";
 import { randomUUID,createHash } from "crypto";
 import { db,BaseRepository,OrderItem } from "@/lib/db";
 import { getServerSupabase } from "@/lib/db/client";
 import { DatabaseError } from "@/lib/db/errors";
 import { demoTransaction } from "@/lib/inventory/demoTransaction";
 import { isDemoMode } from "@/lib/runtime/environment";
+import { allocateDemoFulfillmentItem, OrderSerialError, shipmentSerialsRequired } from "@/lib/orders/serials";
 import { biteship,TETHERA_WAREHOUSE_ORIGIN } from "./biteship";
 import { packageProfile } from "./packages";
 import { ShippingError,shippingConfig } from "./gateway";
 import { shippingSnapshot,shippingOperations,ShippingOperation,reconcileShipment,bookPreparedShipment } from "./dispatch";
 
 const allocations=new BaseRepository<any>("fulfillment_items");
-export async function parcelRpc(name:string,args:Record<string,unknown>){
+export async function parcelRpc(name:string,args:Record<string,unknown>,actor?:AuditActor){
  const client=getServerSupabase();if(!client)throw new ShippingError("Persistent shipping storage required.");
  try{
-  const {data,error}=await client.rpc(name,args);
+  const {data,error}=await client.rpc(...staffRpcCall(name,args,actor));
+  if(error?.code==="PT409"&&error.message===shipmentSerialsRequired)throw new OrderSerialError(shipmentSerialsRequired);
   if(error){if(["PT409","PT404"].includes(error.code))throw new ShippingError(error.message,error.code==="PT404"?404:409);throw new DatabaseError(name,"shipping_operations",error.code);}
   if(data==null)throw new DatabaseError(name,"shipping_operations");return data;
- }catch(e){if(e instanceof ShippingError||e instanceof DatabaseError)throw e;throw new DatabaseError(name,"shipping_operations");}
+ }catch(e){if(e instanceof ShippingError||e instanceof DatabaseError||e instanceof OrderSerialError)throw e;throw new DatabaseError(name,"shipping_operations");}
 }
 function normalise(body:any){
  if(typeof body.orderId!=="string"||!body.orderId||body.orderId.length>150||typeof body.carrier!=="string"||!/^[a-z0-9_]{2,30}$/.test(body.carrier)||["grab","gojek"].includes(body.carrier)||typeof body.serviceCode!=="string"||!/^[a-zA-Z0-9_-]{1,60}$/.test(body.serviceCode))throw new ShippingError("Order and supported postal courier/service required.",400);
@@ -52,7 +55,7 @@ async function quote(input:ReturnType<typeof normalise>){
  return {...c,rate};
 }
 export async function quoteParcel(body:any){const result=await quote(normalise(body));return {rate:result.rate,parcel:result.item,insuranceValue:result.item.price};}
-export async function prepareParcel(body:any,key:string,actor:string){
+export async function prepareParcel(body:any,key:string,actor:AuditActor){
  const input=normalise(body);
  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(key||""))throw new ShippingError("A UUID v4 Idempotency-Key is required.",400);
  key=key.toLowerCase();const hash=createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -63,7 +66,7 @@ export async function prepareParcel(body:any,key:string,actor:string){
  const c=await quote(input);
  if(!Number.isSafeInteger(input.expectedCarrierCost)||input.expectedCarrierCost!==c.rate.price)throw new ShippingError("Carrier price changed. Review the insured quote before booking.",409);
  const request={...c.request,_quote:{price:c.rate.price,insuranceFee:c.rate.insuranceFee??0,quoted_at:new Date().toISOString()}};
- if(!isDemoMode())return parcelRpc("prepare_parcel_dispatch",{p_order_id:input.orderId,p_key:key,p_fingerprint:hash,p_items:input.items,p_request:request,p_environment:environment,p_actor:actor});
+ if(!isDemoMode())return parcelRpc("prepare_parcel_dispatch",{p_order_id:input.orderId,p_key:key,p_fingerprint:hash,p_items:input.items,p_request:request,p_environment:environment,p_actor:auditActorId(actor)},actor);
  return demoTransaction(async()=>{
   const previous=await shippingOperations.findOne({request_key:key});if(previous){if(previous.fingerprint!==hash)throw new ShippingError("Parcel key conflicts with its existing request.",409);return {success:true,may_create:false,operation:previous};}
   const fresh=await db.orders.findById(input.orderId);
@@ -77,11 +80,11 @@ export async function prepareParcel(body:any,key:string,actor:string){
   for(const item of input.items){const line=lines.find(line=>line.id===item.order_item_id),snap=request._lines.find((l:any)=>l.id===item.order_item_id);if(!line?.product_id||!snap||Number(line.unit_price)!==snap.unit_price||JSON.stringify(line.checkout_metadata??null)!==JSON.stringify(snap.checkout_metadata))throw new ShippingError("Order line snapshot changed.",409);if(used.filter(row=>row.order_item_id===line.id).reduce((sum,row)=>sum+row.quantity,0)+item.quantity>line.quantity)throw new ShippingError("Parcel exceeds remaining ordered quantity.",409);}
   const sold=await new BaseRepository<any>("inventory_reservations").findMany({order_id:fresh.id,status:"settled"});
   for(const item of input.items){const line=lines.find(l=>l.id===item.order_item_id)!;const same=(l:any)=>l.product_id===line.product_id&&(l.variant_id??null)===(line.variant_id??null);const sameIds=new Set(lines.filter(same).map(l=>l.id));const committed=used.filter(row=>sameIds.has(row.order_item_id)).reduce((sum,row)=>sum+row.quantity,0),wanted=input.items.filter((i:any)=>sameIds.has(i.order_item_id)).reduce((sum:number,i:any)=>sum+i.quantity,0),settled=sold.filter(same).reduce((sum,row)=>sum+row.quantity,0);if(committed+wanted>settled)throw new ShippingError("Settled inventory coverage requires reconciliation.",409);}
-  const id=randomUUID(),fulfillment=await db.fulfillments.create({id:randomUUID(),order_id:fresh.id,fulfillment_number:"FUL-"+id,carrier:input.carrier,service_code:request.courier_type,status:"processing",dispatched_by:actor,package_snapshot:{items:request.items,packing:request._packing,insurance_requested:request.courier_insurance}});
-  for(const item of input.items)await allocations.create({fulfillment_id:fulfillment.id,...item});
+  const id=randomUUID(),fulfillment=await db.fulfillments.create({id:randomUUID(),order_id:fresh.id,fulfillment_number:"FUL-"+id,carrier:input.carrier,service_code:request.courier_type,status:"processing",dispatched_by:auditActorId(actor),package_snapshot:{items:request.items,packing:request._packing,insurance_requested:request.courier_insurance}});
+  for(const item of input.items)await allocateDemoFulfillmentItem({fulfillment_id:fulfillment.id,...item},lines.find(line=>line.id===item.order_item_id)!);
   const operation=await shippingOperations.create({id,order_id:fresh.id,fulfillment_id:fulfillment.id,request_key:key,fingerprint:hash,reference_id:"SHIP-"+id,environment,request:{...request,reference_id:"SHIP-"+id},state:"creating",progress:-1,updated_at:new Date().toISOString()});
-  await db.auditLogs.log({actor_id:actor,actor_name:actor,role:"FULFILLMENT_OPERATOR",action:"PARCEL_PREPARED",entity_type:"shipping_operation",entity_id:id,after_state:{items:input.items,insured_value:request.courier_insurance,quote:request._quote}});
+  await db.auditLogs.log({...auditIdentity(actor,"FULFILLMENT_OPERATOR"),action:"PARCEL_PREPARED",entity_type:"shipping_operation",entity_id:id,after_state:{order_id:fresh.id,status:operation.state,items_count:input.items.length,insured_value:request.courier_insurance}});
   return {success:true,may_create:true,operation};
  });
 }
-export async function bookParcel(body:any,key:string,actor:string){const prepared=await prepareParcel(body,key,actor),operation=prepared.operation as ShippingOperation;return prepared.may_create?bookPreparedShipment(operation):reconcileShipment(operation,body.biteshipOrderId);}
+export async function bookParcel(body:any,key:string,actor:AuditActor){const prepared=await prepareParcel(body,key,actor),operation=prepared.operation as ShippingOperation;return prepared.may_create?bookPreparedShipment(operation):reconcileShipment(operation,body.biteshipOrderId);}

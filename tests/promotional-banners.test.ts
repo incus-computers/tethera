@@ -6,6 +6,7 @@ import {
   mapBannerToPromoSlide,
   areSlidesEqual,
 } from "@/lib/data/promotionalBannersData";
+import { DEFAULT_BANNER_CROP, moveBannerImage, readBannerCrop } from "@/lib/media/bannerCrop";
 
 describe("Promotional Banners Consistency", () => {
   it("Canonical promotional banners has 6 complete slides with consistent copywriting", () => {
@@ -54,5 +55,25 @@ describe("Promotional Banners Consistency", () => {
 
     // Different length must return false
     expect(areSlidesEqual(initial, initial.slice(0, 3))).toBe(false);
+  });
+
+  it("detects crop changes when refreshing published slides", () => {
+    const banner = CANONICAL_PROMO_BANNERS[1];
+    const crop = { x: 20, y: 90, zoom: 1.5 };
+    const before = mapBannerToPromoSlide(banner);
+    const after = mapBannerToPromoSlide({ ...banner, image_crop: crop });
+    expect(after.imageCrop).toEqual(crop);
+    expect(areSlidesEqual([before], [after])).toBe(false);
+    expect(areSlidesEqual([after], [{ ...after, imageCrop: { ...crop } }])).toBe(true);
+    expect(readBannerCrop({ ...crop, zoom: "1.5" })).toBeNull();
+  });
+
+  it("pans an image within the available crop instead of showing empty edges", () => {
+    const frame = { width: 200, height: 100 };
+    const portrait = { width: 100, height: 200 };
+    expect(moveBannerImage(DEFAULT_BANNER_CROP, frame, portrait, { x: 60, y: 75 }))
+      .toEqual({ x: 50, y: 25, zoom: 1 });
+    expect(moveBannerImage({ ...DEFAULT_BANNER_CROP, zoom: 2 }, frame, portrait, { x: -300, y: 600 }))
+      .toEqual({ x: 100, y: 0, zoom: 2 });
   });
 });

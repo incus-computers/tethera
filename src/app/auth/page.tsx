@@ -53,8 +53,8 @@ export default function AuthPage() {
 function AuthForm() {
   const {t,locale,profile}=useTranslation();
   const router = useRouter();
-  const fromCheckout = useSearchParams().get("from") === "checkout";
-  const destination = fromCheckout ? "/checkout" : "/account";
+  const from = useSearchParams().get("from");
+  const destination = from === "checkout" ? "/checkout" : from === "warranty" ? "/account?tab=warranty" : "/account";
   const {
     isAuthenticated,
     login,
@@ -67,7 +67,7 @@ function AuthForm() {
 
   const [demoAccess, setDemoAccess] = useState<{password:string;customers:{email:string;name:string}[]}|null>(null);
   useEffect(()=>{fetch("/api/auth/environment").then(r=>r.json()).then(d=>setDemoAccess(d.demo?d:null)).catch(()=>{});},[]);
-  const [mode, setMode] = useState<AuthMode>(fromCheckout ? "signin" : "signup");
+  const [mode, setMode] = useState<AuthMode>(from === "checkout" || from === "warranty" ? "signin" : "signup");
   const [step, setStep] = useState<SignupStep>("credentials");
   const [localError, setLocalError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -410,7 +410,7 @@ function AuthForm() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-xl">
         {/* Brand Header */}
         <div className="text-center">
@@ -418,20 +418,12 @@ function AuthForm() {
             href="/"
             className="inline-block hover:opacity-85 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
           >
-            <IncusLogo className="h-8 w-auto mx-auto" />
+            <IncusLogo className="h-20 sm:h-24 w-auto max-w-full mx-auto" />
           </Link>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
-            {mode === "signup" ? "Create your customer account" : t("Sign in to your account")}
-          </h1>
-          <p className="mt-1.5 text-sm text-zinc-400">
-            {mode === "signup"
-              ? "Access custom rig builds, real-time order tracking, and delivery preferences."
-              : "Access your saved builds, order history, and account settings."}
-          </p>
         </div>
 
         {/* Mode Selector */}
-        <div className="mt-6 flex border-b border-zinc-800">
+        <div className="mt-6 flex border-b border-zinc-300 dark:border-zinc-800">
           <button
             type="button"
             onClick={() => {
@@ -440,8 +432,8 @@ function AuthForm() {
             }}
             className={`flex-1 py-3 text-sm font-medium text-center border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               mode === "signup"
-                ? "border-emerald-500 text-white font-semibold"
-                : "border-transparent text-zinc-400 hover:text-zinc-200"
+                ? "border-emerald-500 text-zinc-950 dark:text-white font-semibold"
+                : "border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
             }`}
           >
             {t("Create account")}</button>
@@ -453,8 +445,8 @@ function AuthForm() {
             }}
             className={`flex-1 py-3 text-sm font-medium text-center border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               mode === "signin"
-                ? "border-emerald-500 text-white font-semibold"
-                : "border-transparent text-zinc-400 hover:text-zinc-200"
+                ? "border-emerald-500 text-zinc-950 dark:text-white font-semibold"
+                : "border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
             }`}
           >
             {t("Sign in")}</button>
@@ -462,14 +454,14 @@ function AuthForm() {
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-xl">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 sm:p-8 shadow-sm">
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl p-6 sm:p-8 shadow-sm">
           {/* Error Alert */}
           {activeError && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-lg bg-red-950/40 border border-red-800/60 text-red-200 text-sm flex items-start gap-2.5"
+              className="mb-5 p-3.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800/60 text-red-900 dark:text-red-200 text-sm flex items-start gap-2.5"
             >
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
               <span>{activeError}</span>
             </div>
           )}
@@ -478,9 +470,9 @@ function AuthForm() {
           {successMessage && (
             <div
               role="status"
-              className="mb-5 p-3.5 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-200 text-sm flex items-start gap-2.5"
+              className="mb-5 p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200 text-sm flex items-start gap-2.5"
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
               <span>{successMessage}</span>
             </div>
           )}
@@ -494,7 +486,7 @@ function AuthForm() {
                   <div>
                     <label
                       htmlFor="signup-identifier"
-                      className="block text-xs font-medium text-zinc-300 mb-1.5"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                     >
                       {t("Email address or phone number")}</label>
                     <div className="relative">
@@ -514,7 +506,7 @@ function AuthForm() {
                         placeholder="name@domain.com or 08123456789"
                         autoComplete="username"
                         disabled={isSubmitting}
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
+                        className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
                       />
                     </div>
                     <p className="mt-1 text-[11px] text-zinc-500">
@@ -524,7 +516,7 @@ function AuthForm() {
                   <div>
                     <label
                       htmlFor="signup-password"
-                      className="block text-xs font-medium text-zinc-300 mb-1.5"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                     >
                       {t("Create password")}</label>
                     <div className="relative">
@@ -539,13 +531,13 @@ function AuthForm() {
                         placeholder="Minimum 6 characters"
                         autoComplete="new-password"
                         disabled={isSubmitting}
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-10 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
+                        className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-10 py-2.5 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
                         aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
                       >
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -556,7 +548,7 @@ function AuthForm() {
                     <button
                       type="submit"
                       disabled={isSubmitting || !initialIdentifier.trim() || password.length < 12}
-                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900 flex items-center justify-center gap-2"
+                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900 flex items-center justify-center gap-2"
                     >
                       {isSubmitting ? (
                         "Sending code..."
@@ -576,21 +568,21 @@ function AuthForm() {
                 <form onSubmit={handleVerifyOtp} className="space-y-5">
                   <div className="text-center">
                     <div className="mx-auto w-10 h-10 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mb-3">
-                      <KeyRound className="w-5 h-5 text-emerald-400" />
+                      <KeyRound className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
                     </div>
-                    <h2 className="text-base font-semibold text-white">{t("Enter verification code")}</h2>
-                    <p className="mt-1 text-xs text-zinc-400">
+                    <h2 className="text-base font-semibold text-zinc-950 dark:text-white">{t("Enter verification code")}</h2>
+                    <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
                       {t("Dispatched to")}{" "}
-                      <span className="font-mono text-zinc-200">{maskedDestination}</span>
+                      <span className="font-mono text-zinc-800 dark:text-zinc-200">{maskedDestination}</span>
                     </p>
                   </div>
 
                   {/* Testing helper callout */}
                   {demoCode && (
-                    <div className="p-3 bg-zinc-950 border border-dashed border-emerald-500/40 rounded-lg flex items-center justify-between text-xs">
+                    <div className="p-3 bg-zinc-50 dark:bg-zinc-950 border border-dashed border-emerald-500/40 rounded-lg flex items-center justify-between text-xs">
                       <div>
-                        <span className="text-zinc-400">{t("Dev simulation code:")}</span>{" "}
-                        <span className="font-mono font-bold text-emerald-400 tracking-wider">
+                        <span className="text-zinc-600 dark:text-zinc-400">{t("Dev simulation code:")}</span>{" "}
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tracking-wider">
                           {demoCode}
                         </span>
                       </div>
@@ -600,7 +592,7 @@ function AuthForm() {
                           const digits = demoCode.split("");
                           setOtpCode(digits);
                         }}
-                        className="text-[11px] px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 font-medium transition-colors"
+                        className="text-[11px] px-2 py-1 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/30 font-medium transition-colors"
                       >
                         {t("Auto-fill")}</button>
                     </div>
@@ -620,7 +612,7 @@ function AuthForm() {
                         value={digit}
                         onChange={(e) => handleOtpChange(idx, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                        className="w-11 h-12 sm:w-12 sm:h-13 text-center font-mono text-lg font-bold bg-zinc-950 border border-zinc-800 rounded-lg text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:border-emerald-500 transition-colors"
+                        className="w-11 h-12 sm:w-12 sm:h-13 text-center font-mono text-lg font-bold bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg text-zinc-950 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:border-emerald-500 transition-colors"
                       />
                     ))}
                   </div>
@@ -629,7 +621,7 @@ function AuthForm() {
                     <button
                       type="button"
                       onClick={() => setStep("credentials")}
-                      className="text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
+                      className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>{t("Change contact")}</span>
@@ -639,7 +631,7 @@ function AuthForm() {
                       type="button"
                       onClick={handleResendOtp}
                       disabled={resendCooldown > 0 || isSubmitting}
-                      className="text-emerald-400 hover:text-emerald-300 disabled:text-zinc-600 disabled:cursor-not-allowed font-medium transition-colors"
+                      className="text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-300 disabled:text-zinc-500 dark:disabled:text-zinc-600 disabled:cursor-not-allowed font-medium transition-colors"
                     >
                       {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend code"}
                     </button>
@@ -649,7 +641,7 @@ function AuthForm() {
                     <button
                       type="submit"
                       disabled={isSubmitting || otpCode.some((d) => !d)}
-                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900"
                     >
                       {isSubmitting ? "Verifying..." : t("Verify code")}
                     </button>
@@ -662,16 +654,16 @@ function AuthForm() {
                 <form onSubmit={handleDetailsSubmit} className="space-y-6">
                   {/* Section 1: Personal Details */}
                   <div className="space-y-3">
-                    <div className="pb-1 border-b border-zinc-800">
-                      <h2 className="text-sm font-semibold text-white">{t("Personal Information")}</h2>
+                    <div className="pb-1 border-b border-zinc-300 dark:border-zinc-800">
+                      <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">{t("Personal Information")}</h2>
                     </div>
 
                     <div>
                       <label
                         htmlFor="profile-name"
-                        className="block text-xs font-medium text-zinc-300 mb-1"
+                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                       >
-                        {t("Full name")}<span className="text-emerald-400">*</span>
+                        {t("Full name")}<span className="text-emerald-700 dark:text-emerald-400">*</span>
                       </label>
                       <div className="relative">
                         <User className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -683,7 +675,7 @@ function AuthForm() {
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="Alex Rivera"
                           autoComplete="name"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
                     </div>
@@ -691,10 +683,10 @@ function AuthForm() {
                     <div>
                       <label
                         htmlFor="profile-secondary"
-                        className="block text-xs font-medium text-zinc-300 mb-1"
+                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                       >
                         {channel === "email" ? t("Phone number") : t("Email address")}{" "}
-                        <span className="text-emerald-400">*</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">*</span>
                       </label>
                       <div className="relative">
                         <div className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
@@ -714,7 +706,7 @@ function AuthForm() {
                             channel === "email" ? "+62 812 3456 7890" : "alex@example.com"
                           }
                           autoComplete={channel === "email" ? "tel" : "email"}
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
                       <p className="mt-1 text-[11px] text-zinc-500">
@@ -727,16 +719,16 @@ function AuthForm() {
 
                   {/* Section 2: Delivery Address */}
                   <div className="space-y-3 pt-2">
-                    <div className="pb-1 border-b border-zinc-800">
-                      <h2 className="text-sm font-semibold text-white">{t("Delivery Address")}</h2>
+                    <div className="pb-1 border-b border-zinc-300 dark:border-zinc-800">
+                      <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">{t("Delivery Address")}</h2>
                     </div>
 
                     <div>
                       <label
                         htmlFor="profile-street"
-                        className="block text-xs font-medium text-zinc-300 mb-1"
+                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                       >
-                        {t("Street address")}<span className="text-emerald-400">*</span>
+                        {t("Street address")}<span className="text-emerald-700 dark:text-emerald-400">*</span>
                       </label>
                       <div className="relative">
                         <MapPin className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -748,7 +740,7 @@ function AuthForm() {
                           onChange={(e) => setStreet(e.target.value)}
                           placeholder="Jl. Sudirman No. 42"
                           autoComplete="street-address"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
                     </div>
@@ -757,7 +749,7 @@ function AuthForm() {
                       <div>
                         <label
                           htmlFor="profile-unit"
-                          className="block text-xs font-medium text-zinc-300 mb-1"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                         >
                           {t("Unit or Apartment (optional)")}</label>
                         <div className="relative">
@@ -768,7 +760,7 @@ function AuthForm() {
                             value={unit}
                             onChange={(e) => setUnit(e.target.value)}
                             placeholder="Tower B, Suite 12A"
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                            className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                           />
                         </div>
                       </div>
@@ -776,7 +768,7 @@ function AuthForm() {
                       <div>
                         <label
                           htmlFor="profile-subdistrict"
-                          className="block text-xs font-medium text-zinc-300 mb-1"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                         >
                           {t("Subdistrict / Kelurahan")}</label>
                         <input
@@ -785,7 +777,7 @@ function AuthForm() {
                           value={subdistrict}
                           onChange={(e) => setSubdistrict(e.target.value)}
                           placeholder="Kebayoran Baru"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
                     </div>
@@ -794,9 +786,9 @@ function AuthForm() {
                       <div>
                         <label
                           htmlFor="profile-city"
-                          className="block text-xs font-medium text-zinc-300 mb-1"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                         >
-                          {t("City")}<span className="text-emerald-400">*</span>
+                          {t("City")}<span className="text-emerald-700 dark:text-emerald-400">*</span>
                         </label>
                         <input
                           id="profile-city"
@@ -805,14 +797,14 @@ function AuthForm() {
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
                           placeholder="Jakarta Selatan"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
 
                       <div>
                         <label
                           htmlFor="profile-province"
-                          className="block text-xs font-medium text-zinc-300 mb-1"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                         >
                           {t("Province")}</label>
                         <input
@@ -821,16 +813,16 @@ function AuthForm() {
                           value={province}
                           onChange={(e) => setProvince(e.target.value)}
                           placeholder="DKI Jakarta"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
 
                       <div>
                         <label
                           htmlFor="profile-postal"
-                          className="block text-xs font-medium text-zinc-300 mb-1"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
                         >
-                          {t("Postal code")}<span className="text-emerald-400">*</span>
+                          {t("Postal code")}<span className="text-emerald-700 dark:text-emerald-400">*</span>
                         </label>
                         <input
                           id="profile-postal"
@@ -839,13 +831,13 @@ function AuthForm() {
                           value={postalCode}
                           onChange={(e) => setPostalCode(e.target.value)}
                           placeholder="12190"
-                          className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <span className="block text-xs font-medium text-zinc-300 mb-1.5">
+                      <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
                         {t("Address label")}</span>
                       <div className="flex flex-wrap gap-2">
                         {ADDRESS_LABELS.map((lbl) => (
@@ -855,8 +847,8 @@ function AuthForm() {
                             onClick={() => setAddressLabel(lbl)}
                             className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
                               addressLabel === lbl
-                                ? "bg-emerald-500/20 border-emerald-500 text-emerald-300 font-medium"
-                                : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                                ? "bg-emerald-500/20 border-emerald-500 text-emerald-800 dark:text-emerald-300 font-medium"
+                                : "bg-zinc-50 dark:bg-zinc-950 border-zinc-300 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
                             }`}
                           >
                             {lbl}
@@ -868,10 +860,10 @@ function AuthForm() {
 
                   {/* Section 3: Discovery Survey (Statistics) */}
                   <div className="space-y-3 pt-2">
-                    <div className="pb-1 border-b border-zinc-800">
-                      <h2 className="text-sm font-semibold text-white">
+                    <div className="pb-1 border-b border-zinc-300 dark:border-zinc-800">
+                      <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
                         {t("How did you get to know us?")}</h2>
-                      <p className="text-xs text-zinc-400 mt-0.5">
+                      <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
                         {t("Help us understand where you discovered Incus Computers.")}</p>
                     </div>
 
@@ -881,8 +873,8 @@ function AuthForm() {
                           key={opt.id}
                           className={`flex items-center gap-3 p-2.5 rounded-lg border cursor-pointer transition-colors ${
                             leadSource === opt.id
-                              ? "bg-emerald-500/10 border-emerald-500/60 text-white"
-                              : "bg-zinc-950/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                              ? "bg-emerald-500/10 border-emerald-500/60 text-zinc-950 dark:text-white"
+                              : "bg-zinc-50 dark:bg-zinc-950/70 border-zinc-300 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-700"
                           }`}
                         >
                           <input
@@ -891,7 +883,7 @@ function AuthForm() {
                             value={opt.id}
                             checked={leadSource === opt.id}
                             onChange={() => setLeadSource(opt.id)}
-                            className="h-4 w-4 border-zinc-700 bg-zinc-950 text-emerald-500 focus:ring-emerald-500"
+                            className="h-4 w-4 border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-emerald-500 focus:ring-emerald-500"
                           />
                           <span className="text-xs font-medium">{opt.label}</span>
                         </label>
@@ -904,7 +896,7 @@ function AuthForm() {
                             value={otherSourceText}
                             onChange={(e) => setOtherSourceText(e.target.value)}
                             placeholder="Please specify where you found us"
-                            className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                            className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg px-3.5 py-2 text-xs text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                           />
                         </div>
                       )}
@@ -912,45 +904,45 @@ function AuthForm() {
                   </div>
 
                   {/* Section 4: Legal Agreements & Consents */}
-                  <div className="space-y-3 pt-3 border-t border-zinc-800">
+                  <div className="space-y-3 pt-3 border-t border-zinc-300 dark:border-zinc-800">
                     {/* Marketing Opt-In (Optional) */}
-                    <label className="flex items-start gap-2.5 text-xs text-zinc-300 cursor-pointer select-none">
+                    <label className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={marketingOptIn}
                         onChange={(e) => setMarketingOptIn(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-950 text-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        className="mt-0.5 h-4 w-4 rounded border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500"
                       />
                       <span>
                         {t("Send me updates on hardware drops, restock alerts, and custom build showcases. (Optional)")}</span>
                     </label>
 
                     {/* Terms & Privacy (Required) */}
-                    <div className="flex items-start gap-2.5 text-xs text-zinc-300 select-none">
+                    <div className="flex items-start gap-2.5 text-xs text-zinc-700 dark:text-zinc-300 select-none">
                       <input
                         id="terms-checkbox"
                         type="checkbox"
                         required
                         checked={termsAccepted}
                         onChange={(e) => setTermsAccepted(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-zinc-700 bg-zinc-950 text-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        className="mt-0.5 h-4 w-4 rounded border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500"
                       />
                       <label htmlFor="terms-checkbox" className="cursor-pointer">
                         <span>{t("I agree to the")}</span>
                         <button
                           type="button"
                           onClick={() => setShowTermsModal(true)}
-                          className="text-emerald-400 hover:text-emerald-300 underline font-medium"
+                          className="text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-300 underline font-medium"
                         >
                           {t("Terms & Conditions")}</button>
                         <span> {t("and")}</span>
                         <button
                           type="button"
                           onClick={() => setShowPrivacyModal(true)}
-                          className="text-emerald-400 hover:text-emerald-300 underline font-medium"
+                          className="text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-300 underline font-medium"
                         >
                           {t("Privacy Policy")}</button>
-                        <span className="text-emerald-400 font-semibold"> *</span>
+                        <span className="text-emerald-700 dark:text-emerald-400 font-semibold"> *</span>
                       </label>
                     </div>
                   </div>
@@ -959,7 +951,7 @@ function AuthForm() {
                     <button
                       type="submit"
                       disabled={isSubmitting || !termsAccepted}
-                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                      className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900"
                     >
                       {isSubmitting ? "Completing registration..." : "Complete registration"}
                     </button>
@@ -975,7 +967,7 @@ function AuthForm() {
               <div>
                 <label
                   htmlFor="signin-identifier"
-                  className="block text-xs font-medium text-zinc-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                 >
                   {t("Email address or phone number")}</label>
                 <div className="relative">
@@ -995,7 +987,7 @@ function AuthForm() {
                     placeholder="name@domain.com or 08123456789"
                     autoComplete="username"
                     disabled={isSubmitting || isLoading}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -1003,7 +995,7 @@ function AuthForm() {
               <div>
                 <label
                   htmlFor="signin-password"
-                  className="block text-xs font-medium text-zinc-300 mb-1.5"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                 >
                   {t("Password")}</label>
                 <div className="relative">
@@ -1017,13 +1009,13 @@ function AuthForm() {
                     placeholder="Enter your account password"
                     autoComplete="current-password"
                     disabled={isSubmitting || isLoading}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-10 pr-10 py-2.5 text-sm text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-10 py-2.5 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSignInPassword(!showSignInPassword)}
                     aria-label={showSignInPassword ? "Hide password" : "Show password"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
                   >
                     {showSignInPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -1034,55 +1026,47 @@ function AuthForm() {
                 <button
                   type="submit"
                   disabled={isSubmitting || isLoading || !signInIdentifier.trim() || !signInPassword}
-                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900"
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-zinc-900"
                 >
                   {isSubmitting || isLoading ? "Signing in..." : t("Sign in")}
                 </button>
               </div>
 
-              <Link href="/auth/recover" className="block text-sm text-emerald-400">{t("Forgot your password?")}</Link>
-              {demoAccess && <div className="border-t border-zinc-800 pt-4">
-                <p className="text-xs text-amber-200">{t("Demo customer accounts")}</p>
-                {demoAccess.customers.slice(0,4).map(account=><button type="button" key={account.email} onClick={()=>fillDemoAccount(account.email,demoAccess.password)} className="m-1 rounded border border-zinc-700 px-3 py-2 text-xs text-white">{account.name || account.email}</button>)}
+              <Link href="/auth/recover" className="block text-sm text-emerald-700 dark:text-emerald-400">{t("Forgot your password?")}</Link>
+              {demoAccess && <div className="border-t border-zinc-300 dark:border-zinc-800 pt-4">
+                <p className="text-xs text-amber-800 dark:text-amber-200">{t("Demo customer accounts")}</p>
+                {demoAccess.customers.slice(0,4).map(account=><button type="button" key={account.email} onClick={()=>fillDemoAccount(account.email,demoAccess.password)} className="m-1 rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs text-zinc-950 dark:text-white">{account.name || account.email}</button>)}
               </div>}
 
             </form>
           )}
         </div>
 
-        {/* Back to store navigation */}
-        <div className="mt-6 text-center">
-          <Link
-            href="/"
-            className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm"
-          >
-            {t("Return to store catalog")}</Link>
-        </div>
       </div>
 
       {/* Terms & Conditions Modal */}
       {showTermsModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-xl">
-            <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <FileText className="w-4 h-4 text-emerald-400" />
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-xl">
+            <div className="p-4 border-b border-zinc-300 dark:border-zinc-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-zinc-950 dark:text-white font-semibold text-sm">
+                <FileText className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>{t("Terms & Conditions")}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowTermsModal(false)}
-                className="text-zinc-400 hover:text-white p-1 rounded-sm"
+                className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white p-1 rounded-sm"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto text-xs text-zinc-300 space-y-3 leading-relaxed">
+            <div className="p-4 overflow-y-auto text-xs text-zinc-700 dark:text-zinc-300 space-y-3 leading-relaxed">
               {profile?.status!=="published"&&<p role="status">{locale==="id"?"Draf kebijakan awal; ketentuan akhir masih perlu dikonfirmasi.":"Starter policy draft; final terms still require confirmation."}</p>}
               {profile?.documents.terms[locale].sections.map((section,i)=><section key={i} className="space-y-2"><h3 className="font-semibold">{section.heading}</h3><p>{section.text}</p></section>)}
               <Link className="underline" target="_blank" href="/terms">{locale==="id"?"Buka halaman lengkap":"Open full page"}</Link>
             </div>
-            <div className="p-3 border-t border-zinc-800 flex justify-end">
+            <div className="p-3 border-t border-zinc-300 dark:border-zinc-800 flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowTermsModal(false)}
@@ -1097,26 +1081,26 @@ function AuthForm() {
       {/* Privacy Policy Modal */}
       {showPrivacyModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-xl">
-            <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-white font-semibold text-sm">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 rounded-xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-xl">
+            <div className="p-4 border-b border-zinc-300 dark:border-zinc-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-zinc-950 dark:text-white font-semibold text-sm">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                 <span>{t("Privacy Policy")}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPrivacyModal(false)}
-                className="text-zinc-400 hover:text-white p-1 rounded-sm"
+                className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white p-1 rounded-sm"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto text-xs text-zinc-300 space-y-3 leading-relaxed">
+            <div className="p-4 overflow-y-auto text-xs text-zinc-700 dark:text-zinc-300 space-y-3 leading-relaxed">
               {profile?.status!=="published"&&<p role="status">{locale==="id"?"Draf kebijakan awal; ketentuan akhir masih perlu dikonfirmasi.":"Starter policy draft; final terms still require confirmation."}</p>}
               {profile?.documents.privacy[locale].sections.map((section,i)=><section key={i} className="space-y-2"><h3 className="font-semibold">{section.heading}</h3><p>{section.text}</p></section>)}
               <Link className="underline" target="_blank" href="/privacy">{locale==="id"?"Buka halaman lengkap":"Open full page"}</Link>
             </div>
-            <div className="p-3 border-t border-zinc-800 flex justify-end">
+            <div className="p-3 border-t border-zinc-300 dark:border-zinc-800 flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowPrivacyModal(false)}

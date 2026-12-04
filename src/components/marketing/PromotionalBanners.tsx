@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { bannerCropStyle } from "@/lib/media/bannerCrop";
 import {
   ChevronLeft,
   ChevronRight,
@@ -17,7 +18,6 @@ import {
 import {
   PromoSlide,
   CANONICAL_PROMO_SLIDES,
-  mapBannerToPromoSlide,
   areSlidesEqual,
 } from "@/lib/data/promotionalBannersData";
 
@@ -39,7 +39,7 @@ export function PromotionalBanners() {
         const cached = localStorage.getItem("tethera_promotional_banners");
         if (cached) {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             setSlides((prev) => (areSlidesEqual(prev, parsed) ? prev : parsed));
           }
         }
@@ -49,11 +49,12 @@ export function PromotionalBanners() {
     }
 
     // 2. Fetch fresh dynamic banners from API
-    fetch("/api/admin/banners")
+    fetch("/api/storefront/banners")
       .then((res) => res.json())
       .then((data) => {
-        if (data.success && Array.isArray(data.banners) && data.banners.length > 0) {
-          const mapped: PromoSlide[] = data.banners.map(mapBannerToPromoSlide);
+        if (data.success && Array.isArray(data.slides)) {
+          const mapped: PromoSlide[] = data.slides;
+          setCurrentSlide(index => index < mapped.length ? index : 0);
           setSlides((prev) => {
             if (areSlidesEqual(prev, mapped)) {
               return prev; // Identical: keep reference, zero re-render, zero flicker
@@ -108,7 +109,9 @@ export function PromotionalBanners() {
     setTouchStartX(null);
   };
 
-  const isImageSlide = slides[currentSlide]?.type === "image";
+  if (!slides.length) return null;
+  const activeSlide = slides[currentSlide];
+  const isImageSlide = activeSlide?.type === "image" && Boolean(activeSlide.imageUrl);
 
   return (
     <section className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16 pb-2 overflow-x-hidden">
@@ -116,7 +119,7 @@ export function PromotionalBanners() {
       {/* MAIN PROMOTIONAL SLIDER (Full Width) */}
       {/* ========================================================================= */}
       <div
-        className="w-full rounded-3xl border border-slate-300 dark:border-white/40 shadow-xs relative overflow-hidden bg-slate-900 flex flex-col justify-between min-h-[680px] sm:min-h-[720px]"
+        className="w-full rounded-3xl border border-slate-300 dark:border-white/40 shadow-xs relative overflow-hidden bg-[var(--surface)] flex flex-col justify-between min-h-[680px] sm:min-h-[720px]"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
@@ -130,25 +133,24 @@ export function PromotionalBanners() {
               key={slide.id}
               className="min-w-full w-full shrink-0 h-full flex flex-col justify-between"
             >
-              {slide.type === "image" ? (
+              {slide.type === "image" && slide.imageUrl ? (
                 /* ------------------------------------------------------------- */
                 /* SUPPLIER & PARTNER PICTURE BANNER */
                 /* ------------------------------------------------------------- */
                 <div className="relative w-full h-full min-h-[680px] sm:min-h-[720px] overflow-hidden group">
                   <Link
                     href={slide.ctaLink}
-                    className="relative w-full h-full min-h-[680px] sm:min-h-[720px] flex flex-col justify-between p-6 sm:p-8 md:p-10 block"
+                    className="relative w-full h-full min-h-[680px] sm:min-h-[720px] bg-zinc-900 flex flex-col justify-between p-6 sm:p-8 md:p-10 block"
                   >
                     {/* Supplier Image Asset */}
-                    {slide.imageUrl && (
-                      <Image
-                        src={slide.imageUrl}
-                        alt={slide.title}
-                        fill
-                        sizes="(max-width: 1920px) 100vw, 1920px"
-                        className="object-cover group-hover:scale-105 transition-transform duration-700"
-                      />
-                    )}
+                    <Image
+                      src={slide.imageUrl}
+                      alt={slide.title}
+                      fill
+                      sizes="(max-width: 1920px) 100vw, 1920px"
+                      className={slide.imageCrop ? "object-cover" : "object-cover group-hover:scale-105 transition-transform duration-700"}
+                      style={bannerCropStyle(slide.imageCrop)}
+                    />
 
                     {/* Optional Overlay (hidden if hideOverlay is specified) */}
                     {!slide.hideOverlay && (

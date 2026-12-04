@@ -1,6 +1,7 @@
 import { ComponentItem, getExpandedCatalogItems, MOCK_COMPONENTS, PrebuiltSystem, SERVICE_TIERS } from "../data/mockHardware";
 import type { BuilderSlotKey } from "../store/useBuilderStore";
 import { prebuiltModelName } from "../data/prebuiltNames";
+import { formFactorRank } from "../data/hardwareSpecs";
 
 export type BuilderSlots = Record<BuilderSlotKey, ComponentItem | null>;
 export const BUILDER_SLOTS: BuilderSlotKey[] = ["cpu", "motherboard", "ram", "gpu", "cooler", "storage_primary", "storage_secondary", "storage_tertiary", "case", "psu", "os", "mouse", "keyboard", "headphones", "mousepad", "other_peripherals"];
@@ -10,21 +11,22 @@ export function emptySlots(): BuilderSlots {
 }
 export function effectiveComponent(item: ComponentItem): ComponentItem {
   const sale = item.sale_price ?? item.salePrice;
-  return sale && sale > 0 && sale < item.price ? { ...item, price: sale, originalPrice: item.price } : item;
+  return sale != null && sale >= 0 && sale < item.price ? { ...item, price: sale, originalPrice: item.price } : item;
 }
 export const BUILDER_CATALOG = getExpandedCatalogItems(MOCK_COMPONENTS).map(effectiveComponent);
 export function builderCatalogSlot(slot: BuilderSlotKey): BuilderSlotKey {
   return slot === "storage_secondary" || slot === "storage_tertiary" ? "storage_primary" : slot;
 }
 
-export function resolveBuilderParts(parts: string) {
+export function resolveBuilderParts(parts: string, catalog = BUILDER_CATALOG) {
   const slots = emptySlots(), rejected: string[] = [];
   for (const pair of parts.split(",")) {
     if (!pair) continue;
     const [key, id, extra] = pair.split(":");
     if (!BUILDER_SLOTS.includes(key as BuilderSlotKey) || !id || extra) { rejected.push(pair); continue; }
     // Parent IDs in older share links resolve to that product's first active variation.
-    const item = BUILDER_CATALOG.find(p => p.id === id) || BUILDER_CATALOG.find(p => p.parentProductId === id);
+    const item = catalog.find(p => p.id === id) || catalog.find(p => p.parentProductId === id && p.inStock) ||
+      catalog.find(p => p.parentProductId === id);
     if (!item || item.slot !== builderCatalogSlot(key as BuilderSlotKey)) { rejected.push(pair); continue; }
     slots[key as BuilderSlotKey] = item;
   }
@@ -34,8 +36,7 @@ export function resolveBuilderParts(parts: string) {
 export function prebuiltBuilderUrl(system: Pick<PrebuiltSystem, "id" | "name"> & { builderParts?: Record<string, string> }): string | null {
   if (!system.builderParts) return null;
   const parts = Object.entries(system.builderParts).map(([key, id]) => `${key}:${id}`).join(",");
-  const resolved = resolveBuilderParts(parts);
-  if (resolved.rejected.length || REQUIRED_SLOTS.some(key => !resolved.slots[key])) return null;
+  if (REQUIRED_SLOTS.some(key => !system.builderParts?.[key])) return null;
   const params = new URLSearchParams({ parts, name: prebuiltModelName(system.name), source: system.id, service: SERVICE_TIERS[0].id });
   return `/builder?${params}`;
 }
@@ -55,9 +56,8 @@ export function replacementIssues(slot: BuilderSlotKey, candidate: ComponentItem
   if (relevant("cooler", "case") && parts.cooler?.specs.radiatorSizeMm && parts.case?.specs.radiatorSizeMm !== undefined && parts.cooler.specs.radiatorSizeMm > parts.case.specs.radiatorSizeMm)
     issues.push(`This case does not support the selected ${parts.cooler.specs.radiatorSizeMm} mm radiator.`);
   const boardForm = parts.motherboard?.specs.formFactor, caseForm = parts.case?.specs.formFactor;
-  const sizes: Record<string, number> = { miniitx: 1, microatx: 2, matx: 2, atx: 3, eatx: 4 };
-  const size = (form: string) => sizes[form.toLowerCase().replace(/[^a-z]/g, "")];
-  if (relevant("motherboard", "case") && boardForm && caseForm && size(boardForm) && size(caseForm) && size(boardForm) > size(caseForm))
+  const caseSize = formFactorRank(caseForm);
+  if (relevant("motherboard", "case") && caseSize && formFactorRank(boardForm) > caseSize)
     issues.push(`The ${boardForm} motherboard is larger than this ${caseForm} case supports.`);
   return issues;
 }

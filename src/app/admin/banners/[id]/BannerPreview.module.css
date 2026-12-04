@@ -1,0 +1,71 @@
+.frame {
+  container-type: inline-size;
+  min-width: 0;
+}
+.slide {
+  --banner-text: #122030;
+  --banner-muted: #44566a;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-start;
+  min-height: clamp(20rem, 32cqw, 26rem);
+  padding: clamp(1.25rem, 4cqw, 4rem);
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: .875rem;
+  color: var(--banner-text);
+  background: linear-gradient(108deg, #f7fafc 25%, #e5f0f8);
+}
+:global(html.dark [data-admin-theme]) .slide {
+  --banner-text: #f5f8fb;
+  --banner-muted: #c0cad7;
+  border-color: #303a46;
+  background: linear-gradient(108deg, #131922 25%, #182b3a);
+}
+:global(html:not(.dark) [data-admin-theme]) .slide {
+  --banner-text: #122030;
+  --banner-muted: #44566a;
+  border-color: #cbd5e1;
+  background: linear-gradient(108deg, #f7fafc 25%, #e5f0f8);
+}
+.slide[data-with-image="true"] {
+  --banner-text: #fff;
+  --banner-muted: #e4ebf2;
+  background: #111821;
+  border-color: #303a46;
+}
+.artwork, .slide[data-with-image="true"][data-image-only="false"]::after {
+  position: absolute;
+  inset: 0;
+}
+.artwork {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.slide[data-image-only="true"] .artwork { object-fit: contain; }
+.slide[data-with-image="true"][data-image-only="false"]::after {
+  content: "";
+  background: linear-gradient(0deg, rgb(8 14 21 / 95%), rgb(8 14 21 / 66%) 64%, rgb(8 14 21 / 25%));
+  pointer-events: none;
+}
+.copy {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: start;
+  gap: .8rem;
+  max-width: 42rem;
+  overflow-wrap: anywhere;
+}
+.slide[data-with-image="true"] { align-items: flex-end; }
+.label { color: var(--banner-muted); font-size: .85rem; font-weight: 600; }
+.title { font-size: clamp(1.65rem, 4.3cqw, 3.45rem); line-height: 1.1; font-weight: 750; letter-spacing: -.035em; }
+.description { color: var(--banner-muted); max-width: 52ch; line-height: 1.55; }
+.highlight { font-weight: 600; }
+.perk, .links, .cta { display: flex; align-items: center; gap: .55rem; }
+.perk { color: var(--banner-muted); font-size: .875rem; }
+.perk svg { flex-shrink: 0; color: #37baf2; }
+.links { margin-top: .45rem; flex-wrap: wrap; gap: 1rem; font-size: .85rem; }
+.cta { font-weight: 700; }

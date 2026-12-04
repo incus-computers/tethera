@@ -2,9 +2,17 @@ import { randomBytes } from "crypto";
 import { NextRequest } from "next/server";
 import { authHandler } from "@/lib/auth/handlers";
 import { DEMO_PASSWORD, demoAuth } from "@/lib/auth/demo";
+
+export function staffRequest(url: string, init?: ConstructorParameters<typeof NextRequest>[1]) {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("origin")) headers.set("origin", new URL(url).origin);
+  return new NextRequest(url, { ...init, headers });
+}
+
 export async function loginCookie(roleOrEmail="SUPER_ADMIN") {
  const admin=["SUPER_ADMIN","CATALOG_MANAGER","FULFILLMENT_OPERATOR","SUPPORT_AGENT"].includes(roleOrEmail);
- const response=await authHandler(admin?"admin-login":"login")(new NextRequest("http://localhost:3000/api/"+(admin?"admin/auth":"auth/login"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({identifier:admin?roleOrEmail.toLowerCase()+"@demo.example":roleOrEmail,password:DEMO_PASSWORD})}));
+ const origin = "http://localhost:3000";
+ const response=await authHandler(admin?"admin-login":"login")(new NextRequest(origin+"/api/"+(admin?"admin/auth":"auth/login"),{method:"POST",headers:{"Content-Type":"application/json",...(admin?{origin}:{})},body:JSON.stringify({identifier:admin?roleOrEmail.toLowerCase()+"@demo.example":roleOrEmail,password:DEMO_PASSWORD})}));
  if(response.status!==200)throw new Error("Fixture sign-in failed: "+await response.text());
  return response.cookies.getAll().map(c=>c.name+"="+c.value).join("; ");
 }

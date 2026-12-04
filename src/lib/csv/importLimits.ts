@@ -1,0 +1,1 @@
+export const MAX_CSV_IMPORT_REQUEST_BYTES = 6 * 1024 * 1024;

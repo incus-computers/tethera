@@ -64,6 +64,8 @@ describe("trusted checkout and durable request contract",()=>{
     const results=await Promise.all(Array.from({length:8},()=>submit(body,key)));
     expect(results.every(r=>r.response.status===200)).toBe(true);
     expect(new Set(results.map(r=>r.data.orderId)).size).toBe(1);
+    expect(results[0].data.orderNumber).toMatch(/^INC[0-9]{4}[0-9]{4,}$/);
+    expect(new Set(results.map(r=>r.data.orderNumber)).size).toBe(1);
     expect(await db.orders.count()).toBe(before+1);
     expect((await db.inventory.getByProductAndStore(product.id))!.stock_reserved).toBe(inv!.stock_reserved+1);
     expect((await db.orders.getOrderWithItems(results[0].data.orderId)).items).toHaveLength(1);
@@ -151,13 +153,29 @@ describe("trusted checkout and durable request contract",()=>{
     expect(saved.filter(item=>item.product_id===parts.storage_primary.id)).toHaveLength(count);
   });
   it("recalculates shipping using trusted package and saved destination data",async()=>{
-    const spy=vi.spyOn(biteship,"getRates").mockResolvedValue([{courierId:"jne",serviceCode:"reg",price:15000,isAvailable:true,serviceName:"Regular"} as any]);
+    const spy=vi.spyOn(biteship,"getRates").mockResolvedValue([{courierId:"jne",serviceCode:"reg",price:15000,insuranceFee:550,insuranceValue:1001,isAvailable:true,serviceName:"Regular"} as any]);
     const payload={...body,fulfillmentType:"delivery",shippingAddress:{street:"Test Street",subdistrict:"Test Area",city:"Jakarta",province:"DKI Jakarta",postalCode:"10730"},selectedRate:{courierId:"jne",serviceCode:"reg",price:1},shippingFee:1,expectedTotal:16001};
-    const result=await submit(payload);expect(result.response.status).toBe(200);expect(result.data.shippingFee).toBe(15000);
+    const quoteResult=await quoted(payload);
+    expect(quoteResult.data).toMatchObject({deliveryFee:14450,insuranceFee:550,shippingFee:15000,total:16001});
+    expect((await submit({...payload,expectedInsuranceFee:549})).response.status).toBe(409);
+    const result=await submit({...payload,expectedInsuranceFee:550});
+    expect(result.response.status).toBe(200);
+    expect(result.data).toMatchObject({shippingFee:15000,total:16001,financialSnapshot:{shipping:{insuranceFee:550}}});
     const args=spy.mock.calls[0][0];expect(args.requireLive).toBe(true);expect(args.destination.address).toBe("Test Street");expect(args.items![0].price).toBe(1001);expect(args.items![0].weightGrams).toBe(1500);
     const order=(await db.orders.findById(result.data.orderId))!;expect(order.shipping_address!.postalCode).toBe("10730");
     expect(result.data.tax.dpp+result.data.tax.taxAmount).toBe(result.data.total);
     expect((await quoted({...payload,selectedRate:{courierId:"fake",serviceCode:"fake"}})).response.status).toBe(409);
+  });
+  it("charges the insurance premium once when a free-shipping code waives the delivery fee",async()=>{
+    const promo=await db.promotions.create({id:randomUUID(),code:randomUUID().toUpperCase(),title:"Delivery offer",discount_type:"free_shipping",discount_value:0,is_active:true,usage_count:0});
+    vi.spyOn(biteship,"getRates").mockResolvedValue([{courierId:"jne",serviceCode:"reg",price:15000,insuranceFee:550,insuranceValue:1001,isAvailable:true,serviceName:"Regular"} as any]);
+    const payload={...body,fulfillmentType:"delivery",shippingAddress:{street:"Test Street",subdistrict:"Test Area",city:"Jakarta",province:"DKI Jakarta",postalCode:"10730"},selectedRate:{courierId:"jne",serviceCode:"reg"},promoCode:promo.code,expectedTotal:1551,expectedInsuranceFee:550};
+    const result=await submit(payload);
+    expect(result.response.status).toBe(200);
+    expect(result.data).toMatchObject({shippingFee:15000, discountAmount:14450,total:1551,financialSnapshot:{shipping:{insuranceFee:550,gross:550}}});
+    const collection=await quoted();
+    expect(collection.data).toMatchObject({insuranceFee:0,deliveryFee:0,total:1001});
+    expect(collection.data.financialSnapshot.shipping).not.toHaveProperty("insuranceFee");
   });
   it("never synthesizes a live checkout shipping quote when configuration is missing",async()=>{
     process.env.APP_ENV="live";

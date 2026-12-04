@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import { ProductVariation } from "../../lib/db/types";
 import { formatRupiah } from "../../lib/utils/currency";
+import { MAX_CATALOG_IDR, MAX_QUANTITY, rupiah, wholeNumber } from "@/lib/admin/input";
+import { checkSalePrice } from "@/lib/admin/productInput";
 import { Plus, Trash2, Edit2, Check, X, Layers, AlertCircle, Tag, Image as ImageIcon } from "lucide-react";
 
 interface ProductVariationsManagerProps {
@@ -10,6 +12,7 @@ interface ProductVariationsManagerProps {
   variations: ProductVariation[];
   onChange: (variations: ProductVariation[]) => void;
   parentImages?: string[];
+  inventoryManagedSeparately?: boolean;
 }
 
 export function ProductVariationsManager({
@@ -17,6 +20,7 @@ export function ProductVariationsManager({
   variations = [],
   onChange,
   parentImages = [],
+  inventoryManagedSeparately = false,
 }: ProductVariationsManagerProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editVarId, setEditVarId] = useState<string | null>(null);
@@ -24,9 +28,12 @@ export function ProductVariationsManager({
   // Form states
   const [formName, setFormName] = useState("");
   const [formSku, setFormSku] = useState("");
-  const [formPrice, setFormPrice] = useState<number>(0);
+  const [formBarcode, setFormBarcode] = useState("");
+  const [formRevision, setFormRevision] = useState("");
+  const [formActive, setFormActive] = useState(true);
+  const [formPrice, setFormPrice] = useState<number | "">("");
   const [formSalePrice, setFormSalePrice] = useState<number | null>(null);
-  const [formStock, setFormStock] = useState<number>(10);
+  const [formStock, setFormStock] = useState<number>(inventoryManagedSeparately ? 0 : 10);
   const [formAttributes, setFormAttributes] = useState<{ key: string; value: string }[]>([
     { key: "Colour", value: "" },
   ]);
@@ -37,9 +44,12 @@ export function ProductVariationsManager({
     setEditVarId(null);
     setFormName("");
     setFormSku("");
-    setFormPrice(0);
+    setFormBarcode("");
+    setFormRevision("");
+    setFormActive(true);
+    setFormPrice("");
     setFormSalePrice(null);
-    setFormStock(10);
+    setFormStock(inventoryManagedSeparately ? 0 : 10);
     setFormAttributes([{ key: "Colour", value: "" }]);
     setFormImage(null);
     setFormError(null);
@@ -55,8 +65,11 @@ export function ProductVariationsManager({
     setEditVarId(v.id);
     setFormName(v.name);
     setFormSku(v.sku || "");
-    setFormPrice(v.price);
-    setFormSalePrice(v.salePrice ?? null);
+    setFormBarcode(v.barcode || "");
+    setFormRevision(v.revision || "");
+    setFormActive(v.isActive !== false);
+    setFormPrice(v.originalPrice ?? v.price);
+    setFormSalePrice(v.salePrice ?? (v.originalPrice ? v.price : null));
     setFormStock(v.stockCount);
     setFormImage(v.image || null);
 
@@ -70,7 +83,7 @@ export function ProductVariationsManager({
   };
 
   const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to remove this product variation?")) {
+    if (confirm("Retire this variation when you save the product? Its stock must be zero.")) {
       const updated = variations.filter((v) => v.id !== id);
       onChange(updated);
       if (editVarId === id) resetForm();
@@ -110,8 +123,26 @@ export function ProductVariationsManager({
       setFormError("Variation name is required.");
       return;
     }
-    if (formPrice <= 0) {
-      setFormError("Price must be greater than 0.");
+    const sku = formSku.trim();
+    const barcode = formBarcode.trim();
+    const revision = formRevision.trim();
+    if (!sku || variations.some(v => v.id !== editVarId && v.sku?.toUpperCase() === sku.toUpperCase())) {
+      setFormError("Enter a unique SKU for this variation.");
+      return;
+    }
+    if (barcode && !/^(?:\d{8}|\d{12,13})$/.test(barcode)) {
+      setFormError("Enter an 8-, 12-, or 13-digit product barcode.");
+      return;
+    }
+    const details = { sku, barcode: barcode || null, revision: revision || null, isActive: formActive };
+    let price: number;
+    try {
+      price = rupiah(formPrice, "Variation price");
+      if (formSalePrice !== null) rupiah(formSalePrice, "Variation sale price");
+      checkSalePrice(price, formSalePrice, "Variation sale price");
+      wholeNumber(formStock, "Variation stock", MAX_QUANTITY);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Check the variation price and stock.");
       return;
     }
 
@@ -137,9 +168,10 @@ export function ProductVariationsManager({
           return {
             ...v,
             name: trimmedName,
-            sku: formSku.trim() || undefined,
-            price: Number(formPrice),
-            salePrice: formSalePrice && formSalePrice > 0 ? Number(formSalePrice) : undefined,
+            ...details,
+            price,
+            originalPrice: undefined,
+            salePrice: formSalePrice ?? undefined,
             stockCount: Number(formStock),
             attributes: attributesObj,
             image: formImage || undefined,
@@ -150,14 +182,14 @@ export function ProductVariationsManager({
       onChange(updated);
     } else {
       // Create new
-      const newId = `${productId}-var-${Date.now()}`;
+      const newId = crypto.randomUUID();
       const newVar: ProductVariation = {
         id: newId,
         productId,
         name: trimmedName,
-        sku: formSku.trim() || undefined,
-        price: Number(formPrice),
-        salePrice: formSalePrice && formSalePrice > 0 ? Number(formSalePrice) : undefined,
+        ...details,
+        price,
+        salePrice: formSalePrice ?? undefined,
         stockCount: Number(formStock),
         attributes: attributesObj,
         image: formImage || undefined,
@@ -180,7 +212,8 @@ export function ProductVariationsManager({
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Configure multi-dimensional choices like Colour, RAM size, or Capacity with individual pricing and stock.
+            Configure choices like colour, RAM size, or capacity with individual pricing.
+            {inventoryManagedSeparately ? " Manage stock in the Inventory section." : " Set starting stock for each option."}
           </p>
         </div>
 
@@ -240,7 +273,7 @@ export function ProductVariationsManager({
 
             <div>
               <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                Variation SKU (Optional)
+                Variation SKU
               </label>
               <input
                 type="text"
@@ -252,8 +285,25 @@ export function ProductVariationsManager({
             </div>
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="space-y-2 text-zinc-400">
+              <span>Hardware revision</span>
+              <input className="block w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0A0B0E] px-4 text-white"
+                value={formRevision} maxLength={80} onChange={event => setFormRevision(event.target.value)} />
+            </label>
+            <label className="space-y-2 text-zinc-400">
+              <span>EAN / UPC barcode</span>
+              <input className="block w-full min-h-[44px] rounded-xl border border-white/10 bg-[#0A0B0E] px-4 text-white"
+                value={formBarcode} inputMode="numeric" maxLength={13} onChange={event => setFormBarcode(event.target.value)} />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-zinc-300">
+            <input type="checkbox" checked={formActive} onChange={event => setFormActive(event.target.checked)} />
+            Available in the storefront
+          </label>
+
           {/* Pricing & Stock */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+          <div className={`grid grid-cols-1 gap-6 ${inventoryManagedSeparately ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
             <div>
               <label className="block text-xs font-semibold text-zinc-400 mb-2">
                 Retail Price (IDR)
@@ -262,8 +312,10 @@ export function ProductVariationsManager({
                 type="number"
                 min="0"
                 placeholder="e.g. 1490000"
-                value={formPrice || ""}
-                onChange={(e) => setFormPrice(Number(e.target.value))}
+                value={formPrice}
+                max={MAX_CATALOG_IDR}
+                step={1}
+                onChange={(e) => setFormPrice(e.target.value === "" ? "" : Number(e.target.value))}
                 className="w-full bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-zinc-100 min-h-[44px] focus:outline-none focus:border-zinc-400 transition-colors"
               />
             </div>
@@ -276,24 +328,28 @@ export function ProductVariationsManager({
                 type="number"
                 min="0"
                 placeholder="Leave blank if not on sale"
+                max={MAX_CATALOG_IDR}
+                step={1}
                 value={formSalePrice ?? ""}
                 onChange={(e) => setFormSalePrice(e.target.value ? Number(e.target.value) : null)}
                 className="w-full bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-zinc-100 min-h-[44px] focus:outline-none focus:border-zinc-400 transition-colors"
               />
             </div>
 
-            <div>
+            {!inventoryManagedSeparately && <div>
               <label className="block text-xs font-semibold text-zinc-400 mb-2">
                 Inventory Stock (Units)
               </label>
               <input
                 type="number"
                 min="0"
+                max={MAX_QUANTITY}
+                step={1}
                 value={formStock}
                 onChange={(e) => setFormStock(Number(e.target.value))}
                 className="w-full bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-zinc-100 min-h-[44px] focus:outline-none focus:border-zinc-400 transition-colors"
               />
-            </div>
+            </div>}
           </div>
 
           {/* Dynamic Attributes (Colour, Capacity, Speed, etc.) */}
@@ -475,7 +531,7 @@ export function ProductVariationsManager({
                 <th className="py-3 px-4">Variation Name</th>
                 <th className="py-3 px-4">Attributes</th>
                 <th className="py-3 px-4">Price</th>
-                <th className="py-3 px-4">Stock</th>
+                {!inventoryManagedSeparately && <th className="py-3 px-4">Stock</th>}
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -501,6 +557,8 @@ export function ProductVariationsManager({
                       <div>
                         <div className="text-zinc-100 font-semibold">{v.name}</div>
                         {v.sku && <div className="text-xs text-zinc-500 mt-0.5">{v.sku}</div>}
+                        {v.revision && <div className="text-xs text-zinc-400 mt-0.5">{v.revision}</div>}
+                        {v.isActive === false && <div className="text-xs text-zinc-400 mt-0.5">Retired</div>}
                       </div>
                     </div>
                   </td>
@@ -515,13 +573,13 @@ export function ProductVariationsManager({
                   </td>
                   <td className="py-3 px-4">
                     <div className="font-semibold text-zinc-100">{formatRupiah(v.price)}</div>
-                    {v.salePrice && v.salePrice < v.price && (
+                    {v.salePrice != null && v.salePrice < v.price && (
                       <div className="text-xs text-zinc-400 mt-0.5">
                         Sale: {formatRupiah(v.salePrice)}
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  {!inventoryManagedSeparately && <td className="px-4 py-3">
                     <span
                       className={`font-medium ${
                         v.stockCount > 0 ? "text-zinc-200" : "text-rose-400"
@@ -529,7 +587,7 @@ export function ProductVariationsManager({
                     >
                       {v.stockCount} {v.stockCount === 1 ? "unit" : "units"}
                     </span>
-                  </td>
+                  </td>}
                   <td className="px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
                       <button
@@ -541,15 +599,15 @@ export function ProductVariationsManager({
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
+                      {v.isActive !== false && <button
                         type="button"
                         onClick={() => handleDelete(v.id)}
                         className="min-h-[44px] min-w-[44px] p-2 text-zinc-400 hover:text-rose-400 rounded-xl hover:bg-white/10 transition-colors flex items-center justify-center"
-                        title="Delete variation"
-                        aria-label={`Delete ${v.name}`}
+                        title="Retire variation"
+                        aria-label={`Retire ${v.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>

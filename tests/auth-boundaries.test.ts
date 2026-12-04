@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { authHandler } from "@/lib/auth/handlers";
 import { demoAuth, DEMO_PASSWORD } from "@/lib/auth/demo";
@@ -9,7 +9,9 @@ import { generateGuestTrackingToken, verifyGuestTrackingToken } from "@/lib/util
 import { getServerSupabase } from "@/lib/db/client";
 import { BiteshipService } from "@/lib/shipping/biteship";
 import { sendInvoiceEmail } from "@/lib/notifications/email";
-import { loginCookie } from "./support/session";
+import { loginCookie, staffRequest } from "./support/session";
+import { DELETE as adminLogout, POST as adminLogin } from "@/app/api/admin/auth/route";
+import { checkOrigin } from "@/lib/auth/session";
 import { GET as checkoutSession } from "@/app/api/checkout/session/route";
 import { GET as accountOrders } from "@/app/api/account/orders/route";
 import { PUT as homepagePUT } from "@/app/api/admin/homepage-modules/route";
@@ -18,10 +20,13 @@ import { db } from "@/lib/db";
 import { BaseRepository } from "@/lib/db/repositories/base.repository";
 
 function req(path:string,method="GET",body?:unknown,cookie="",headers:Record<string,string>={}) {
- return new NextRequest("http://localhost:3000/api/"+path,{method,headers:{...(body!==undefined?{"Content-Type":"application/json"}:{}),...(cookie?{cookie}:{}),...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+ const url = "http://localhost:3000/api/" + path;
+ const init = {method,headers:{...(body!==undefined?{"Content-Type":"application/json"}:{}),...(cookie?{cookie}:{}),...headers},...(body!==undefined?{body:JSON.stringify(body)}:{})};
+ return path.startsWith("admin/") && method !== "GET" ? staffRequest(url, init) : new NextRequest(url, init);
 }
 const echo=withAccess(async(request)=>NextResponse.json({query:Object.fromEntries(request.nextUrl.searchParams),body:request.method==="GET"?null:await request.json()}));
 beforeEach(()=>{process.env.APP_ENV="demo";demoAuth().limits.clear();demoAuth().sessions.clear();});
+afterEach(() => vi.unstubAllEnvs());
 describe("verified authentication boundaries",()=>{
  it("shares demo table state across route repository instances",async()=>{
   const first=new BaseRepository<{id:string;value:number}>("auth-fixture-shared");
@@ -105,6 +110,58 @@ describe("verified authentication boundaries",()=>{
  it("rejects cross-origin cookie writes including login",async()=>{
   const response=await authHandler("login")(req("auth/login","POST",{identifier:"alex.gamer@example.com",password:DEMO_PASSWORD},"",{origin:"https://evil.invalid"}));
   expect(response.status).toBe(403);
+ });
+ it("requires a matching origin on staff writes even for a signed-in administrator", async () => {
+  const cookie = await loginCookie();
+  const app = "http://localhost:3000";
+  const handler = vi.fn(async () => NextResponse.json({ success: true }));
+  const guarded = withAccess(handler);
+  const update = (headers: Record<string, string>) => guarded(new NextRequest(app + "/api/admin/products", {
+   method: "PUT", headers: { cookie, ...headers }, body: "{}",
+  }));
+  const rejected: Record<string, string>[] = [
+   {},
+   { "sec-fetch-site": "same-origin" },
+   { origin: "null" },
+   { origin: "http://localhost:3001" },
+   { origin: app, "sec-fetch-site": "same-site" },
+   { origin: app, "sec-fetch-site": "cross-site" },
+  ];
+  for (const headers of rejected) {
+   expect((await update(headers)).status).toBe(403);
+  }
+  expect(handler).not.toHaveBeenCalled();
+  expect((await update({ origin: app })).status).toBe(200);
+  expect((await update({ origin: app, "sec-fetch-site": "same-origin" })).status).toBe(200);
+ });
+ it("enforces the same origin for staff login and logout", async () => {
+  const authUrl = "http://localhost:3000/api/admin/auth";
+  const body = JSON.stringify({ email: "super_admin@demo.example", password: DEMO_PASSWORD });
+  expect((await adminLogin(new NextRequest(authUrl, { method: "POST", body }))).status).toBe(403);
+  const cookie = await loginCookie();
+  expect((await adminLogout(new NextRequest(authUrl, { method: "DELETE", headers: { cookie } }))).status).toBe(403);
+  expect((await verifyAdminClearance(new NextRequest(authUrl, { headers: { cookie } }))).authorized).toBe(true);
+  expect((await adminLogout(staffRequest(authUrl, { method: "DELETE", headers: { cookie } }))).status).toBe(200);
+  expect((await verifyAdminClearance(new NextRequest(authUrl, { headers: { cookie } }))).authorized).toBe(false);
+ });
+ it("pins connected staff writes to the public origin when the proxy changes the request URL", () => {
+  vi.stubEnv("APP_ENV", "staging");
+  vi.stubEnv("APP_URL", "https://store.example/");
+  const request = (origin: string) => new NextRequest("http://internal-proxy:3000/api/admin/products", {
+   method: "PUT", headers: { origin, "x-forwarded-host": "untrusted.example", "x-forwarded-proto": "http" },
+  });
+  expect(() => checkOrigin(request("https://store.example"), "staff")).not.toThrow();
+  expect(() => checkOrigin(request("http://internal-proxy:3000"), "staff")).toThrow(expect.objectContaining({ status: 403 }));
+  vi.stubEnv("APP_URL", "");
+  expect(() => checkOrigin(request("https://store.example"), "staff")).toThrow(expect.objectContaining({ status: 503 }));
+  vi.stubEnv("APP_URL", "ftp://store.example");
+  expect(() => checkOrigin(request("https://store.example"), "staff")).toThrow(expect.objectContaining({ status: 503 }));
+ });
+ it("uses the demo browser address when Next normalizes its loopback URL", () => {
+  const request = new NextRequest("http://localhost:3219/api/admin/auth", {
+   method: "POST", headers: { host: "127.0.0.1:3219", origin: "http://127.0.0.1:3219" },
+  });
+  expect(() => checkOrigin(request, "staff")).not.toThrow();
  });
  it("scopes account history by customer ID despite forged email/ID",async()=>{
   const cookie=await loginCookie("alex.gamer@example.com");

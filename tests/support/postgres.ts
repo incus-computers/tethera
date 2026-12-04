@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /** Disposable PostgreSQL WASM engine: never opens network or loads .env files. */
-export async function bootstrapPostgres(options: { legacyBroadGrants?: boolean } = {}) {
+export async function bootstrapPostgres(options: { legacyBroadGrants?: boolean; missingCollectionRoutines?: boolean } = {}) {
   const pg = new PGlite({ extensions: { pg_trgm, "uuid-ossp": uuid_ossp } });
   await pg.exec(`
     create role anon;
@@ -41,6 +41,35 @@ export async function bootstrapPostgres(options: { legacyBroadGrants?: boolean }
       await pg.exec(await readFile(path.join(process.cwd(), "supabase", file), "utf8"));
     }
     await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261109090000_operational_controls.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261119090000_staff_inventory_adjustments.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261119100000_staff_order_transitions.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261119110000_catalog_promotion_validation.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261119120000_transactional_staff_audit.sql"), "utf8"));
+    if (options.missingCollectionRoutines) {
+      await pg.exec(`drop function public.read_collection_page(text,jsonb,integer,integer,text);
+        drop function public.collection_stock(text), public.collection_status(text,text), public.collection_search(text);
+        drop index public.orders_owner_page_idx;`);
+    }
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261119130000_public_order_catalog_projections.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120090000_atomic_staff_catalog_import.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120100000_staff_variant_pricing.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120110000_hardware_catalog.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120120000_order_serial_tracking.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120130000_return_serial_verification.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120140000_return_bench_tests.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120150000_return_decisions.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261120160000_return_receipts_without_stock.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261121090000_supplier_purchases.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261122090000_pickup_ready_notifications.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261123090000_revert_order_advance.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261126090000_bulk_product_actions.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261127090000_incus_order_numbers.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261128090000_homepage_banner_reorder.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261130090000_banner_image_crop.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261201090000_delete_empty_product_categories.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261201100000_catalog_import_rollback.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261202090000_admin_product_filters.sql"), "utf8"));
+    await pg.exec(await readFile(path.join(process.cwd(), "supabase/migrations/20261202100000_admin_product_sort.sql"), "utf8"));
     return pg;
   } catch (error) {
     await pg.close();

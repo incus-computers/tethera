@@ -1,11 +1,14 @@
 "use client";
 
 import React from "react";
+import { IncusLogo } from "@/components/navigation/IncusLogo";
 import Link from "next/link";
 import Image from "next/image";
+import { canManagePurchases } from "@/lib/purchasing/types";
 import {
   LayoutDashboard,
   ShoppingBag,
+  ClipboardList,
   Package,
   Sparkles,
   Users,
@@ -19,7 +22,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 
-export type AdminTab = "overview" | "orders" | "products" | "promotions" | "crm" | "analytics";
+export type AdminTab = "overview" | "orders" | "products" | "purchasing" | "promotions" | "crm" | "analytics";
 
 interface AdminSidebarProps {
   activeTab: AdminTab;
@@ -66,8 +69,6 @@ export function AdminSidebar({
           id: "overview" as AdminTab,
           label: "Overview",
           icon: LayoutDashboard,
-          badge: "Live",
-          badgeColor: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
         },
       ],
     },
@@ -87,6 +88,11 @@ export function AdminSidebar({
           icon: Package,
           badge: lowStockCount > 0 ? `${lowStockCount} low` : undefined,
           badgeColor: "bg-amber-500/20 text-amber-400 border-amber-500/30",
+        },
+        {
+          id: "purchasing",
+          label: "Purchasing",
+          icon: ClipboardList,
         },
         {
           id: "promotions" as AdminTab,
@@ -116,42 +122,52 @@ export function AdminSidebar({
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[#12141A] text-slate-100 select-none">
       {/* Brand Header */}
-      <div className="p-5 border-b border-white/10 flex items-center justify-between">
-        <Link href="/admin" className="flex items-center gap-3 group">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#37baf2] to-[#126891] p-0.5 flex items-center justify-center shadow-lg shadow-[#37baf2]/20">
-            <div className="w-full h-full bg-[#0A0B0E] rounded-[10px] flex items-center justify-center">
-              <span className="text-[#37baf2] font-black text-base tracking-tighter">IC</span>
+      <div className="border-b border-white/10 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <Link href="/admin" aria-label="Incus Computers Admin Panel" className="flex min-h-[44px] min-w-0 items-center gap-3">
+            <IncusLogo className="admin-brand-logo h-8 w-auto shrink-0" />
+            <span className="whitespace-nowrap text-sm font-semibold text-slate-300">Admin Panel</span>
+          </Link>
+          <button type="button" onClick={() => setIsMobileOpen(false)}
+            className="lg:hidden flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+            aria-label="Close sidebar menu"><X className="h-5 w-5" /></button>
+        </div>
+      {/* Signed-in user */}
+      <div className="mt-3">
+        <div className="p-2 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg admin-avatar border border-[#37baf2]/40 flex items-center justify-center font-bold text-xs shrink-0">
+              {user?.name ? user.name.charAt(0).toUpperCase() : "A"}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-white truncate leading-tight">
+                {user?.name || "Administrator"}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate flex items-center gap-1">
+                {isSuperAdmin && <ShieldCheck className="w-3 h-3 text-[#37baf2] shrink-0" />}
+                <span>{isSuperAdmin ? "Super Admin" : "Staff"}</span>
+              </div>
             </div>
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-black text-sm tracking-tight text-white group-hover:text-[#37baf2] transition-colors">
-                Incus
-              </span>
-              <span className="text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.2 rounded bg-[#37baf2]/20 text-[#37baf2] border border-[#37baf2]/30">
-                Flux
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 font-medium">Control Center</p>
-          </div>
-        </Link>
 
-        {/* Mobile Close Button */}
-        <button
-          type="button"
-          onClick={() => setIsMobileOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-          aria-label="Close sidebar menu"
-        >
-          <X className="w-5 h-5" />
-        </button>
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Log Out"
+            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+            aria-label="Log Out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
       </div>
 
       {/* Navigation Groups */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6 scrollbar-thin scrollbar-thumb-white/10">
         {navItems.map((group) => {
           const visibleItems = group.items.filter(
-            (item) => !item.superAdminOnly || isSuperAdmin
+            (item) => (!item.superAdminOnly || isSuperAdmin) && (item.id !== "purchasing" || canManagePurchases(user?.role))
           );
           if (visibleItems.length === 0) return null;
 
@@ -240,35 +256,6 @@ export function AdminSidebar({
         </div>
       </div>
 
-      {/* Footer User Profile & Logout */}
-      <div className="p-3 border-t border-white/10 bg-[#0E1015]">
-        <div className="p-2 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#37baf2]/30 to-[#52E394]/20 border border-[#37baf2]/40 flex items-center justify-center font-bold text-xs text-[#37baf2] shrink-0">
-              {user?.name ? user.name.charAt(0).toUpperCase() : "A"}
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-white truncate leading-tight">
-                {user?.name || "Administrator"}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate flex items-center gap-1">
-                {isSuperAdmin && <ShieldCheck className="w-3 h-3 text-[#37baf2] shrink-0" />}
-                <span>{isSuperAdmin ? "Super Admin" : "Staff"}</span>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Log Out"
-            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
-            aria-label="Log Out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
     </div>
   );
 

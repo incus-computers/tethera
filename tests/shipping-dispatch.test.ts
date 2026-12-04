@@ -2,16 +2,16 @@ import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
 import { randomUUID } from "crypto";
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { prepareDispatch,dispatchOrder,shippingOperations,applyShipment } from "@/lib/shipping/dispatch";
+import { prepareDispatch,dispatchOrder,shippingOperations,applyShipment,dispatchPayload,bookPreparedShipment } from "@/lib/shipping/dispatch";
 import { shippingRequest,shipmentEvidence,shippingConfig } from "@/lib/shipping/gateway";
 import { BiteshipService,TETHERA_WAREHOUSE_ORIGIN } from "@/lib/shipping/biteship";
 import { POST as webhook } from "@/app/api/webhooks/biteship/route";
 import { POST as dispatchRoute } from "@/app/api/admin/courier/dispatch/route";
-import { fixtureCookie } from "./support/session";
-let order:any;const options={courierProvider:"jne",serviceCode:"jne-reg",packingConfirmed:true};
+import { fixtureCookie, staffRequest } from "./support/session";
+let order:any;const options={packingConfirmed:true};
 beforeEach(async()=>{
  vi.restoreAllMocks();
- order=(await db.orders.createOrderWithItems({order_number:randomUUID(),customer_id:"fixture",customer_name:"Shipping Fixture",customer_email:"shipping@example.test",customer_phone:"081234567890",fulfillment_type:"delivery",shipping_address:{street:"Fixture Street",subdistrict:"Fixture",city:"Jakarta",province:"DKI Jakarta",postalCode:"10730",country:"Indonesia"},status:"ready_for_dispatch",paid_at:new Date().toISOString(),payment_reference:"FIXTURE-PAID",subtotal:1000,shipping_fee:20000,assembly_fee:0,total:21000},[{product_id:"cpu-1",quantity:1,unit_price:1000,is_custom_build:false}])).order;
+ order=(await db.orders.createOrderWithItems({order_number:randomUUID(),customer_id:"fixture",customer_name:"Shipping Fixture",customer_email:"shipping@example.test",customer_phone:"081234567890",fulfillment_type:"delivery",courier_info:{provider:"biteship",courier_company:"jne",service_code:"jne-reg",service_name:"JNE REG",status:"pending"},shipping_address:{street:"Fixture Street",subdistrict:"Fixture",city:"Jakarta",province:"DKI Jakarta",postalCode:"10730",country:"Indonesia"},status:"ready_for_dispatch",paid_at:new Date().toISOString(),payment_reference:"FIXTURE-PAID",subtotal:1000,shipping_fee:20000,assembly_fee:0,total:21000},[{product_id:"cpu-1",quantity:1,unit_price:1000,is_custom_build:false}])).order;
 });
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();});
 describe("shipping operation and callback protection",()=>{
@@ -35,6 +35,33 @@ describe("shipping operation and callback protection",()=>{
  it("supports dummy booking and repeated dispatch without creating another provider identity",async()=>{
   const first=await dispatchOrder(order.id,options,"staff"),second=await dispatchOrder(order.id,options,"staff");
   expect(second.operation.provider_id).toBe(first.operation.provider_id);expect(first.order.status).toBe("finding_courier");expect(first.operation.evidence.waybill_id).toMatch(/^DEMO-/);
+  expect(first.operation.request.courier_insurance).toBe(1000);
+  expect((await db.fulfillments.findById(first.operation.fulfillment_id))?.package_snapshot).toMatchObject({insurance_confirmed:1000,insurance_status:"confirmed"});
+ });
+ it.each(["jne","jnt","sicepat","anteraja","gojek","grab"])("requests coverage automatically with %s in demo",async courierProvider=>{
+  const payload=await dispatchPayload({...order,courier_info:{...order.courier_info,courier_company:courierProvider,service_code:"fixture-service"}},{courier_insurance:1});
+  expect(payload).toMatchObject({courier_company:courierProvider,courier_type:"fixture-service",courier_insurance:1000});
+ });
+ it("rejects a substitute courier or service and blocks booking without a saved checkout selection",async()=>{
+  for(const override of [{courierProvider:"jnt",serviceCode:"jnt-ez"},{courierProvider:"jne",serviceCode:"jne-yes"}]){
+   await expect(dispatchOrder(order.id,{...options,...override},"staff")).rejects.toThrow(/selected at checkout/i);
+  }
+  await db.orders.update(order.id,{courier_info:null});
+  await expect(dispatchOrder(order.id,{...options,courierProvider:"jne",serviceCode:"jne-reg"},"staff")).rejects.toThrow(/saved checkout courier/i);
+  expect(await shippingOperations.findMany({order_id:order.id})).toEqual([]);
+ });
+ it("blocks creation with zero value or mismatched insurance, and flags incomplete provider coverage",async()=>{
+  const prepared=await prepareDispatch(order.id,options,"staff"),op=prepared.operation;
+  for(const courier_insurance of [undefined,0,999]){
+   await expect(bookPreparedShipment({...op,request:{...op.request,courier_insurance}})).rejects.toThrow(/full-value insurance/i);
+  }
+  const evidence={provider_id:"demo-underinsured",reference_id:op.reference_id,status:"allocated",insured_value:500};
+  const result=await applyShipment(op,evidence);
+  expect(result.operation.state).toBe("review");
+  expect((await db.fulfillments.findById(op.fulfillment_id))?.package_snapshot).toMatchObject({insurance_requested:1000,insurance_confirmed:500,insurance_status:"review"});
+  const response=await dispatchRoute(staffRequest("http://localhost/api/admin/courier/dispatch",{method:"POST",headers:{cookie:fixtureCookie("FULFILLMENT_OPERATOR")},body:JSON.stringify({orderId:order.id,action:"reconcile"})}));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({insuranceReview:true,message:expect.stringMatching(/hold the parcel/i)});
  });
  it("keeps the agreed customer total unchanged on courier cost changes and cancellation",async()=>{
   const initial=await dispatchOrder(order.id,options,"staff"),op=initial.operation;
@@ -60,12 +87,12 @@ describe("shipping operation and callback protection",()=>{
  it("rolls booking-state writes back if fulfillment persistence fails",async()=>{
   const initial=await prepareDispatch(order.id,options,"staff"),op=initial.operation;
   vi.spyOn(db.fulfillments,"update").mockRejectedValueOnce(new Error("Injected DB failure"));
-  const evidence={provider_id:"demo-provider",reference_id:op.reference_id,status:"allocated",carrier_cost:25000};
+  const evidence={provider_id:"demo-provider",reference_id:op.reference_id,status:"allocated",carrier_cost:25000,insured_value:1000};
   await expect(applyShipment(op,evidence)).rejects.toThrow();expect((await shippingOperations.findById(op.id))!.provider_id).toBeUndefined();
   expect((await applyShipment(op,evidence)).operation.state).toBe("booked");
  });
  it("blocks staff without dispatch permission from shipping simulations",async()=>{
-  const response=await dispatchRoute(new NextRequest("http://localhost/api/admin/courier/dispatch",{method:"POST",headers:{cookie:fixtureCookie("SUPPORT_AGENT")},body:JSON.stringify({orderId:order.id,action:"simulate_arrival"})}));
+  const response=await dispatchRoute(staffRequest("http://localhost/api/admin/courier/dispatch",{method:"POST",headers:{cookie:fixtureCookie("SUPPORT_AGENT")},body:JSON.stringify({orderId:order.id,action:"simulate_arrival"})}));
   expect(response.status).toBe(403);
  });
 });
@@ -96,19 +123,39 @@ describe("offline Biteship provider failures",()=>{
   await db.orders.update(order.id,{courier_info:{courier_company:"jne",service_code:"jne-reg",quote_origin:TETHERA_WAREHOUSE_ORIGIN,quote_items:[{id:"fixture",name:"Fixture",price:1000,quantity:2,weightGrams:600,dimensionsCm:{length:40,width:30,height:20}}]} as any});
   const result=await prepareDispatch(order.id,options,"staff");expect(result.operation.request.items[0]).toMatchObject({weight:600,length:40,width:30,height:20,quantity:2});expect(result.operation.request.destination_postal_code).toBe(10730);
  });
+ it("requires a positive, full-value saved quote for real dispatch",async()=>{
+  live();
+  const fullOrder={...order,subtotal:2000};
+  const quote_items=[{id:"fixture",name:"Fixture",price:1000,quantity:2,weightGrams:600,dimensionsCm:{length:40,width:30,height:20}}];
+  const courier={courier_company:"jne",service_code:"jne-reg",quote_origin:TETHERA_WAREHOUSE_ORIGIN,quote_items};
+  for(const quote_insurance of [undefined,{value:0,fee:0},{value:1000,fee:5},{value:2000}]){
+   await expect(dispatchPayload({...fullOrder,courier_info:{...courier,quote_insurance}},options)).rejects.toThrow(/cover the full value/i);
+  }
+  await expect(dispatchPayload({...fullOrder,courier_info:{...courier,quote_items:[{...quote_items[0],price:0}]}},options)).rejects.toThrow(/positive goods value/i);
+  const insuredOrder={...fullOrder,courier_info:{...courier,quote_insurance:{value:2000,fee:10}}};
+  await expect(dispatchPayload({...insuredOrder,subtotal:3000},options)).rejects.toThrow(/cover the full value/i);
+  await expect(dispatchPayload(insuredOrder,options)).resolves.toMatchObject({courier_insurance:2000});
+ });
  it("requires explicit matching key/environment and blocks accidental production shipping",()=>{
   live();vi.stubEnv("APP_ENV","production");expect(()=>shippingConfig()).toThrow(/Production/);
  });
  it("does not send a second booking after a lost provider response",async()=>{
   const quoted={...order,courier_info:{quote_insurance:{value:1000,fee:5},courier_company:"jne",service_code:"jne-reg",quote_origin:TETHERA_WAREHOUSE_ORIGIN,quote_items:[{id:"fixture",name:"Fixture",price:1000,quantity:1,weightGrams:600,dimensionsCm:{length:40,width:30,height:20}}]}};
   vi.spyOn(db.orders,"findById").mockResolvedValue(quoted);live();vi.stubEnv("BITESHIP_ORIGIN_CONFIRMED","true");vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://shipping-fixture.supabase.invalid");vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY","fixture-service");
-  let claims=0,bookings=0;
-  vi.stubGlobal("fetch",vi.fn(async(input:unknown)=>{
+  let claims=0;const bookings:any[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(input:unknown,init?:RequestInit)=>{
    const url=String(input);
-   if(url.includes("/rpc/prepare_shipping_dispatch"))return new Response(JSON.stringify({success:true,may_create:++claims===1,operation:{id:"operation",order_id:order.id,environment:"test",reference_id:"SHIP-operation",request:{reference_id:"SHIP-operation"},state:"creating"}}),{status:200});
-   if(url==="https://api.biteship.com/v1/orders"){bookings++;throw new Error("Injected lost response");}throw new Error("Unexpected fixture URL");
+   if(url.includes("/rpc/prepare_shipping_dispatch")){
+    const payload=JSON.parse(String(init?.body)).p_request;
+    return new Response(JSON.stringify({success:true,may_create:++claims===1,operation:{id:"operation",order_id:order.id,environment:"test",reference_id:"SHIP-operation",request:{...payload,reference_id:"SHIP-operation"},state:"creating"}}),{status:200});
+   }
+   if(url==="https://api.biteship.com/v1/orders"){
+    bookings.push(JSON.parse(String(init?.body)));
+    throw new Error("Injected lost response");
+   }throw new Error("Unexpected fixture URL");
   }));
-  await expect(dispatchOrder(order.id,options,"staff")).rejects.toThrow(/unknown/);await expect(dispatchOrder(order.id,options,"staff")).rejects.toThrow(/unknown/);expect(bookings).toBe(1);
+  await expect(dispatchOrder(order.id,options,"staff")).rejects.toThrow(/unknown/);await expect(dispatchOrder(order.id,options,"staff")).rejects.toThrow(/unknown/);
+  expect(bookings).toEqual([expect.objectContaining({courier_insurance:1000})]);
  });
  it("retrieves provider status rather than trusting a callback's delivered or price claim",async()=>{
   live();vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://shipping-fixture.supabase.invalid");vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY","fixture-service");vi.stubEnv("BITESHIP_WEBHOOK_SECRET","fixture-webhook-secret-32-characters-long");

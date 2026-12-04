@@ -18,6 +18,7 @@ export type AdminPermission =
   // Inventory
   | "inventory:read"
   | "inventory:adjust"
+  | "purchasing:manage"
   // Promotions
   | "promotions:read"
   | "promotions:write"
@@ -28,6 +29,7 @@ export type AdminPermission =
   // Refunds & RMA
   | "refunds:read"
   | "refunds:write"
+  | "returns:inspect"
   // Administration & Audit
   | "admin_users:manage"
   | "audit_logs:read"
@@ -49,6 +51,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "orders:dispatch",
     "inventory:read",
     "inventory:adjust",
+    "purchasing:manage",
     "promotions:read",
     "promotions:write",
     "customers:read",
@@ -56,6 +59,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "customers:export",
     "refunds:read",
     "refunds:write",
+    "returns:inspect",
     "admin_users:manage",
     "audit_logs:read",
   ],
@@ -67,6 +71,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "promotions:write",
     "inventory:read",
     "inventory:adjust",
+    "purchasing:manage",
     "orders:read",
     "audit_logs:read",
   ],
@@ -79,6 +84,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "inventory:adjust",
     "products:read",
     "refunds:read",
+    "returns:inspect",
     "audit_logs:read",
   ],
   SUPPORT_AGENT: [

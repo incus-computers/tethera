@@ -1,4 +1,5 @@
 import { DynamicBannerSlide } from "../db/types";
+import { bannerCropsEqual, readBannerCrop, type BannerCrop } from "@/lib/media/bannerCrop";
 
 export interface PromoSlide {
   id: string;
@@ -6,6 +7,7 @@ export interface PromoSlide {
   title: string;
   ctaLink: string;
   imageUrl?: string;
+  imageCrop?: BannerCrop;
   hideOverlay?: boolean;
   badge?: string;
   badgeType?: "hot" | "flagship" | "event" | "bundle" | "partner";
@@ -17,6 +19,11 @@ export interface PromoSlide {
   secondaryCtaText?: string;
   secondaryCtaLink?: string;
   bgGradient?: string;
+}
+
+export function compareBannerOrder(a: DynamicBannerSlide, b: DynamicBannerSlide) {
+  return (a.display_order ?? Infinity) - (b.display_order ?? Infinity) ||
+    (a.id === b.id ? 0 : a.id < b.id ? -1 : 1);
 }
 
 /**
@@ -143,6 +150,7 @@ export const CANONICAL_PROMO_BANNERS: DynamicBannerSlide[] = [
  * Maps database DynamicBannerSlide format to storefront PromoSlide format.
  */
 export function mapBannerToPromoSlide(b: DynamicBannerSlide | any): PromoSlide {
+  const imageCrop = readBannerCrop(b.image_crop);
   return {
     id: b.id,
     type: b.type || (b.image_url ? "image" : "content"),
@@ -156,6 +164,7 @@ export function mapBannerToPromoSlide(b: DynamicBannerSlide | any): PromoSlide {
     secondaryCtaText: b.secondary_cta_text,
     secondaryCtaLink: b.secondary_cta_link,
     imageUrl: b.image_url,
+    ...(imageCrop && { imageCrop }),
     hideOverlay: b.hide_overlay,
     perk: b.perk,
     bgGradient: b.bg_gradient || "from-slate-50 via-white to-slate-100",
@@ -188,6 +197,7 @@ export function areSlidesEqual(a: PromoSlide[], b: PromoSlide[]): boolean {
       sA.secondaryCtaText !== sB.secondaryCtaText ||
       sA.secondaryCtaLink !== sB.secondaryCtaLink ||
       sA.imageUrl !== sB.imageUrl ||
+      !bannerCropsEqual(sA.imageCrop, sB.imageCrop) ||
       sA.hideOverlay !== sB.hideOverlay ||
       sA.perk !== sB.perk ||
       sA.bgGradient !== sB.bgGradient ||

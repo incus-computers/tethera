@@ -24,8 +24,8 @@ if (!process.argv.includes("--connected")) {
           global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
         });
         const { data, error } = await database.rpc("application_schema_health");
-        const version = await database.from("application_schema_versions").select("version").eq("version", "20261109090000_operational_controls").maybeSingle();
-        if (error || data !== true || version.error || version.data?.version !== "20261109090000_operational_controls") {
+        const version = await database.from("application_schema_versions").select("version").eq("version", "20261123090000_revert_order_advance").maybeSingle();
+        if (error || data !== true || version.error || version.data?.version !== "20261123090000_revert_order_advance") {
           console.error("Database schema is not ready. Review pending migrations in docs/deployment-checklist.md.");
           process.exitCode = 1;
         } else {

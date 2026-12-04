@@ -10,6 +10,7 @@ import { FloatingWhatsAppWidget } from "../components/whatsapp/FloatingWhatsAppW
 import { IncusLogo } from "../components/navigation/IncusLogo";
 import Link from "next/link";
 import { MapPin, Phone, Mail, ShieldCheck, Store, Clock } from "lucide-react";
+import { themeStorageKeys } from "@/lib/theme";
 
 const inter = localFont({
   src: "../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
@@ -47,8 +48,11 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{
             __html: `
               try {
-                var storedTheme = null;
-                try { storedTheme = localStorage.getItem('incus_theme') || localStorage.getItem('tethera_theme'); } catch(e) {}
+                var storedTheme;
+                try {
+                  storedTheme = ${JSON.stringify(themeStorageKeys)}.map(function(key) { return localStorage.getItem(key); })
+                    .find(function(value) { return value === 'dark' || value === 'light'; });
+                } catch(e) {}
                 var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
                 if (storedTheme === 'dark' || (!storedTheme && prefersDark)) {
                   document.documentElement.classList.add('dark');

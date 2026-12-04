@@ -19,6 +19,37 @@ describe("complete migrations on disposable PostgreSQL",()=>{
  it("bootstraps the exact baseline and all migrations and reports readiness",async()=>{
   expect((await pg.query<{ready:boolean}>("select public.application_schema_health() ready")).rows[0].ready).toBe(true);
  });
+ it("deletes empty custom categories and protects built-ins and product assignments", async () => {
+  await pg.exec(`
+    insert into public.categories (id, name, slug, sort_order) values
+      ('cat-audio-demo', 'Audio Demo', 'audio-demo', 100),
+      ('cat-adapters-demo', 'Adapters Demo', 'adapters-demo', 100),
+      ('cat-legacy-demo', 'Legacy Demo', 'legacy-demo', 100);
+    insert into public.products (id,sku,name,slug,brand,retail_price,category_id,category_slug,is_active) values
+      ('assigned-category-product','CAT-ASSIGNED','Assigned Product','assigned-category-product','Fixture',1000,'cat-adapters-demo','adapters-demo',false),
+      ('legacy-category-product','CAT-LEGACY','Legacy Product','legacy-category-product','Fixture',1000,null,'legacy-demo',true);
+  `);
+  const actor = { id: "category-tester", name: "Catalog tester", role: "CATALOG_MANAGER", requestId: a };
+  const run = async (slug: string) => (await pg.query<{ result: string }>(
+    "select public.delete_staff_product_category($1, $2::jsonb) as result", [slug, JSON.stringify(actor)]
+  )).rows[0].result;
+  await pg.exec("set role authenticated");
+  try { await expect(run("audio-demo")).rejects.toMatchObject({ code: "42501" }); }
+  finally { await pg.exec("reset role"); }
+  await pg.exec("set role service_role");
+  try {
+    expect(await run("cpu")).toBe("protected");
+    expect(await run("adapters-demo")).toBe("in_use");
+    expect(await run("legacy-demo")).toBe("in_use");
+    expect(await run("audio-demo")).toBe("deleted");
+    expect(await run("audio-demo")).toBe("missing");
+  } finally { await pg.exec("reset role"); }
+  expect((await pg.query("select entity_id, before_state from public.admin_audit_logs where action = 'CATEGORY_DELETED'")).rows)
+    .toEqual([{ entity_id: "cat-audio-demo", before_state: { name: "Audio Demo", slug: "audio-demo" } }]);
+  expect((await pg.query("select id from public.products where sku in ('CAT-ASSIGNED', 'CAT-LEGACY')")).rows).toHaveLength(2);
+  await pg.exec(`delete from public.products where sku in ('CAT-ASSIGNED', 'CAT-LEGACY');
+    delete from public.categories where slug in ('adapters-demo', 'legacy-demo');`);
+ });
  it("contains every persisted TypeScript model column",async()=>{
   const tables:Record<string,string>={Store:"stores",Category:"categories",Product:"products",StoreInventory:"store_inventory",CustomBuild:"custom_builds",Order:"orders",OrderItem:"order_items",ProductVariantRow:"product_variants",Cart:"carts",CartItemRow:"cart_items",InventoryReservationRow:"inventory_reservations",FulfillmentRow:"fulfillments",FulfillmentItemRow:"fulfillment_items",ReturnRequestRow:"return_requests",RefundRow:"refunds",InventoryAdjustmentLedgerRow:"inventory_adjustment_ledger",AdminUserRow:"admin_users",AdminAuditLogRow:"admin_audit_logs",CustomerProfileRow:"customer_profiles",CrmEmailCampaignRow:"crm_email_campaigns",MarketplaceIntegration:"marketplace_integrations",MarketplaceProductMapping:"marketplace_product_mappings",MarketplaceSyncLog:"marketplace_sync_logs",Promotion:"promotions",DynamicBannerSlide:"promotional_banners",ProductReviewRow:"product_reviews",WishlistItemRow:"customer_wishlist",StockNotificationRow:"stock_notifications"};
   const columns=(await pg.query<{table_name:string;column_name:string}>("select table_name,column_name from information_schema.columns where table_schema='public'")).rows;
@@ -60,8 +91,27 @@ describe("complete migrations on disposable PostgreSQL",()=>{
   expect((await pg.query("select id from public.orders where id='invalid-quantity'")).rows).toEqual([]);
  });
  it("supports all promotion types and their extended fields",async()=>{
-  await pg.query("insert into public.promotions(id,code,title,discount_type,discount_value,eligible_categories,max_global_uses,max_uses_per_user,buy_x_get_y) values('promo-new','NEW','New','buy_x_get_y',100,array['cpu'],5,1,'{\"buy_sku\":\"FIXTURE-SKU\"}')");
+  await pg.query("insert into public.promotions(id,code,title,discount_type,discount_value,eligible_categories,max_global_uses,max_uses_per_user,buy_x_get_y) values('promo-new','NEW','New','buy_x_get_y',0,array['cpu'],5,1,$1::jsonb)", [
+    JSON.stringify({buy_sku:"FIXTURE-SKU",buy_quantity:2,get_sku:"FIXTURE-SKU",get_discount_percent:100}),
+  ]);
   expect((await pg.query<any>("select eligible_categories,max_global_uses from public.promotions where id='promo-new'")).rows[0]).toEqual({eligible_categories:["cpu"],max_global_uses:5});
+ });
+ it("rejects invalid direct catalog, stock, and promotion writes", async () => {
+  await expect(pg.query("update public.products set sale_price=retail_price+1 where id='fixture-product'"))
+    .rejects.toMatchObject({code:"23514",constraint:"products_valid_idr_prices"});
+  await expect(pg.query("update public.products set cost_price=0.50 where id='fixture-product'"))
+    .rejects.toMatchObject({code:"23514",constraint:"products_valid_idr_prices"});
+  await expect(pg.query("insert into public.store_inventory(product_id,store_id,stock_on_hand) values('fixture-product','00000000-0000-0000-0000-000000000001',-1)"))
+    .rejects.toMatchObject({code:"23514",constraint:"store_inventory_nonnegative_stock"});
+  await expect(pg.query("insert into public.product_variants(product_id,sku,name,attribute_type,attribute_value,price,stock_quantity) values('fixture-product','BAD-STOCK','Bad','colour','Blue',1000,-2)"))
+    .rejects.toMatchObject({code:"23514",constraint:"product_variants_nonnegative_stock"});
+  await expect(pg.query("insert into public.promotions(code,title,discount_type,discount_value) values('TOO-HIGH','Invalid','percentage',100.01)"))
+    .rejects.toMatchObject({code:"23514",constraint:"promotions_valid_discount"});
+  await expect(pg.query("insert into public.promotions(code,title,discount_type,discount_value,starts_at,ends_at) values('BAD-DATES','Invalid','percentage',10,'2027-02-01','2027-01-01')"))
+    .rejects.toMatchObject({code:"23514",constraint:"promotions_valid_schedule"});
+  await expect(pg.query("insert into public.promotions(code,title,discount_type,discount_value,buy_x_get_y) values('INVALID-BUNDLE','Invalid','buy_x_get_y',0,$1::jsonb)",[
+    JSON.stringify({buy_sku:"FIXTURE-SKU",buy_quantity:1.5,get_sku:"FIXTURE-SKU",get_discount_percent:100}),
+  ])).rejects.toMatchObject({code:"23514",constraint:"promotions_valid_bundle_rule"});
  });
  it("enforces private wishlist ownership and does not expose raw reviews publicly",async()=>{
   await pg.query("insert into public.customer_wishlist(id,user_id,product_id) values('wish-a',$1,'fixture-product'),('wish-b',$2,'fixture-product')",[a,b]);
@@ -84,4 +134,29 @@ describe("complete migrations on disposable PostgreSQL",()=>{
   expect((await pg.query<any>("select public.application_schema_health() ready")).rows[0].ready).toBe(false);
   await pg.exec("alter table public.orders rename column temporary_tax_amount to tax_amount");
  });
+ it("restores a missing collection RPC before enabling the shopper projections",async()=>{
+  const repaired = await bootstrapPostgres({ missingCollectionRoutines: true });
+  try {
+   await repaired.exec(`insert into public.orders(id,order_number,customer_id,customer_name,customer_email,customer_phone,
+     fulfillment_type,subtotal,total,status,notes)
+     values('repair-order','REPAIR-ORDER','repair-owner','Fixture Buyer','buyer@example.test','081234567890',
+      'delivery',1000,1000,'pending_payment','Internal note');`);
+   expect((await repaired.query<{ready:boolean}>("select public.application_schema_health() ready")).rows[0].ready).toBe(true);
+   await repaired.transaction(async tx => {
+    await tx.exec("set local role service_role");
+    const catalog = await tx.query<{r:{rows:unknown[]}}>("select public.read_collection_page('catalog','{}',1,5,null) r");
+    expect(Array.isArray(catalog.rows[0].r.rows)).toBe(true);
+    const orders = await tx.query<{r:{rows:Record<string,unknown>[]}}>(
+     "select public.read_collection_page('orders','{}',1,5,'repair-owner') r");
+    expect(orders.rows[0].r.rows).toMatchObject([{id:"repair-order",items:[]}]);
+    expect(orders.rows[0].r.rows[0]).not.toHaveProperty("notes");
+   });
+   await expect(repaired.transaction(async tx => {
+    await tx.exec("set local role authenticated");
+    await tx.query("select public.read_collection_page('orders','{}',1,5,'repair-owner')");
+   })).rejects.toMatchObject({code:"42501"});
+  } finally {
+   await repaired.close();
+  }
+ }, 30000);
 });

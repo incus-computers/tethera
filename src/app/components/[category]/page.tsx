@@ -5,11 +5,12 @@ import React, { useState, useRef, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  MOCK_COMPONENTS,
   CATEGORY_SLUG_MAP,
   ComponentItem,
-  getExpandedCatalogItems,
 } from "../../../lib/data/mockHardware";
+import { useComponentCatalog } from "@/lib/data/useComponentCatalog";
+import { useProductCategories } from "@/lib/data/useProductCategories";
+import { RAM_TYPES } from "@/lib/data/hardwareSpecs";
 import { useCartStore } from "../../../lib/store/useCartStore";
 import { formatRupiah } from "../../../lib/utils/currency";
 import {
@@ -46,6 +47,8 @@ const GPU_MANUFACTURERS = [
   { value: "All", label: "All GPU Chips" },
   { value: "NVIDIA", label: "NVIDIA GeForce" },
   { value: "AMD", label: "AMD Radeon" },
+  { value: "Intel", label: "Intel Arc" },
+  { value: "Other", label: "Other" },
 ];
 
 const COOLING_TYPES = [
@@ -70,8 +73,7 @@ const MEMORY_TYPES = [
 
 const DDR_GENERATIONS = [
   { value: "All", label: "All DDR" },
-  { value: "DDR4", label: "DDR4" },
-  { value: "DDR5", label: "DDR5" },
+  ...RAM_TYPES.map(value => ({ value, label: value })),
 ];
 
 const MEMORY_CAPACITIES = [
@@ -117,7 +119,11 @@ export default function CategoryProductsPage() {
   const params = useParams();
   const categorySlug = (params?.category as string)?.toLowerCase();
 
-  const categoryMeta = CATEGORY_SLUG_MAP[categorySlug];
+  const builtIn = Object.hasOwn(CATEGORY_SLUG_MAP, categorySlug) ? CATEGORY_SLUG_MAP[categorySlug] : undefined;
+  const { categories, loading: categoriesLoading, failed: categoriesFailed } = useProductCategories(!builtIn);
+  const saved = builtIn ? undefined : categories.find(category => category.slug === categorySlug);
+  const categoryMeta = builtIn ?? (saved && { name: saved.name, slot: saved.pc_builder_slot, description: "" });
+  const { items: categoryItems, loading, error: catalogError } = useComponentCatalog(builtIn?.slot ?? null, saved);
   const { addStandardItem, openCart } = useCartStore();
 
   const [selectedBrand, setSelectedBrand] = useState("All");
@@ -180,33 +186,6 @@ export default function CategoryProductsPage() {
     setVisibleCount(INITIAL_BATCH);
   };
 
-  if (!categoryMeta) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 py-24 text-center">
-        <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-100">Category Not Found</h1>
-        <p className="text-sm text-slate-500 dark:text-zinc-400 mt-2">
-          The hardware category you requested does not exist.
-        </p>
-        <Link
-          href="/components"
-          className="inline-flex items-center gap-2 mt-6 px-6 py-3 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white dark:text-white border border-transparent dark:border-zinc-700 rounded-xl text-xs font-bold transition-colors min-h-[44px]"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>View All PC Components</span>
-        </Link>
-      </div>
-    );
-  }
-
-  // Filter items for this category and expand any variations into individual tiles
-  const rawCategoryItems = MOCK_COMPONENTS.filter(
-    (item) => item.category.toLowerCase() === categoryMeta.name.toLowerCase() || item.slot === categoryMeta.slot
-  );
-  const categoryItems = useMemo(
-    () => getExpandedCatalogItems(rawCategoryItems),
-    [rawCategoryItems]
-  );
-
   const brands = useMemo(() => {
     let items = categoryItems;
     if (isGpuCategory && selectedGpuManufacturer !== "All") {
@@ -218,12 +197,10 @@ export default function CategoryProductsPage() {
   }, [categoryItems, isGpuCategory, selectedGpuManufacturer]);
 
   const availableSockets = useMemo(() => {
-    if (isCpuCategory) {
-      return CPU_SOCKETS;
-    }
     const detected = Array.from(
       new Set(categoryItems.map((item) => item.specs?.socket).filter(Boolean))
     );
+    if (!detected.length && isCpuCategory) return CPU_SOCKETS;
     return [
       { value: "All", label: "All Sockets" },
       ...detected.map((s) => ({ value: s as string, label: `Socket ${s}` })),
@@ -333,7 +310,7 @@ export default function CategoryProductsPage() {
         }
 
         if (selectedMemoryCapacity !== "All") {
-          const cap = item.specs?.capacity || item.selectedAttributes?.Capacity || "";
+          const cap = String(item.selectedAttributes?.Capacity ?? item.specs?.capacity ?? "").replace(/\s/g, "");
           const matchesCap =
             cap.toLowerCase().includes(selectedMemoryCapacity.toLowerCase()) ||
             item.name.toLowerCase().includes(selectedMemoryCapacity.toLowerCase());
@@ -361,7 +338,7 @@ export default function CategoryProductsPage() {
         }
 
         if (selectedStorageCapacity !== "All") {
-          const cap = item.specs?.capacity || "";
+          const cap = String(item.selectedAttributes?.Capacity ?? item.specs?.capacity ?? "").replace(/\s/g, "");
           const matchesCap =
             cap.toLowerCase().includes(selectedStorageCapacity.toLowerCase()) ||
             item.name.toLowerCase().includes(selectedStorageCapacity.toLowerCase());
@@ -474,6 +451,29 @@ export default function CategoryProductsPage() {
 
   const visibleItems = filtered.slice(0, visibleCount);
 
+  if (!categoryMeta) {
+    if (categoriesLoading || categoriesFailed) {
+      return <p className="mx-auto max-w-4xl px-4 py-24 text-center" role={categoriesFailed ? "alert" : "status"}>
+        {categoriesFailed ? "Could not load this category. Please try again." : "Loading category…"}
+      </p>;
+    }
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-24 text-center">
+        <h1 className="text-2xl font-black text-zinc-900 dark:text-zinc-100">Category Not Found</h1>
+        <p className="text-sm text-slate-500 dark:text-zinc-400 mt-2">
+          The hardware category you requested does not exist.
+        </p>
+        <Link
+          href="/components"
+          className="inline-flex items-center gap-2 mt-6 px-6 py-3 bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-white dark:text-white border border-transparent dark:border-zinc-700 rounded-xl text-xs font-bold transition-colors min-h-[44px]"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>View All PC Components</span>
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16 py-8 space-y-8">
       {/* Header & Breadcrumb */}
@@ -492,9 +492,9 @@ export default function CategoryProductsPage() {
           <h1 className="text-2xl sm:text-4xl font-black text-zinc-900 dark:text-white tracking-tight">
             {categoryMeta.name}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-1 max-w-xl">
+          {categoryMeta.description && <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-1 max-w-xl">
             {categoryMeta.description}
-          </p>
+          </p>}
         </div>
       </div>
 
@@ -842,7 +842,7 @@ export default function CategoryProductsPage() {
         {filtered.length === 0 ? (
           <div className="text-center py-16 bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 p-8 space-y-3">
             <p className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              No products found
+              {loading ? "Loading products…" : catalogError ? "Products are temporarily unavailable" : "No products found"}
             </p>
             <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
               We could not find any products matching your current filters and search criteria.
@@ -880,7 +880,7 @@ export default function CategoryProductsPage() {
 
                       {/* Top Left Badges: Red Discount Percentage & Out of Stock */}
                       <div className="absolute top-2 left-2 z-10 pointer-events-none flex flex-col gap-1 items-start">
-                        {item.sale_price && item.sale_price < item.price && (
+                        {item.sale_price != null && item.sale_price < item.price && (
                           <span className="px-2 py-1 sm:px-2.5 sm:py-1 rounded-md text-xs sm:text-sm font-black tracking-tight leading-none bg-red-600 text-white shadow-md">
                             -{Math.round(((item.price - item.sale_price) / item.price) * 100)}%
                           </span>
@@ -898,7 +898,7 @@ export default function CategoryProductsPage() {
                           e.preventDefault();
                           e.stopPropagation();
                           addStandardItem(
-                            item.sale_price && item.sale_price < item.price
+                            item.sale_price != null && item.sale_price < item.price
                               ? { ...item, price: item.sale_price, originalPrice: item.price }
                               : item
                           );
@@ -930,9 +930,9 @@ export default function CategoryProductsPage() {
                       {/* Left Column: Current Price & Discount Badge */}
                       <div className="flex items-baseline gap-1 sm:gap-1.5 min-w-0">
                         <span className="text-sm sm:text-lg font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
-                          {formatRupiah(item.sale_price && item.sale_price < item.price ? item.sale_price : item.price)}
+                          {formatRupiah(item.sale_price != null && item.sale_price < item.price ? item.sale_price : item.price)}
                         </span>
-                        {item.sale_price && item.sale_price < item.price && (
+                        {item.sale_price != null && item.sale_price < item.price && (
                           <span className="text-[10px] sm:text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 px-1 sm:px-1.5 py-0.2 sm:py-0.5 rounded border border-rose-200 dark:border-rose-900/60 leading-tight shrink-0">
                             -{Math.round(((item.price - item.sale_price) / item.price) * 100)}%
                           </span>
@@ -940,7 +940,7 @@ export default function CategoryProductsPage() {
                       </div>
 
                       {/* Right Column: Original Price (if discounted) */}
-                      {item.sale_price && item.sale_price < item.price && (
+                      {item.sale_price != null && item.sale_price < item.price && (
                         <div className="flex flex-col items-end text-right shrink-0">
                           <span className="text-[11px] sm:text-xs font-bold text-slate-400 dark:text-zinc-500 line-through leading-none">
                             {formatRupiah(item.price)}

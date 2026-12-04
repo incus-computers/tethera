@@ -4,7 +4,11 @@ Implemented locally. The user reported applying `20261107130000_safe_media_stora
 
 ## What changed
 
-Staff with `products:write` can upload a single still JPEG, PNG or WebP. The server checks the actual signature, declared MIME type, extension and full image decoding. SVG, GIF, other formats, animated PNG/WebP, malformed/truncated files, empty files and mismatches are rejected. Inputs are capped at 5 MiB, 16 million pixels and 8000 pixels per side. Request bytes are counted before multipart parsing, including chunked requests and dishonest Content-Length headers. Multipart overhead is capped at 64 KiB. Upload reading has a 30-second deadline; two processing slots per app process bound concurrent buffers/decoders. Configure host/proxy body limits and request/concurrency limits as well: this is not a distributed rate limiter.
+Staff with `products:write` can upload a single still JPEG, PNG or WebP. The upload route applies the shared API rate limit and checks the request origin and staff authorization before reading the body. The first body read enforces the 30-second deadline and a 5 MiB plus 64 KiB cap for the whole multipart request, including uploads without a reliable Content-Length. Two processing slots per app process limit concurrent image reads and decodes. The route applies the shared security headers directly so that Next.js middleware can skip copying the body.
+
+The server checks the actual signature, declared MIME type, extension and full image decoding. SVG, GIF, other formats, animated PNG/WebP, malformed or truncated files, empty files and mismatches are rejected. Images are capped at 5 MiB, 16 million pixels and 8000 pixels per side.
+
+Vercel Functions cap the entire multipart request at 4.5 MB. For self-hosted deployments, configure the proxy for a request-body limit of at most 5,308,416 bytes on `/api/admin/upload` and apply an ingress timeout for slow requests. [Vercel Functions limits](https://vercel.com/docs/functions/limitations#request-body-size)
 
 Accepted images are oriented, resized to fit 2560 × 2560 without enlarging, and re-encoded as WebP with metadata removed. Raw originals, client filenames and base64 copies are not stored or returned. Sharp is an exact direct dependency. See the [Sharp input limits](https://sharp.pixelplumbing.com/api-constructor/) and [output metadata behavior](https://sharp.pixelplumbing.com/api-output/).
 

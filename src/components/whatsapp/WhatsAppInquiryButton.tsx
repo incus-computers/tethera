@@ -56,7 +56,7 @@ export function WhatsAppInquiryButton(props: WhatsAppInquiryButtonProps) {
       onClick={handleInquiry}
       disabled={!profile}
       aria-busy={!profile}
-      className={props.className || "flex items-center justify-center gap-2 py-2 px-3 bg-slate-900 hover:bg-emerald-950/80 text-emerald-400 hover:text-emerald-300 font-semibold rounded-lg text-xs border border-emerald-800 transition-colors"}
+      className={props.className || "flex items-center justify-center gap-2 py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-slate-900 dark:hover:bg-emerald-950/80 dark:text-emerald-400 dark:hover:text-emerald-300 font-semibold rounded-lg text-xs border border-emerald-200 dark:border-emerald-800 transition-colors"}
     >
       <MessageSquare size={15} />
       <span>{props.label || "Inquire on WhatsApp"}</span>

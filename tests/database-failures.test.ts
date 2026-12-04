@@ -127,11 +127,8 @@ describe("fail-closed database boundary",()=>{
  it("does not report a settings save as successful after a failed database update",async()=>{
   live();
   const repository=new HomepageSettingsRepository();
-  const fetcher=vi.fn()
-   .mockResolvedValueOnce(new Response(JSON.stringify({id:"homepage",modules:[],custom_pc_hero:{title:"Stored"},featured_prebuilt_ids:[]}),{status:200,headers:{"Content-Type":"application/json"}}))
-   .mockResolvedValueOnce(new Response(JSON.stringify({code:"42501",message:"denied"}),{status:403,headers:{"Content-Type":"application/json"}}));
-  vi.stubGlobal("fetch",fetcher);
-  await expect(repository.saveLayout({featuredPrebuiltIds:["pb-1"]})).rejects.toBeInstanceOf(DatabaseError);
+  jsonFetch({code:"42501",message:"denied"},403);
+  await expect(repository.saveLayout({featuredPrebuiltIds:["pb-1"]}, { id: "fixture", name: "Fixture", role: "SUPER_ADMIN", ip: undefined, requestId: undefined })).rejects.toBeInstanceOf(DatabaseError);
   jsonFetch({code:"42P01",message:"private schema"},404);
   expect((await settingsGET(new NextRequest("http://localhost:3000/api/admin/homepage-modules"))).status).toBe(503);
  });
@@ -139,7 +136,7 @@ describe("fail-closed database boundary",()=>{
   process.env.APP_ENV="demo";expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(200);
   live();jsonFetch(false);expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(503);
   jsonFetch(true);expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(503); // an older readiness RPC cannot confirm the new migration
-  vi.stubGlobal("fetch",vi.fn(async(input:unknown)=>new Response(JSON.stringify(String(input).includes("/rpc/")?true:{version:"20261109090000_operational_controls"}),{status:200,headers:{"Content-Type":"application/json"}})));
+  vi.stubGlobal("fetch",vi.fn(async(input:unknown)=>new Response(JSON.stringify(String(input).includes("/rpc/")?true:{version:"20261123090000_revert_order_advance"}),{status:200,headers:{"Content-Type":"application/json"}})));
   expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(200);
   jsonFetch({code:"PGRST202",message:"private missing function"},404);
   const failed=await healthGET(new NextRequest("http://localhost:3000/api/health"));expect(failed.status).toBe(503);expect(await failed.json()).toEqual({status:"unavailable"});

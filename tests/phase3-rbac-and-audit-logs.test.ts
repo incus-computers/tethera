@@ -1,6 +1,5 @@
-import { fixtureCookie } from "./support/session";
-// @ts-ignore
-import { describe, it, expect, vi } from "vitest";
+import { fixtureCookie, staffRequest } from "./support/session";
+import { afterEach, describe, it, expect, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
@@ -17,6 +16,10 @@ import { POST as dispatchPOST } from "@/app/api/admin/courier/dispatch/route";
 import { GET as auditLogsGET } from "@/app/api/admin/audit-logs/route";
 
 describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
   describe("Granular Role-to-Permissions Mapping", () => {
     it("ensures SUPER_ADMIN possesses all system permissions", () => {
       const superRole = normalizeAdminRole("SUPER_ADMIN");
@@ -54,7 +57,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
 
   describe("API Route Authorization Enforcement", () => {
     it("blocks unauthenticated requests to product mutations with 401", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/products", {
+      const req = staffRequest("http://localhost:3000/api/admin/products", {
         method: "PUT",
         body: JSON.stringify({ id: "cpu-1", retail_price: 7500000 }),
       });
@@ -67,7 +70,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
     });
 
     it("blocks SUPPORT_AGENT from updating product prices with 403 Forbidden", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/products", {
+      const req = staffRequest("http://localhost:3000/api/admin/products", {
         method: "PUT",
         headers: { cookie: fixtureCookie("SUPPORT_AGENT") },
         body: JSON.stringify({ id: "cpu-1", retail_price: 7500000 }),
@@ -81,7 +84,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
     });
 
     it("blocks CATALOG_MANAGER from dispatching couriers with 403 Forbidden", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/courier/dispatch", {
+      const req = staffRequest("http://localhost:3000/api/admin/courier/dispatch", {
         method: "POST",
         headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
         body: JSON.stringify({ orderId: "ord-1001", courierProvider: "jne" }),
@@ -98,7 +101,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
       // First ensure ord-1001 is set to ready_for_dispatch
       await db.orders.update("ord-1001", { status: "ready_for_dispatch",paid_at:new Date().toISOString() });
 
-      const req = new NextRequest("http://localhost:3000/api/admin/courier/dispatch", {
+      const req = staffRequest("http://localhost:3000/api/admin/courier/dispatch", {
         method: "POST",
         headers: { cookie: fixtureCookie("FULFILLMENT_OPERATOR") },
         body: JSON.stringify({
@@ -117,7 +120,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
     });
 
     it("allows CATALOG_MANAGER to update product pricing", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/products", {
+      const req = staffRequest("http://localhost:3000/api/admin/products", {
         method: "PUT",
         headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
         body: JSON.stringify({
@@ -136,14 +139,17 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
 
   describe("Immutable Staff Audit Logging", () => {
     it("automatically writes audit log on product price update", async () => {
+      vi.stubEnv("ABUSE_TRUSTED_IP_HEADER", "x-real-ip");
       const initialLogs = await db.auditLogs.getRecentLogs(10, "product");
       const initialCount = initialLogs.length;
 
-      const req = new NextRequest("http://localhost:3000/api/admin/products", {
+      const req = staffRequest("http://localhost:3000/api/admin/products", {
         method: "PUT",
         headers: {
           cookie: fixtureCookie("CATALOG_MANAGER"),
           "x-forwarded-for": "10.0.0.45",
+          "x-real-ip": "192.0.2.8",
+          "x-request-id": "client-supplied",
           "user-agent": "StaffAdminBrowser/1.0",
         },
         body: JSON.stringify({
@@ -166,8 +172,64 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
       expect(latestLog.entity_id).toBe("cpu-2");
       expect(latestLog.role).toBe("CATALOG_MANAGER");
       expect(latestLog.actor_name).toBe("CATALOG MANAGER");
-      expect(latestLog.ip_address).toBe("10.0.0.45");
+      expect(latestLog.ip_address).toBe("192.0.2.8");
+      expect(latestLog.request_id).toBe(res.headers.get("x-request-id"));
+      expect(latestLog.request_id).not.toBe("client-supplied");
+      expect(latestLog.user_agent).toBeUndefined();
+      expect(latestLog.changed_fields).toEqual(["retail_price"]);
       expect(latestLog.after_state?.retail_price).toBe(9499000);
+    });
+
+    it("rolls back a demo price update when the audit append fails", async () => {
+      const before = await db.products.findById("cpu-2");
+      vi.spyOn(db.auditLogs, "log").mockRejectedValueOnce(new Error("Fixture audit failure"));
+      const response = await productsPUT(staffRequest("http://localhost:3000/api/admin/products", {
+        method: "PUT", headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
+        body: JSON.stringify({ id: "cpu-2", retail_price: 9999000 }),
+      }));
+      expect(response.status).toBe(500);
+      expect((await db.products.findById("cpu-2"))?.retail_price).toBe(before?.retail_price);
+    });
+
+    it("filters by role before limiting results and redacts historical snapshots", async () => {
+      const privateOrder = await db.auditLogs.create({
+        actor_id: "fixture", actor_name: "Fixture", role: "SUPER_ADMIN", action: "ORDER_UPDATED",
+        entity_type: "order", entity_id: "private-fixture", created_at: "2030-01-01T00:00:00Z",
+        before_state: { status: "order_accepted", notes: "internal note" },
+        after_state: { status: "finding_stock", customer_email: "private@example.invalid" },
+        ip_address: "192.0.2.99", user_agent: "Legacy browser",
+      });
+      try {
+        const catalog = await auditLogsGET(new NextRequest("http://localhost:3000/api/admin/audit-logs?limit=1", {
+          headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
+        }));
+        const catalogLogs = (await catalog.json()).logs;
+        expect(catalogLogs).toHaveLength(1);
+        expect(catalogLogs[0].entity_type).not.toBe("order");
+        expect(catalogLogs[0]).not.toHaveProperty("ip_address");
+
+        const forbiddenFilter = await auditLogsGET(new NextRequest("http://localhost:3000/api/admin/audit-logs?entity_type=order", {
+          headers: { cookie: fixtureCookie("CATALOG_MANAGER") },
+        }));
+        expect((await forbiddenFilter.json()).logs).toEqual([]);
+
+        const fulfillment = await auditLogsGET(new NextRequest("http://localhost:3000/api/admin/audit-logs?limit=1&entity_type=order", {
+          headers: { cookie: fixtureCookie("FULFILLMENT_OPERATOR") },
+        }));
+        expect((await fulfillment.json()).logs[0]).toMatchObject({
+          id: privateOrder.id, before_state: { status: "order_accepted" }, after_state: { status: "finding_stock" },
+        });
+        const superAdmin = await auditLogsGET(new NextRequest("http://localhost:3000/api/admin/audit-logs?limit=1", {
+          headers: { cookie: fixtureCookie("SUPER_ADMIN") },
+        }));
+        const visible = (await superAdmin.json()).logs[0];
+        expect(visible.before_state).toEqual({ status: "order_accepted" });
+        expect(visible.after_state).toEqual({ status: "finding_stock" });
+        expect(visible).not.toHaveProperty("ip_address");
+        expect(visible).not.toHaveProperty("user_agent");
+      } finally {
+        await db.auditLogs.delete(privateOrder.id);
+      }
     });
 
     it("blocks unauthorized roles from viewing audit logs", async () => {

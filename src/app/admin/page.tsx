@@ -1,10 +1,12 @@
 "use client";
+import { IncusLogo } from "@/components/navigation/IncusLogo";
 import { usePagedCollection, CollectionControls } from "@/components/ui/CollectionPager";
 import { MEDIA_ACCEPT } from "@/lib/media/policy";
 
 import { BackgroundJobsPanel } from "@/components/admin/BackgroundJobsPanel";
 import { OperationsPanel } from "@/components/admin/OperationsPanel";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { readPromotionCreation } from "@/lib/admin/promotionInput";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -33,10 +35,7 @@ import {
   MapPin,
   Phone,
   Mail,
-  Zap,
-  Check,
   ArrowRight,
-  Upload,
   ArrowUp,
   ArrowDown,
   Ban,
@@ -67,10 +66,10 @@ import {
 import { useAdminStore } from "@/lib/store/useAdminStore";
 import { formatRupiah } from "@/lib/utils/currency";
 import { Product, Order, Promotion, DynamicBannerSlide, CustomerProfileRow } from "@/lib/db/types";
-import { ProductGalleryManager } from "@/components/admin/ProductGalleryManager";
-import { PackageProfileEditor } from "@/components/admin/PackageProfileEditor";
-import { ProductVariationsManager } from "@/components/admin/ProductVariationsManager";
-import { RichTextEditor } from "@/components/ui/RichTextEditor";
+import { AdminProductCreator } from "@/components/admin/AdminProductEditor";
+import { OrderDispatchDialog, type DispatchOrder } from "@/components/admin/OrderDispatchDialog";
+import { PurchasingPanel } from "@/components/admin/PurchasingPanel";
+import { canManagePurchases } from "@/lib/purchasing/types";
 import {
   HomepageModuleItem,
   CustomPcHeroConfig,
@@ -80,26 +79,19 @@ import {
 } from "@/lib/data/homepageConfig";
 import { PREBUILT_SYSTEMS } from "@/lib/data/mockHardware";
 import { AdminSidebar, AdminTab } from "@/components/admin/AdminSidebar";
+import { AdminThemeToggle } from "@/components/admin/AdminTheme";
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import { FluxOverviewTab } from "@/components/admin/FluxOverviewTab";
 import { FluxOrdersTab } from "@/components/admin/FluxOrdersTab";
 import { FluxProductsTab } from "@/components/admin/FluxProductsTab";
 import { FluxPromotionsTab } from "@/components/admin/FluxPromotionsTab";
+import { CreateDiscountCodeDialog } from "@/components/admin/CreateDiscountCodeDialog";
 import { FluxCrmTab } from "@/components/admin/FluxCrmTab";
 import { FluxAnalyticsTab } from "@/components/admin/FluxAnalyticsTab";
 import { FluxOrderDrawer } from "@/components/admin/FluxOrderDrawer";
 import { FluxCustomerDrawer } from "@/components/admin/FluxCustomerDrawer";
 
-const HARDWARE_CATEGORIES = [
-  { slug: "cpu", name: "Processors (CPUs)", slot: "cpu" },
-  { slug: "gpu", name: "Graphics Cards (GPUs)", slot: "gpu" },
-  { slug: "motherboards", name: "Motherboards", slot: "motherboard" },
-  { slug: "cooling", name: "Cooling & Fans", slot: "cooler" },
-  { slug: "ram", name: "Memory (RAM)", slot: "ram" },
-  { slug: "storage", name: "Solid State Storage (SSD)", slot: "storage_primary" },
-  { slug: "cases", name: "PC Cases / Chassis", slot: "case" },
-  { slug: "power-supplies", name: "Power Supplies (PSU)", slot: "psu" },
-];
+import { HARDWARE_CATEGORIES } from "@/lib/data/adminHardwareCategories";
 
 export default function AdminPortalPage() {
   const { user, token, isAuthenticated, isSuperAdmin, isLoading, error, login, logout, initSession } =
@@ -107,6 +99,16 @@ export default function AdminPortalPage() {
 
   // Navigation State
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
+  const [openHomepageBanners, setOpenHomepageBanners] = useState(false);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const tab = query.get("tab");
+    if (tab === "products" || tab === "orders") setActiveTab(tab);
+    if (tab === "promotions" && isSuperAdmin) {
+      setOpenHomepageBanners(query.get("view") === "banners");
+      setActiveTab(tab);
+    }
+  }, [isSuperAdmin]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [selectedOrderForDrawer, setSelectedOrderForDrawer] = useState<any | null>(null);
   const [selectedCustomerForDrawer, setSelectedCustomerForDrawer] = useState<CustomerProfileRow | null>(null);
@@ -114,7 +116,6 @@ export default function AdminPortalPage() {
   // Login Form State
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [totpCode, setTotpCode] = useState("");
   const [demoAccess, setDemoAccess] = useState<{demo:boolean;password:string;admins:{role:string;email:string}[]}|null>(null);
   useEffect(() => { fetch("/api/auth/environment").then(r=>r.json()).then(d=>setDemoAccess(d.demo?d:null)).catch(()=>{}); }, []);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
@@ -123,8 +124,17 @@ export default function AdminPortalPage() {
   // Data Collections State
   const orderPage = usePagedCollection("/api/admin/orders", "orders", isAuthenticated);
   const {rows:orders,setRows:setOrders}=orderPage;
+  const [showCompletedOrders, setShowCompletedOrders] = useState(false);
+  // The API's delivered group includes both completed deliveries and collected pickups.
+  const completedOrderPage = usePagedCollection(
+    "/api/admin/orders?status=delivered",
+    "orders",
+    isAuthenticated && activeTab === "orders" && showCompletedOrders,
+  );
   const productPage = usePagedCollection("/api/admin/products", "products", isAuthenticated);
-  const {rows:products,setRows:setProducts}=productPage;
+  const { rows: products } = productPage;
+  const stockPage = usePagedCollection("/api/admin/products?view=stock", "products", isAuthenticated && activeTab === "products");
+  const refreshProductPages = async () => { await Promise.all([productPage.reload(), stockPage.reload()]); };
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [banners, setBanners] = useState<DynamicBannerSlide[]>([]);
   const customerPage = usePagedCollection<CustomerProfileRow>("/api/admin/customers", "customers", isAuthenticated);
@@ -132,33 +142,13 @@ export default function AdminPortalPage() {
 
   const [loadingData, setLoadingData] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [uploadingImage, setUploadingImage] = useState(false);
 
   // Modals State
-  const [editingProduct, setEditingProduct] = useState<any | null>(null);
   const [newProductModalOpen, setNewProductModalOpen] = useState(false);
-  const [newProductImageUrl, setNewProductImageUrl] = useState("");
-  const [newProductImages, setNewProductImages] = useState<string[]>([]);
-  const [newProductDescription, setNewProductDescription] = useState("");
-  const [newProductRetailPrice, setNewProductRetailPrice] = useState<number | "">("");
-  const [newProductSalePrice, setNewProductSalePrice] = useState<number | "">("");
-  const [newProductDiscountPercent, setNewProductDiscountPercent] = useState<number | "">("");
-  const [newProductDiscountEnabled, setNewProductDiscountEnabled] = useState(false);
 
-  const [dispatchModalOrder, setDispatchModalOrder] = useState<any | null>(null);
-  const [selectedCourierProvider, setSelectedCourierProvider] = useState<
-    "jne" | "jnt" | "sicepat" | "anteraja" | "gojek" | "grab"
-  >("jne");
-  const [selectedServiceCode, setSelectedServiceCode] = useState<string>("jne-reg");
-  const [pickupMode, setPickupMode] = useState<"now" | "scheduled">("now");
-  const [pickupDate, setPickupDate] = useState<string>(new Date().toISOString().split("T")[0]);
-  const [pickupTime, setPickupTime] = useState<string>("14:00");
-  const [reconcileProviderId,setReconcileProviderId]=useState("");
+  const [dispatchModalOrder, setDispatchModalOrder] = useState<DispatchOrder | null>(null);
   const [demoShipping,setDemoShipping]=useState(false);
-  const [packingConfirmed,setPackingConfirmed]=useState(false);
-  useEffect(()=>{if(dispatchModalOrder){const info=dispatchModalOrder.courier_info;setSelectedCourierProvider(info?.courier_company||"jne");setSelectedServiceCode(info?.service_code||"jne-reg");setPickupMode("now");setPackingConfirmed(false);}},[dispatchModalOrder]);
   useEffect(()=>{fetch("/api/auth/environment").then(r=>r.json()).then(d=>setDemoShipping(d.demo===true)).catch(()=>{});},[]);
-  const [dispatchingLoading, setDispatchingLoading] = useState(false);
   const [simulatingWebhookOrderId, setSimulatingWebhookOrderId] = useState<string | null>(null);
   const [activeWebhookMenuOrderId, setActiveWebhookMenuOrderId] = useState<string | null>(null);
 
@@ -170,23 +160,7 @@ export default function AdminPortalPage() {
 
   // Promotions & Banners Modal State
   const [newPromoModalOpen, setNewPromoModalOpen] = useState(false);
-  const [newBannerModalOpen, setNewBannerModalOpen] = useState(false);
-  const [newBannerForm, setNewBannerForm] = useState({
-    title: "New High-Performance Drop",
-    highlight: "Exclusive Allocation • Limited Supply",
-    description: "Experience ultra-fast gaming and computing with official manufacturer guaranteed hardware.",
-    badge: "Special Promotion",
-    badge_type: "event" as const,
-    cta_text: "Explore Collection",
-    cta_link: "/components",
-    image_url: "",
-    hide_overlay: false,
-    perk: "Full 3-Year Official Manufacturer Warranty",
-    display_order: 1,
-  });
-
   // Filters
-  const [orderStatusFilter, setOrderStatusFilter] = useState<string>("all");
   const [productSearch, setProductSearch] = useState("");
   const [productCategoryFilter, setProductCategoryFilter] = useState("all");
   const [newImageUrlInput, setNewImageUrlInput] = useState("");
@@ -197,10 +171,6 @@ export default function AdminPortalPage() {
   const [customerSegmentFilter, setCustomerSegmentFilter] = useState<string>("all");
   const [customerOptInOnly, setCustomerOptInOnly] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
-  const newProductFileInputRef = useRef<HTMLInputElement | null>(null);
-  const customPcHeroFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Homepage Modules, Custom PC Hero & Featured Prebuilts State
   const [homepageModules, setHomepageModules] = useState<HomepageModuleItem[]>(DEFAULT_HOMEPAGE_MODULES);
@@ -209,8 +179,6 @@ export default function AdminPortalPage() {
   const [savingModules, setSavingModules] = useState(false);
   const [savingCustomPcHero, setSavingCustomPcHero] = useState(false);
   const [savingFeaturedPrebuilts, setSavingFeaturedPrebuilts] = useState(false);
-  const [draggedModuleIdx, setDraggedModuleIdx] = useState<number | null>(null);
-  const [dragOverModuleIdx, setDragOverModuleIdx] = useState<number | null>(null);
 
   // Draggable Table & Sales Analytics State
   const DEFAULT_ANALYTICS_COL_WIDTHS: Record<string, number> = {
@@ -756,7 +724,7 @@ export default function AdminPortalPage() {
     try {
       const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
 
-      if(refreshCollections)await Promise.all([orderPage.reload(),productPage.reload(),customerPage.reload()]);
+      if(refreshCollections)await Promise.all([orderPage.reload(),completedOrderPage.reload(),refreshProductPages(),customerPage.reload()]);
 
       // 3. Load Promotions & Banners
       const resPromos = await fetch("/api/admin/promotions", { headers });
@@ -831,7 +799,7 @@ export default function AdminPortalPage() {
     e.preventDefault();
     setLoginSubmitting(true);
     setLoginError(null);
-    const result = await login(loginIdentifier, loginPassword, totpCode);
+    const result = await login(loginIdentifier, loginPassword);
     if (!result.success) {
       setLoginError(result.error || "Authentication failed.");
     }
@@ -848,110 +816,8 @@ export default function AdminPortalPage() {
   };
 
   // --------------------------------------------------------------------------
-  // LOCAL PC IMAGE UPLOAD HANDLER
-  // --------------------------------------------------------------------------
-  const handleUploadFileFromPC = async (
-    file: File,
-    destination: "edit_product" | "new_product" | "banner" | "custom_pc_hero"
-  ) => {
-    setUploadingImage(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const res = await fetch("/api/admin/upload", {
-        method: "POST",
-        credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData,
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        alert(data.error || "Image upload failed.");
-        setUploadingImage(false);
-        return;
-      }
-
-      const finalUrl = data.url || data.publicUrl || data.dataUrl;
-
-      if (destination === "edit_product" && editingProduct) {
-        const existingImages = editingProduct.images || [];
-        setEditingProduct({
-          ...editingProduct,
-          images: [...existingImages, finalUrl],
-        });
-        showToast("Image uploaded from PC and added to product gallery.");
-      } else if (destination === "new_product") {
-        setNewProductImageUrl(finalUrl);
-        setNewProductImages((prev) => [...prev, finalUrl]);
-        showToast("Image uploaded from PC and assigned to new product.");
-      } else if (destination === "banner") {
-        setNewBannerForm((prev) => ({ ...prev, image_url: finalUrl }));
-        showToast("Banner image uploaded from PC.");
-      } else if (destination === "custom_pc_hero") {
-        setCustomPcHeroConfig((prev) => ({ ...prev, imageUrl: finalUrl }));
-        showToast("Custom Desktop PCs showcase rig image uploaded from PC.");
-      }
-    } catch (err: any) {
-      alert("Error uploading image: " + err.message);
-    } finally {
-      setUploadingImage(false);
-    }
-  };
-
-  // --------------------------------------------------------------------------
   // HOMEPAGE MODULES REORDERING & CUSTOM PC HERO BANNER HANDLERS
   // --------------------------------------------------------------------------
-  const handleMoveModule = (index: number, direction: "up" | "down") => {
-    if (direction === "up" && index === 0) return;
-    if (direction === "down" && index === homepageModules.length - 1) return;
-    const targetIdx = direction === "up" ? index - 1 : index + 1;
-    setHomepageModules((prev) => {
-      const next = [...prev];
-      const temp = next[index];
-      next[index] = next[targetIdx];
-      next[targetIdx] = temp;
-      return next;
-    });
-  };
-
-  const handleToggleModule = (id: string) => {
-    setHomepageModules((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m))
-    );
-  };
-
-  const handleModuleDragStart = (e: React.DragEvent, index: number) => {
-    setDraggedModuleIdx(index);
-    e.dataTransfer.effectAllowed = "move";
-  };
-
-  const handleModuleDragOver = (e: React.DragEvent, index: number) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    if (dragOverModuleIdx !== index) {
-      setDragOverModuleIdx(index);
-    }
-  };
-
-  const handleModuleDrop = (e: React.DragEvent, targetIndex: number) => {
-    e.preventDefault();
-    if (draggedModuleIdx === null || draggedModuleIdx === targetIndex) {
-      setDraggedModuleIdx(null);
-      setDragOverModuleIdx(null);
-      return;
-    }
-    setHomepageModules((prev) => {
-      const next = [...prev];
-      const [draggedItem] = next.splice(draggedModuleIdx, 1);
-      next.splice(targetIndex, 0, draggedItem);
-      return next;
-    });
-    setDraggedModuleIdx(null);
-    setDragOverModuleIdx(null);
-  };
-
   const handleSaveHomepageModules = async () => {
     setSavingModules(true);
     try {
@@ -969,9 +835,9 @@ export default function AdminPortalPage() {
           localStorage.setItem("tethera_homepage_modules", JSON.stringify(homepageModules));
           window.dispatchEvent(new Event("tethera_homepage_updated"));
         }
-        showToast("Homepage layout module order saved successfully.");
+        showToast("Homepage layout saved.");
       } else {
-        alert(data.error || "Failed to save module order");
+        alert(data.detail || data.error || "Could not save homepage layout.");
       }
     } catch (err: any) {
       alert("Error saving layout: " + err.message);
@@ -980,26 +846,12 @@ export default function AdminPortalPage() {
     }
   };
 
-  const handleResetHomepageModules = async () => {
-    if (!confirm("Reset homepage module order to standard factory default?")) return;
-    setHomepageModules(DEFAULT_HOMEPAGE_MODULES);
-    try {
-      await fetch("/api/admin/homepage-modules", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ modules: DEFAULT_HOMEPAGE_MODULES }),
-      });
-      if (typeof window !== "undefined") {
-        localStorage.setItem("tethera_homepage_modules", JSON.stringify(DEFAULT_HOMEPAGE_MODULES));
-        window.dispatchEvent(new Event("tethera_homepage_updated"));
-      }
-      showToast("Homepage layout reset to default order.");
-    } catch (err: any) {
-      alert("Error resetting layout: " + err.message);
-    }
+  const handleResetHomepageModules = () => {
+    setHomepageModules(previous => {
+      const brandLogos = previous.find(module => module.id === "brand_marquee")?.brandLogos;
+      return DEFAULT_HOMEPAGE_MODULES.map(module =>
+        module.id === "brand_marquee" && brandLogos !== undefined ? { ...module, brandLogos } : module);
+    });
   };
 
   const handleSaveCustomPcHero = async () => {
@@ -1044,25 +896,20 @@ export default function AdminPortalPage() {
     setFeaturedPrebuiltIds(nextIds);
   };
 
-  const handleToggleFeaturedPrebuilt = (id: string) => {
-    const isSelected = featuredPrebuiltIds.includes(id);
-    if (isSelected) {
-      if (featuredPrebuiltIds.length <= 1) {
-        showToast("At least one prebuilt system must remain featured.");
-        return;
-      }
-      setFeaturedPrebuiltIds(featuredPrebuiltIds.filter((item) => item !== id));
-    } else {
-      if (featuredPrebuiltIds.length >= 4) {
-        showToast("Maximum of 4 featured systems allowed. Remove a system first to replace it.");
-        return;
-      }
-      setFeaturedPrebuiltIds([...featuredPrebuiltIds, id]);
-    }
+  const handleReplaceFeaturedPrebuilt = (index: number, id: string) => {
+    setFeaturedPrebuiltIds(previous => {
+      if (index > previous.length || index >= 4 || previous.includes(id)) return previous;
+      const next = [...previous];
+      next[index] = id;
+      return next;
+    });
   };
 
-  const handleSaveFeaturedPrebuilts = async () => {
-    if (featuredPrebuiltIds.length !== 4) {
+  const handleSaveFeaturedPrebuilts = async (sectionName?: string) => {
+    const ids = featuredPrebuiltIds.length === 4 ? featuredPrebuiltIds : undefined;
+    const modules = sectionName === undefined ? undefined : homepageModules.map(module =>
+      module.id === "prebuilt_systems" ? { ...module, name: sectionName } : module);
+    if (!ids && !modules) {
       showToast("Please select exactly 4 featured prebuilt systems.");
       return;
     }
@@ -1074,20 +921,22 @@ export default function AdminPortalPage() {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ featuredPrebuiltIds }),
+        body: JSON.stringify({ featuredPrebuiltIds: ids, modules }),
       });
       const data = await res.json();
       if (data.success) {
+        if (sectionName !== undefined) {
+          setHomepageModules(previous => previous.map(module =>
+            module.id === "prebuilt_systems" ? { ...module, name: sectionName } : module));
+        }
         if (typeof window !== "undefined") {
-          localStorage.setItem(
-            "tethera_featured_prebuilt_ids",
-            JSON.stringify(featuredPrebuiltIds)
-          );
+          if (ids) localStorage.setItem("tethera_featured_prebuilt_ids", JSON.stringify(data.featuredPrebuiltIds));
+          if (modules) localStorage.setItem("tethera_homepage_modules", JSON.stringify(data.modules));
           window.dispatchEvent(new Event("tethera_homepage_updated"));
         }
-        showToast("Featured prebuilt systems saved successfully.");
+        showToast(modules ? "Featured PC section saved." : "Featured prebuilt systems saved successfully.");
       } else {
-        alert(data.error || "Failed to save featured prebuilt systems");
+        alert(data.detail || data.error || "Could not save the featured PC section.");
       }
     } catch (err: any) {
       alert("Error saving featured prebuilt systems: " + err.message);
@@ -1096,35 +945,18 @@ export default function AdminPortalPage() {
     }
   };
 
-  const handleResetFeaturedPrebuilts = async () => {
-    if (!confirm("Reset featured prebuilt systems to standard factory defaults?")) return;
+  const handleResetFeaturedPrebuilts = () => {
     setFeaturedPrebuiltIds(DEFAULT_FEATURED_PREBUILT_IDS);
-    try {
-      await fetch("/api/admin/homepage-modules", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ featuredPrebuiltIds: DEFAULT_FEATURED_PREBUILT_IDS }),
-      });
-      if (typeof window !== "undefined") {
-        localStorage.setItem(
-          "tethera_featured_prebuilt_ids",
-          JSON.stringify(DEFAULT_FEATURED_PREBUILT_IDS)
-        );
-        window.dispatchEvent(new Event("tethera_homepage_updated"));
-      }
-      showToast("Featured prebuilt systems reset to default slots.");
-    } catch (err: any) {
-      alert("Error resetting featured systems: " + err.message);
-    }
   };
 
   // --------------------------------------------------------------------------
   // ORDER STAGES MANAGEMENT & REJECTION
   // --------------------------------------------------------------------------
-  const advanceOrderStage = async (orderId: string, nextStatus: string) => {
+  const advanceOrderStage = async (orderId: string, nextStatus: string, expectedStatus: string) => {
+    if (nextStatus === "collected") {
+      window.open(`/admin/orders/${encodeURIComponent(orderId)}#pickup-handoff`, "_blank", "noopener,noreferrer");
+      return;
+    }
     try {
       const res = await fetch("/api/admin/orders", {
         method: "PUT",
@@ -1132,19 +964,20 @@ export default function AdminPortalPage() {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ orderId, nextStatus }),
+        body: JSON.stringify({ orderId, nextStatus, expectedStatus }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message);
         void orderPage.reload();
         setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
+          prev.map((o) => (o.id === orderId ? { ...o, ...data.order } : o))
         );
         setSelectedOrderForDrawer((prev: any) =>
-          prev && prev.id === orderId ? { ...prev, status: nextStatus } : prev
+          prev && prev.id === orderId ? { ...prev, ...data.order } : prev
         );
       } else {
+        if (res.status === 409) void orderPage.reload();
         alert(data.error || "Failed to update order stage");
       }
     } catch (err: any) {
@@ -1171,6 +1004,7 @@ export default function AdminPortalPage() {
         body: JSON.stringify({
           orderId: rejectModalOrder.id,
           nextStatus: "cancelled",
+          expectedStatus: rejectModalOrder.status,
           notes: `[ORDER REJECTED]: ${finalReason}`,
         }),
       });
@@ -1182,7 +1016,7 @@ export default function AdminPortalPage() {
         setOrders((prev) =>
           prev.map((o) =>
             o.id === rejectModalOrder.id
-              ? { ...o, status: "cancelled", notes: `[ORDER REJECTED]: ${finalReason}` }
+              ? { ...o, ...data.order }
               : o
           )
         );
@@ -1195,49 +1029,6 @@ export default function AdminPortalPage() {
       alert(err.message);
     } finally {
       setRejectingSubmitting(false);
-    }
-  };
-
-  const dispatchCourier = async () => {
-    if (!dispatchModalOrder) return;
-    setDispatchingLoading(true);
-    try {
-      const res = await fetch("/api/admin/courier/dispatch", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          orderId: dispatchModalOrder.id,
-          packingConfirmed,
-          ...(reconcileProviderId.trim()?{action:"reconcile",biteshipOrderId:reconcileProviderId.trim()}:{}),
-          courierProvider: selectedCourierProvider,
-          serviceCode: selectedServiceCode,
-          deliveryType: pickupMode,
-          deliveryDate: pickupMode === "scheduled" ? pickupDate : undefined,
-          deliveryTime: pickupMode === "scheduled" ? pickupTime : undefined,
-        }),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        showToast(data.message);
-        void orderPage.reload();
-        setOrders((prev) =>
-          prev.map((o) => (o.id === dispatchModalOrder.id ? {...o,...data.order} : o))
-        );
-        setSelectedOrderForDrawer((prev: any) =>
-          prev && prev.id === dispatchModalOrder.id ? {...prev,...data.order} : prev
-        );
-        setDispatchModalOrder(null);
-      } else {
-        alert(data.error || "Failed to dispatch courier via Biteship");
-      }
-    } catch (err: any) {
-      alert(err.message);
-    } finally {
-      setDispatchingLoading(false);
     }
   };
 
@@ -1314,32 +1105,6 @@ export default function AdminPortalPage() {
   // --------------------------------------------------------------------------
   // PRODUCT MANIPULATION (EDIT / CATEGORY / IMAGES / DELETE / CREATE)
   // --------------------------------------------------------------------------
-  const handleSaveProductEdit = async () => {
-    if (!editingProduct) return;
-    try {
-      const res = await fetch("/api/admin/products", {
-        method: "PUT",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(editingProduct),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        showToast("Product changes, category, and images saved successfully.");
-        await productPage.reload();
-        setEditingProduct(null);
-      } else {
-        alert(data.error || "Failed to save product");
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
   const handleDeleteProduct = async (productId: string, productName: string) => {
     if (!confirm(`Are you sure you want to permanently delete '${productName}'? (Superadmin action)`)) {
       return;
@@ -1353,91 +1118,9 @@ export default function AdminPortalPage() {
       const data = await res.json();
       if (data.success) {
         showToast(data.message);
-        await productPage.reload();
+        await refreshProductPages();
       } else {
         alert(data.error || "Failed to delete product");
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
-  const openEditProductModal = (prod: any) => {
-    const images = Array.isArray(prod.images) && prod.images.length > 0
-      ? prod.images
-      : prod.image ? [prod.image] : [];
-    setEditingProduct({
-      ...prod,
-      images,
-      sale_price: prod.sale_price ?? null,
-      variations: Array.isArray(prod.variations) ? prod.variations : (prod.specs?.variations || []),
-    });
-  };
-
-  const handleCreateProduct = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const formData = new FormData(form);
-
-    const categorySlug = (formData.get("category_slug") as string) || "cpu";
-    const selectedCat = HARDWARE_CATEGORIES.find((c) => c.slug === categorySlug);
-
-    const primaryImg =
-      (newProductImages.length > 0 && newProductImages[0]) ||
-      newProductImageUrl ||
-      (formData.get("image_url") as string) ||
-      "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=500&auto=format&fit=crop&q=60";
-
-    const allImages = newProductImages.length > 0 ? newProductImages : [primaryImg];
-
-    const retailPriceNum = Number(formData.get("retail_price")) || Number(newProductRetailPrice);
-    const salePriceNum =
-      newProductDiscountEnabled && Number(newProductSalePrice) > 0 && Number(newProductSalePrice) < retailPriceNum
-        ? Number(newProductSalePrice)
-        : null;
-
-    const payload = {
-      name: formData.get("name") as string,
-      brand: formData.get("brand") as string,
-      sku: formData.get("sku") as string,
-      category_slug: categorySlug,
-      pc_builder_slot: selectedCat?.slot || null,
-      retail_price: retailPriceNum,
-      sale_price: salePriceNum,
-      initial_stock: Number(formData.get("initial_stock")),
-      description: newProductDescription || (formData.get("description") as string),
-      images: allImages,
-      specs: {
-        socket: (formData.get("spec_socket") as string) || undefined,
-        tdpWatts: Number(formData.get("spec_tdp")) || undefined,
-      },
-    };
-
-    try {
-      const res = await fetch("/api/admin/products", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        showToast(data.message);
-        await productPage.reload();
-        setNewProductModalOpen(false);
-        setNewProductImageUrl("");
-        setNewProductImages([]);
-        setNewProductDescription("");
-        setNewProductRetailPrice("");
-        setNewProductSalePrice("");
-        setNewProductDiscountPercent("");
-        setNewProductDiscountEnabled(false);
-      } else {
-        alert(data.error || "Failed to create product");
       }
     } catch (err: any) {
       alert(err.message);
@@ -1496,9 +1179,14 @@ export default function AdminPortalPage() {
     const description = (formData.get("description") as string) || "";
     const discount_type = (formData.get("discount_type") as string) || "percentage";
     const discount_value = Number(formData.get("discount_value") || 0);
-    const min_spend = Number(formData.get("min_spend")) || undefined;
-    const max_discount = Number(formData.get("max_discount")) || undefined;
-    const max_global_uses = Number(formData.get("max_global_uses")) || Number(formData.get("usage_limit")) || undefined;
+    const optionalAmount = (name: string) => {
+      const value = formData.get(name);
+      return value !== null && value !== "" ? Number(value) : undefined;
+    };
+    const min_spend = optionalAmount("min_spend");
+    const max_discount = optionalAmount("max_discount");
+    const max_global_uses = optionalAmount("max_global_uses");
+    const max_uses_per_user = optionalAmount("max_uses_per_user");
     const starts_at = (formData.get("starts_at") as string) || undefined;
     const ends_at = (formData.get("ends_at") as string) || undefined;
 
@@ -1511,12 +1199,19 @@ export default function AdminPortalPage() {
       min_spend,
       max_discount,
       max_global_uses,
-      usage_limit: max_global_uses,
+      max_uses_per_user,
+      ...(discount_type === "buy_x_get_y" && { buy_x_get_y: {
+        buy_sku: formData.get("buy_sku"),
+        buy_quantity: Number(formData.get("buy_quantity")),
+        get_sku: formData.get("get_sku"),
+        get_discount_percent: Number(formData.get("get_discount_percent")),
+      } }),
       starts_at,
       ends_at,
     };
 
     try {
+      readPromotionCreation(Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined)));
       const res = await fetch("/api/admin/promotions", {
         method: "POST",
         headers: {
@@ -1540,54 +1235,6 @@ export default function AdminPortalPage() {
   };
 
   // BANNER CREATION & REORDERING
-  const handleSaveNewBanner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newBannerForm.title || !newBannerForm.cta_link) {
-      alert("Banner Title and CTA link are required.");
-      return;
-    }
-
-    try {
-      const payload = {
-        ...newBannerForm,
-        type: newBannerForm.image_url ? "image" : "content",
-      };
-
-      const res = await fetch("/api/admin/banners", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        showToast("New promotional banner added successfully.");
-        setBanners((prev) => [...prev, data.banner].sort((a, b) => a.display_order - b.display_order));
-        setNewBannerModalOpen(false);
-        setNewBannerForm({
-          title: "New High-Performance Drop",
-          highlight: "Exclusive Allocation • Limited Supply",
-          description: "Experience ultra-fast gaming and computing with official manufacturer guaranteed hardware.",
-          badge: "Special Promotion",
-          badge_type: "event",
-          cta_text: "Explore Collection",
-          cta_link: "/components",
-          image_url: "",
-          hide_overlay: false,
-          perk: "Full 3-Year Official Manufacturer Warranty",
-          display_order: banners.length + 1,
-        });
-      } else {
-        alert(data.error || "Failed to create banner");
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
   const handleDeleteBanner = async (bannerId: string) => {
     if (!confirm("Are you sure you want to delete this banner?")) return;
     try {
@@ -1631,56 +1278,26 @@ export default function AdminPortalPage() {
     }
   };
 
-  const handleMoveBannerOrder = async (bannerId: string, direction: "up" | "down") => {
-    const sorted = [...banners].sort((a, b) => a.display_order - b.display_order);
-    const index = sorted.findIndex((b) => b.id === bannerId);
-    if (index === -1) return;
-
-    if (direction === "up" && index === 0) return;
-    if (direction === "down" && index === sorted.length - 1) return;
-
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    const currentBanner = sorted[index];
-    const swapBanner = sorted[targetIndex];
-
-    const currentNewOrder = swapBanner.display_order;
-    const swapNewOrder = currentBanner.display_order;
-
-    try {
-      // Update both orders
-      await Promise.all([
-        fetch("/api/admin/banners", {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ id: currentBanner.id, display_order: currentNewOrder }),
-        }),
-        fetch("/api/admin/banners", {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ id: swapBanner.id, display_order: swapNewOrder }),
-        }),
-      ]);
-
-      setBanners((prev) =>
-        prev
-          .map((b) => {
-            if (b.id === currentBanner.id) return { ...b, display_order: currentNewOrder };
-            if (b.id === swapBanner.id) return { ...b, display_order: swapNewOrder };
-            return b;
-          })
-          .sort((a, b) => a.display_order - b.display_order)
-      );
-
-      showToast(`Banner display order updated (${direction === "up" ? "moved up" : "moved down"}).`);
-    } catch (err: any) {
-      alert("Failed to reorder banners: " + err.message);
+  const handleReorderBanners = async (previousIds: string[], orderedIds: string[]) => {
+    const response = await fetch("/api/admin/banners", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ previousIds, orderedIds }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      if (response.status === 409) {
+        const fresh = await fetch("/api/admin/banners").then(res => res.json()).catch(() => null);
+        if (fresh?.success) setBanners(fresh.banners);
+      }
+      throw new Error(result.detail || "Could not save banner order.");
     }
+    const positions = new Map(orderedIds.map((id, index) => [id, index + 1]));
+    setBanners(previous => previous.map(banner => ({
+      ...banner,
+      display_order: positions.get(banner.id) ?? banner.display_order,
+    })));
+    showToast("Banner order saved.");
   };
 
   // ==========================================================================
@@ -1689,28 +1306,16 @@ export default function AdminPortalPage() {
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-[#0A0B0E] text-slate-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden selection:bg-[#37baf2]/30 selection:text-white">
+        <div className="absolute right-4 top-4 z-20"><AdminThemeToggle /></div>
+
         {/* Ambient Gradient Glows */}
         <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[500px] h-[500px] bg-[#37baf2]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-1/4 left-1/3 w-[400px] h-[400px] bg-[#52E394]/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-md w-full relative z-10 space-y-6">
-          <div className="text-center space-y-3">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-[#37baf2] to-[#126891] p-0.5 shadow-2xl shadow-[#37baf2]/20 mx-auto">
-              <div className="w-full h-full bg-[#0A0B0E] rounded-[14px] flex items-center justify-center">
-                <ShieldCheck className="w-8 h-8 text-[#37baf2]" />
-              </div>
-            </div>
-            <div>
-              <h1 className="text-2xl font-black tracking-tight text-white flex items-center justify-center gap-2">
-                Incus Control Center
-                <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-[#37baf2]/20 text-[#37baf2] border border-[#37baf2]/30">
-                  Flux
-                </span>
-              </h1>
-              <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-                Restricted portal for Incus Hardware administrative and store operations.
-              </p>
-            </div>
+          <div className="space-y-5 text-center">
+            <IncusLogo className="admin-brand-logo mx-auto h-24 w-auto max-w-full" />
+            <h1 className="text-2xl font-bold tracking-tight text-white">Admin Panel</h1>
           </div>
 
           <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5">
@@ -1723,13 +1328,15 @@ export default function AdminPortalPage() {
 
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Clearance Identifier / Email
+                <label htmlFor="staff-identifier" className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Email or phone number
                 </label>
                 <input
+                  id="staff-identifier"
                   type="text"
+                  autoComplete="username"
                   required
-                  placeholder="admin@tethera.com or superadmin"
+                  placeholder="you@example.com"
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
                   className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#37baf2] transition"
@@ -1737,11 +1344,13 @@ export default function AdminPortalPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Clearance Password
+                <label htmlFor="staff-password" className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Password
                 </label>
                 <input
+                  id="staff-password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   placeholder="••••••••••••"
                   value={loginPassword}
@@ -1749,10 +1358,6 @@ export default function AdminPortalPage() {
                   className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#37baf2] transition"
                 />
               </div>
-
-              {!demoAccess && <label className="block text-xs text-slate-300">Authenticator code
-                <input aria-label="Authenticator code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\D/g,""))} className="mt-2 w-full rounded-xl bg-[#0A0B0E] px-4 py-3 text-white" />
-              </label>}
 
               <button
                 type="submit"
@@ -1764,7 +1369,7 @@ export default function AdminPortalPage() {
                 ) : (
                   <Lock className="w-4 h-4" />
                 )}
-                <span>Authenticate Clearance</span>
+                <span>Sign in</span>
               </button>
             </form>
 
@@ -1825,34 +1430,12 @@ export default function AdminPortalPage() {
           onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
           user={user}
           isSuperAdmin={isSuperAdmin}
-          onQuickAction={
-            activeTab === "products"
-              ? () => {
-                  setNewProductImageUrl("");
-                  setNewProductImages([]);
-                  setNewProductRetailPrice("");
-                  setNewProductSalePrice("");
-                  setNewProductDiscountPercent("");
-                  setNewProductDiscountEnabled(false);
-                  setNewProductModalOpen(true);
-                }
-              : activeTab === "promotions"
-              ? () => setNewBannerModalOpen(true)
-              : undefined
-          }
-          quickActionLabel={
-            activeTab === "products"
-              ? "New Hardware Item"
-              : activeTab === "promotions"
-              ? "New Hero Banner"
-              : undefined
-          }
         />
 
         {/* Content Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1920px] w-full mx-auto">
           {/* Action Required Notification Banner */}
-          {notificationsData.totalActionCount > 0 && !notificationsDismissed && (
+          {activeTab !== "products" && notificationsData.totalActionCount > 0 && !notificationsDismissed && (
             <div className="bg-[#12141A] border border-amber-500/30 rounded-2xl p-4 transition-all duration-300">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 flex-wrap">
@@ -1917,8 +1500,7 @@ export default function AdminPortalPage() {
             </div>
           )}
 
-          {activeTab === "orders" && <CollectionControls refine orders meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
-          {activeTab === "products" && <CollectionControls refine meta={productPage.meta} query={productPage.query} onQuery={productPage.setQuery} loading={productPage.loading} error={productPage.error} />}
+          {activeTab === "orders" && !showCompletedOrders && <CollectionControls refine orders meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
           {activeTab === "crm" && <CollectionControls refine meta={customerPage.meta} query={customerPage.query} onQuery={customerPage.setQuery} loading={customerPage.loading} error={customerPage.error} />}
           {(activeTab === "overview" || activeTab === "analytics") && (orderPage.meta.total>orders.length || productPage.meta.total>products.length) && <p role="status" className="mb-4 text-sm text-amber-300">This overview covers the loaded pages of orders and products. Use their lists to search or review other pages.</p>}
           {/* Active Tab View with Flux Smooth Transition */}
@@ -1933,14 +1515,8 @@ export default function AdminPortalPage() {
                 analyticsData={analyticsData}
                 onNavigateTab={(tab) => setActiveTab(tab)}
                 onInspectOrder={(ord) => setSelectedOrderForDrawer(ord)}
-                onUpdateStatus={(orderId, status) => advanceOrderStage(orderId, status)}
+                onUpdateStatus={advanceOrderStage}
                 onOpenNewProductModal={() => {
-                  setNewProductImageUrl("");
-                  setNewProductImages([]);
-                  setNewProductRetailPrice("");
-                  setNewProductSalePrice("");
-                  setNewProductDiscountPercent("");
-                  setNewProductDiscountEnabled(false);
                   setNewProductModalOpen(true);
                 }}
               />
@@ -1952,9 +1528,14 @@ export default function AdminPortalPage() {
             {activeTab === "orders" && (
               <FluxOrdersTab
                 orders={orders}
+                completedHistory={completedOrderPage}
+                showCompleted={showCompletedOrders}
+                onShowCompleted={setShowCompletedOrders}
+                canRevert={user?.role === "SUPER_ADMIN"}
+                onReverted={() => { void orderPage.reload(); }}
                 onInspectOrder={(ord) => setSelectedOrderForDrawer(ord)}
-                onOpenDispatchModal={(ord) => {setReconcileProviderId("");setDispatchModalOrder(ord);}}
-                onUpdateStatus={(orderId, status) => advanceOrderStage(orderId, status)}
+                onOpenDispatchModal={setDispatchModalOrder}
+                onUpdateStatus={advanceOrderStage}
                 onSimulateCourierFailure={demoShipping?handleSimulateCourierFailure:undefined}
                 onOpenRejectModal={(ord) => {
                   setRejectModalOrder(ord);
@@ -1967,34 +1548,32 @@ export default function AdminPortalPage() {
             {/* Tab 2: Products */}
             {activeTab === "products" && (
               <FluxProductsTab
-                products={products}
+                products={stockPage.rows}
+                collection={{ ...stockPage, reload: refreshProductPages }}
+                canEdit={user?.role === "SUPER_ADMIN" || user?.role === "CATALOG_MANAGER"}
                 onOpenNewProductModal={() => {
-                  setNewProductImageUrl("");
-                  setNewProductImages([]);
-                  setNewProductRetailPrice("");
-                  setNewProductSalePrice("");
-                  setNewProductDiscountPercent("");
-                  setNewProductDiscountEnabled(false);
                   setNewProductModalOpen(true);
                 }}
-                onEditProduct={(p) => openEditProductModal(p)}
                 onDeleteProduct={(id) => {
-                  const prod = products.find((x) => x.id === id);
+                  const prod = stockPage.rows.find((x) => x.id === id);
                   handleDeleteProduct(id, prod?.name || "Product");
                 }}
               />
             )}
 
             {/* Tab 3: Promotions & Featured Prebuilt Systems (Homepage Showcase) */}
+            {activeTab === "purchasing" && canManagePurchases(user?.role) && <PurchasingPanel />}
+
             {activeTab === "promotions" && (
               <FluxPromotionsTab
                 banners={banners}
+                onReorderBanners={handleReorderBanners}
+                openHomepageBanners={openHomepageBanners}
                 homepageModules={homepageModules}
                 setHomepageModules={setHomepageModules}
                 customPcHeroConfig={customPcHeroConfig}
                 setCustomPcHeroConfig={setCustomPcHeroConfig}
                 featuredPrebuiltIds={featuredPrebuiltIds}
-                setFeaturedPrebuiltIds={setFeaturedPrebuiltIds}
                 promotions={promotions}
                 handleResetHomepageModules={handleResetHomepageModules}
                 handleSaveHomepageModules={handleSaveHomepageModules}
@@ -2005,8 +1584,7 @@ export default function AdminPortalPage() {
                 handleSaveFeaturedPrebuilts={handleSaveFeaturedPrebuilts}
                 savingFeaturedPrebuilts={savingFeaturedPrebuilts}
                 handleMoveFeaturedPrebuilt={handleMoveFeaturedPrebuilt}
-                handleToggleFeaturedPrebuilt={handleToggleFeaturedPrebuilt}
-                onOpenNewBannerModal={() => setNewBannerModalOpen(true)}
+                handleReplaceFeaturedPrebuilt={handleReplaceFeaturedPrebuilt}
                 onDeleteBanner={(id) => handleDeleteBanner(id)}
                 onToggleBannerActive={(id, curr) => toggleBannerActive(id, curr)}
                 onOpenNewPromoModal={() => setNewPromoModalOpen(true)}
@@ -2043,7 +1621,7 @@ export default function AdminPortalPage() {
                 setAnalyticsSortOrder={setAnalyticsSortOrder}
                 setSelectedItemAnalytics={setSelectedItemAnalytics}
                 formatRupiah={formatRupiah}
-                categories={HARDWARE_CATEGORIES}
+                categories={[...HARDWARE_CATEGORIES]}
               />
             )}
           </div>
@@ -2052,15 +1630,18 @@ export default function AdminPortalPage() {
 
       {/* Slide-over Right Drawers */}
       <FluxOrderDrawer
+        canRevert={user?.role === "SUPER_ADMIN"}
+        onReverted={() => { setSelectedOrderForDrawer(null); void orderPage.reload(); }}
         onRefundStatus={(id,status)=>{void orderPage.reload();setOrders(prev=>prev.map(order=>order.id===id?{...order,status:status as any}:order));setSelectedOrderForDrawer((prev:any)=>prev?.id===id?{...prev,status}:prev);}}
-        canDispatchParcels={user?.role==="SUPER_ADMIN"||user?.role==="FULFILLMENT_OPERATOR"}
+        canDispatch={user?.role==="SUPER_ADMIN"||user?.role==="FULFILLMENT_OPERATOR"}
         canManageReturns={user?.role==="SUPER_ADMIN"}
+        canInspectReturns={user?.role==="SUPER_ADMIN"||user?.role==="FULFILLMENT_OPERATOR"}
         canReadReturns={user?.role!=="CATALOG_MANAGER"}
         order={selectedOrderForDrawer}
         onSimulateWebhook={demoShipping?handleSimulateBiteshipWebhook:undefined}
         onClose={() => setSelectedOrderForDrawer(null)}
-        onOpenDispatchModal={(ord) => {setReconcileProviderId("");setDispatchModalOrder(ord);}}
-        onUpdateStatus={(orderId, status) => advanceOrderStage(orderId, status)}
+        onOpenDispatchModal={setDispatchModalOrder}
+        onUpdateStatus={advanceOrderStage}
       />
 
       <FluxCustomerDrawer
@@ -2072,306 +1653,6 @@ export default function AdminPortalPage() {
           setSelectedOrderForDrawer(ord);
         }}
       />
-
-      {/* ====================================================================== */}
-      {/* MODAL 1: EDIT PRODUCT (CATEGORY SELECTOR & PC IMAGE UPLOAD)            */}
-      {/* ====================================================================== */}
-      {editingProduct && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-6 lg:p-8 overflow-hidden">
-          <div className="bg-[#0F1117] border border-white/10 rounded-2xl sm:rounded-3xl max-w-5xl xl:max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-6 sm:px-8 py-5 border-b border-white/10 bg-[#12141A] flex items-center justify-between shrink-0">
-              <div>
-                <h3 className="font-bold text-white text-lg sm:text-xl tracking-tight">Edit Hardware Product</h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Update details, hardware category, pricing, inventory, rich overview, images, and variations.
-                </p>
-              </div>
-              <button
-                onClick={() => setEditingProduct(null)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors border border-white/10"
-                aria-label="Close edit product modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Scrollable Body */}
-            <div className="flex-1 overflow-y-auto px-6 sm:px-8 lg:px-10 py-6 sm:py-8 space-y-8 bg-[#0A0B0E]">
-              {/* Section 1: General Information */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  General Information
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-6">
-                  {/* Product Name & Brand */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Product Name</label>
-                      <input
-                        type="text"
-                        value={editingProduct.name}
-                        onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Brand</label>
-                      <input
-                        type="text"
-                        value={editingProduct.brand}
-                        onChange={(e) => setEditingProduct({ ...editingProduct, brand: e.target.value })}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Category Selector & SKU */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                        Product Category (Hardware Slot)
-                      </label>
-                      <select
-                        value={editingProduct.category_slug || "cpu"}
-                        onChange={(e) => {
-                          const newSlug = e.target.value;
-                          const matched = HARDWARE_CATEGORIES.find((c) => c.slug === newSlug);
-                          setEditingProduct({
-                            ...editingProduct,
-                            category_slug: newSlug,
-                            pc_builder_slot: matched?.slot || editingProduct.pc_builder_slot,
-                          });
-                        }}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-zinc-400 transition-colors"
-                      >
-                        {HARDWARE_CATEGORIES.map((c) => (
-                          <option key={c.slug} value={c.slug}>
-                            {c.name} (Slot: {c.slot})
-                          </option>
-                        ))}
-                      </select>
-                      <span className="text-xs text-zinc-500 mt-2 block">
-                        Assigned Builder Slot: <strong className="text-zinc-300 font-medium">{editingProduct.pc_builder_slot || "none"}</strong>
-                      </span>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">SKU</label>
-                      <input
-                        type="text"
-                        value={editingProduct.sku}
-                        onChange={(e) => setEditingProduct({ ...editingProduct, sku: e.target.value })}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Pricing & Inventory */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Pricing and Inventory
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-6">
-                  {/* Retail Price and Stock on Hand */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                        Retail Price (Original MSRP)
-                      </label>
-                      <input
-                        type="number"
-                        value={editingProduct.retail_price}
-                        onChange={(e) => {
-                          const newRetail = Number(e.target.value);
-                          setEditingProduct({
-                            ...editingProduct,
-                            retail_price: newRetail,
-                          });
-                        }}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                        Store Stock on Hand (Inventory)
-                      </label>
-                      <input
-                        type="number"
-                        value={editingProduct.stock_on_hand}
-                        onChange={(e) =>
-                          setEditingProduct({ ...editingProduct, stock_on_hand: Number(e.target.value) })
-                        }
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Promotional Discount Fields */}
-                  <div className="pt-6 border-t border-white/10 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-zinc-400 flex items-center gap-2">
-                        <Tag className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>Promotional Discount and Sale Pricing</span>
-                      </span>
-                      {editingProduct.sale_price ? (
-                        <button
-                          type="button"
-                          onClick={() => setEditingProduct({ ...editingProduct, sale_price: null })}
-                          className="text-xs text-zinc-400 hover:text-rose-400 font-medium min-h-[44px] inline-flex items-center px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5 transition-colors"
-                        >
-                          Remove Discount
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                          Discounted Sale Price (IDR)
-                        </label>
-                        <input
-                          type="number"
-                          placeholder="Leave empty for regular price"
-                          value={editingProduct.sale_price ?? ""}
-                          onChange={(e) => {
-                            const val = e.target.value ? Number(e.target.value) : null;
-                            setEditingProduct({
-                              ...editingProduct,
-                              sale_price: val,
-                            });
-                          }}
-                          className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400 transition-colors"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                          Discount Percentage (%)
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          max="99"
-                          placeholder="e.g. 15"
-                          value={
-                            editingProduct.sale_price && editingProduct.retail_price && editingProduct.sale_price < editingProduct.retail_price
-                              ? Math.round(((editingProduct.retail_price - editingProduct.sale_price) / editingProduct.retail_price) * 100)
-                              : ""
-                          }
-                          onChange={(e) => {
-                            const percent = Number(e.target.value);
-                            if (percent > 0 && percent < 100 && editingProduct.retail_price) {
-                              const computedSale = Math.round(editingProduct.retail_price * (1 - percent / 100));
-                              setEditingProduct({
-                                ...editingProduct,
-                                sale_price: computedSale,
-                              });
-                            } else if (!e.target.value) {
-                              setEditingProduct({
-                                ...editingProduct,
-                                sale_price: null,
-                              });
-                            }
-                          }}
-                          className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400 transition-colors"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Live Discount Preview Text */}
-                    {editingProduct.sale_price && editingProduct.retail_price && editingProduct.sale_price < editingProduct.retail_price && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#0A0B0E] border border-white/10 text-xs">
-                        <div className="flex items-center gap-3">
-                          <span className="font-bold text-white text-sm">
-                            {formatRupiah(editingProduct.sale_price)}
-                          </span>
-                          <span className="text-zinc-400 line-through text-xs">
-                            {formatRupiah(editingProduct.retail_price)}
-                          </span>
-                          <span className="text-zinc-200 font-semibold px-2 py-0.5 rounded-md bg-white/10 border border-white/10 text-xs">
-                            -{Math.round(((editingProduct.retail_price - editingProduct.sale_price) / editingProduct.retail_price) * 100)}% OFF
-                          </span>
-                        </div>
-                        <span className="text-zinc-400 font-medium">
-                          Customer saves {formatRupiah(editingProduct.retail_price - editingProduct.sale_price)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Rich Description */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Rich Product Description
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-4">
-                  <RichTextEditor
-                    value={editingProduct.description || ""}
-                    onChange={(val) => setEditingProduct({ ...editingProduct, description: val })}
-                    availableImages={editingProduct.images || []}
-                    token={token}
-                    minHeight="260px"
-                  />
-                </div>
-              </div>
-
-              {/* Section 4: Product Gallery Manager */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Media and Images
-                </span>
-                <ProductGalleryManager
-                  images={editingProduct.images || []}
-                  onChange={(newImgs) => setEditingProduct({ ...editingProduct, images: newImgs })}
-                  token={token}
-                  onUploadSuccess={(msg) => showToast(msg)}
-                />
-              </div>
-
-              {/* Section 5: Product Variations Manager */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Product Variations
-                </span>
-                <PackageProfileEditor productId={editingProduct.id} />
-                <ProductVariationsManager
-                  productId={editingProduct.id}
-                  variations={editingProduct.variations || []}
-                  parentImages={editingProduct.images || (editingProduct.image ? [editingProduct.image] : [])}
-                  onChange={(newVars) => setEditingProduct({ ...editingProduct, variations: newVars })}
-                />
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-6 sm:px-8 py-5 border-t border-white/10 bg-[#12141A] flex flex-col sm:flex-row items-center justify-between gap-4 shrink-0">
-              <span className="text-xs text-zinc-400">
-                Changes will only take effect on the store once saved.
-              </span>
-              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-                <button
-                  type="button"
-                  onClick={() => setEditingProduct(null)}
-                  className="min-h-[44px] px-6 py-2.5 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-zinc-300 text-xs font-medium transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveProductEdit}
-                  className="min-h-[44px] px-7 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold transition-all shadow-md"
-                >
-                  Save All Changes
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ====================================================================== */}
       {/* MODAL 2: REJECT ORDER (STOCK OUT OR OTHER REASON)                      */}
@@ -2454,7 +1735,7 @@ export default function AdminPortalPage() {
                 type="button"
                 disabled={rejectingSubmitting}
                 onClick={handleConfirmRejectOrder}
-                className="min-h-[44px] px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs flex items-center gap-1.5"
+                className="min-h-[44px] px-5 py-2 admin-filled-action rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs flex items-center gap-1.5"
               >
                 {rejectingSubmitting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
                 <span>Confirm Rejection</span>
@@ -2464,843 +1745,35 @@ export default function AdminPortalPage() {
         </div>
       )}
 
-      {/* ====================================================================== */}
-      {/* MODAL 3: DISPATCH ON-DEMAND COURIER (GOJEK / GRAB)                     */}
-      {/* ====================================================================== */}
-      {/* ====================================================================== */}
-      {/* MODAL 3: DISPATCH BITESHIP MULTI-COURIER & SCHEDULE PICKUP             */}
-      {/* ====================================================================== */}
       {dispatchModalOrder && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 my-8">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Truck className="w-5 h-5 text-cyan-400" />
-                <div>
-                  <h3 className="font-bold text-white text-base">Biteship Multi-Courier Dispatch</h3>
-                  <p className="text-[11px] text-slate-400">Waybill Generation & Automated Shop Pickup</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setDispatchModalOrder(null)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-300">
-              Order <strong>#{dispatchModalOrder.order_number}</strong> for <strong>{dispatchModalOrder.customer_name}</strong> is packed and ready at Mangga Dua Flagship Hub. Use the saved courier selection to book pickup. Waybill and driver details appear when the provider supplies them.
-            </p>
-
-            {/* Courier Selection Grid */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-300">Saved courier: {selectedCourierProvider} / {selectedServiceCode}</label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {[
-                  {
-                    id: "jne",
-                    name: "JNE Express",
-                    services: "REG, YES",
-                    badge: "JNE",
-                    bg: "bg-[#003399]",
-                    defaultCode: "jne-reg",
-                  },
-                  {
-                    id: "jnt",
-                    name: "J&T Express",
-                    services: "EZ",
-                    badge: "J&T",
-                    bg: "bg-[#ED1C24]",
-                    defaultCode: "jnt-ez",
-                  },
-                  {
-                    id: "sicepat",
-                    name: "SiCepat",
-                    services: "REG, BEST",
-                    badge: "SCP",
-                    bg: "bg-[#D31515]",
-                    defaultCode: "sicepat-reg",
-                  },
-                  {
-                    id: "anteraja",
-                    name: "AnterAja",
-                    services: "REG",
-                    badge: "ANR",
-                    bg: "bg-[#E91E63]",
-                    defaultCode: "anteraja-reg",
-                  },
-                  {
-                    id: "gojek",
-                    name: "Gojek",
-                    services: "GoSend Instant",
-                    badge: "GJ",
-                    bg: "bg-[#00AA13]",
-                    defaultCode: "gojek-instant-bike",
-                  },
-                  {
-                    id: "grab",
-                    name: "Grab",
-                    services: "GrabExpress",
-                    badge: "GB",
-                    bg: "bg-[#00B14F]",
-                    defaultCode: "grab-instant",
-                  },
-                ].map((c) => {
-                  const isSelected = selectedCourierProvider === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      disabled={Boolean(dispatchModalOrder.courier_info?.courier_company)}
-                      type="button"
-                      onClick={() => {
-                        setSelectedCourierProvider(c.id as any);
-                        setSelectedServiceCode(c.defaultCode);
-                      }}
-                      className={`min-h-[44px] p-3 rounded-xl border text-left flex flex-col justify-between transition ${
-                        isSelected
-                          ? "bg-slate-800 border-cyan-400 ring-1 ring-cyan-400"
-                          : "bg-slate-950 border-slate-800 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <div className={`w-7 h-7 rounded-lg ${c.bg} text-white flex items-center justify-center font-black text-xs`}>
-                          {c.badge}
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400" />}
-                      </div>
-                      <div>
-                        <div className="font-bold text-white text-xs">{c.name}</div>
-                        <div className="text-[10px] text-slate-400">{c.services}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Pickup Mode Scheduling Options */}
-            <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5">
-              <label className="block text-xs font-semibold text-slate-300">
-                Automated Hub Pickup Scheduling (Mangga Dua Mall Lt. 3 No. 36):
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPickupMode("now")}
-                  className={`min-h-[44px] p-2.5 rounded-lg border text-xs font-semibold text-left transition flex items-center gap-2 ${
-                    pickupMode === "now"
-                      ? "bg-cyan-950/60 border-cyan-500 text-cyan-300"
-                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  <div>
-                    <div className="font-bold">Immediate Pickup</div>
-                    <div className="text-[10px] opacity-70">Request pickup now</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!demoShipping}
-                  onClick={() => setPickupMode("scheduled")}
-                  className={`min-h-[44px] p-2.5 rounded-lg border text-xs font-semibold text-left transition flex items-center gap-2 ${
-                    pickupMode === "scheduled"
-                      ? "bg-cyan-950/60 border-cyan-500 text-cyan-300"
-                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <div>
-                    <div className="font-bold">{demoShipping?"Schedule Slot":"Scheduling unavailable"}</div>
-                    <div className="text-[10px] opacity-70">Specify date & time</div>
-                  </div>
-                </button>
-              </div>
-
-              {pickupMode === "scheduled" && (
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Pickup Date:</label>
-                    <input
-                      type="date"
-                      value={pickupDate}
-                      onChange={(e) => setPickupDate(e.target.value)}
-                      className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Pickup Time:</label>
-                    <input
-                      type="time"
-                      value={pickupTime}
-                      onChange={(e) => setPickupTime(e.target.value)}
-                      className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-lg p-2 text-xs text-white"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Destination Address Preview */}
-            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs space-y-1">
-              <div className="text-slate-400">Customer Destination:</div>
-              <div className="font-medium text-white">
-                {dispatchModalOrder.shipping_address?.street}, {dispatchModalOrder.shipping_address?.subdistrict},{" "}
-                {dispatchModalOrder.shipping_address?.city} {dispatchModalOrder.shipping_address?.postalCode}
-              </div>
-            </div>
-
-            <label className="block text-xs text-slate-300 space-y-2"><span>Recover an existing booking (optional)</span><input className="w-full rounded-lg bg-slate-900 border border-slate-700 p-3" value={reconcileProviderId} onChange={e=>setReconcileProviderId(e.target.value)} placeholder="Biteship order ID from the provider dashboard" /><span className="block text-slate-400">Use this after an uncertain booking result. It checks that shipment without creating another.</span></label>
-            <label className="flex gap-2 text-xs"><input type="checkbox" checked={packingConfirmed} onChange={e=>setPackingConfirmed(e.target.checked)}/>Packed measurements match the saved quote; fragile contents secured.</label>
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setDispatchModalOrder(null)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={dispatchingLoading}
-                onClick={dispatchCourier}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-2"
-              >
-                {dispatchingLoading ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Checking shipment...</span>
-                  </>
-                ) : (
-                  <>
-                    <Truck className="w-3.5 h-3.5" />
-                    <span>{reconcileProviderId.trim()?"Reconcile existing shipment":"Book courier pickup"}</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <OrderDispatchDialog
+          key={dispatchModalOrder.id}
+          order={dispatchModalOrder}
+          demo={demoShipping}
+          authToken={token}
+          onClose={() => setDispatchModalOrder(null)}
+          onBooked={result => {
+            if (!result.insuranceReview) showToast(result.message);
+            void orderPage.reload();
+            const orderId = dispatchModalOrder.id;
+            setOrders(previous => previous.map(order => order.id === orderId ? { ...order, ...result.order } : order));
+            setSelectedOrderForDrawer((previous: Order | null) => previous?.id === orderId ? { ...previous, ...result.order } : previous);
+          }}
+        />
       )}
 
       {/* ====================================================================== */}
       {/* MODAL 4: ADD NEW HARDWARE ITEM (SUPERADMIN ONLY - WITH PC UPLOAD)      */}
       {/* ====================================================================== */}
       {newProductModalOpen && isSuperAdmin && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-6 lg:p-8 overflow-hidden">
-          <div className="bg-[#0F1117] border border-white/10 rounded-2xl sm:rounded-3xl max-w-5xl xl:max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden font-sans">
-            {/* Modal Header */}
-            <div className="px-6 sm:px-8 py-5 border-b border-white/10 bg-[#12141A] flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <Crown className="w-5 h-5 text-zinc-400" />
-                <div>
-                  <h3 className="font-bold text-white text-lg sm:text-xl tracking-tight">Add New Hardware Item</h3>
-                  <p className="text-xs text-zinc-400 mt-0.5">Create a new component or rig in the database.</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setNewProductModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors border border-white/10"
-                aria-label="Close add hardware modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateProduct} className="flex-1 overflow-y-auto px-6 sm:px-8 lg:px-10 py-6 sm:py-8 space-y-8 bg-[#0A0B0E]">
-              {/* Section 1: General Details */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  General Information
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Product Name</label>
-                      <input
-                        name="name"
-                        required
-                        placeholder="e.g. AMD Ryzen 9 9950X"
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Brand</label>
-                      <input
-                        name="brand"
-                        required
-                        placeholder="e.g. AMD / ASUS / Corsair"
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Category &amp; Builder Slot</label>
-                      <select
-                        name="category_slug"
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-zinc-400 transition-colors"
-                      >
-                        {HARDWARE_CATEGORIES.map((c) => (
-                          <option key={c.slug} value={c.slug}>
-                            {c.name} (Slot: {c.slot})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">SKU</label>
-                      <input
-                        name="sku"
-                        required
-                        placeholder="e.g. AMD-100-9950X"
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Pricing & Stock */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Pricing and Inventory
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Retail Price (IDR)</label>
-                      <input
-                        name="retail_price"
-                        type="number"
-                        required
-                        placeholder="e.g. 10999000"
-                        value={newProductRetailPrice}
-                        onChange={(e) => setNewProductRetailPrice(Number(e.target.value))}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 mb-2">Initial Stock on Hand</label>
-                      <input
-                        name="initial_stock"
-                        type="number"
-                        defaultValue={10}
-                        className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Promotional Discount Inputs */}
-                  <div className="pt-6 border-t border-white/10 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newProductDiscountEnabled}
-                          onChange={(e) => setNewProductDiscountEnabled(e.target.checked)}
-                          className="rounded bg-[#0A0B0E] border-white/20 text-white focus:ring-0"
-                        />
-                        <span className="text-xs font-semibold text-zinc-400 flex items-center gap-2">
-                          <Tag className="w-3.5 h-3.5 text-zinc-400" />
-                          <span>Apply Promotional Discount and Slashed Price</span>
-                        </span>
-                      </label>
-                    </div>
-
-                    {newProductDiscountEnabled && (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                        <div>
-                          <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                            Discounted Sale Price (IDR)
-                          </label>
-                          <input
-                            type="number"
-                            placeholder="e.g. 9499000"
-                            value={newProductSalePrice}
-                            onChange={(e) => {
-                              const val = e.target.value ? Number(e.target.value) : "";
-                              setNewProductSalePrice(val);
-                              if (val && typeof newProductRetailPrice === "number" && newProductRetailPrice > 0) {
-                                setNewProductDiscountPercent(
-                                  Math.round(((newProductRetailPrice - Number(val)) / newProductRetailPrice) * 100)
-                                );
-                              }
-                            }}
-                            className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400 transition-colors"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-zinc-400 mb-2">
-                            Discount Percentage (%)
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="99"
-                            placeholder="e.g. 15"
-                            value={newProductDiscountPercent}
-                            onChange={(e) => {
-                              const pct = e.target.value ? Number(e.target.value) : "";
-                              setNewProductDiscountPercent(pct);
-                              if (pct && typeof newProductRetailPrice === "number" && newProductRetailPrice > 0) {
-                                setNewProductSalePrice(
-                                  Math.round(newProductRetailPrice * (1 - Number(pct) / 100))
-                                );
-                              }
-                            }}
-                            className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400 transition-colors"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {newProductDiscountEnabled &&
-                      typeof newProductSalePrice === "number" &&
-                      typeof newProductRetailPrice === "number" &&
-                      newProductSalePrice > 0 &&
-                      newProductSalePrice < newProductRetailPrice && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#0A0B0E] border border-white/10 text-xs">
-                          <div className="flex items-center gap-3">
-                            <span className="font-bold text-white text-sm">
-                              {formatRupiah(newProductSalePrice)}
-                            </span>
-                            <span className="text-zinc-400 line-through text-xs">
-                              {formatRupiah(newProductRetailPrice)}
-                            </span>
-                            <span className="text-zinc-200 font-semibold px-2 py-0.5 rounded-md bg-white/10 border border-white/10 text-xs">
-                              -{Math.round(((newProductRetailPrice - newProductSalePrice) / newProductRetailPrice) * 100)}% OFF
-                            </span>
-                          </div>
-                          <span className="text-zinc-400 font-medium">
-                            Customer saves {formatRupiah(newProductRetailPrice - newProductSalePrice)}
-                          </span>
-                        </div>
-                      )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Rich Description */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Product Description
-                </span>
-                <div className="bg-[#12141A] border border-white/10 rounded-2xl p-6 sm:p-7 space-y-4">
-                  <RichTextEditor
-                    value={newProductDescription}
-                    onChange={setNewProductDescription}
-                    availableImages={newProductImages}
-                    token={token}
-                    minHeight="260px"
-                  />
-                </div>
-              </div>
-
-              {/* Section 4: Product Gallery */}
-              <div>
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-3 block">
-                  Media and Images
-                </span>
-                <ProductGalleryManager
-                  images={newProductImages}
-                  onChange={setNewProductImages}
-                  token={token}
-                  onUploadSuccess={(msg) => showToast(msg)}
-                />
-              </div>
-
-              {/* Footer Actions */}
-              <div className="px-6 sm:px-8 py-5 border-t border-white/10 bg-[#12141A] -mx-6 sm:-mx-8 lg:-mx-10 -mb-6 sm:-mb-8 flex items-center justify-end gap-3 sticky bottom-0">
-                <button
-                  type="button"
-                  onClick={() => setNewProductModalOpen(false)}
-                  className="min-h-[44px] px-6 py-2.5 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 text-zinc-300 text-xs font-medium transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-7 py-2.5 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold transition-all shadow-md"
-                >
-                  Create Product in Database
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================== */}
-      {/* MODAL 5: ADD BANNER WITH PC UPLOAD & WRITING ON TOP (SUPERADMIN ONLY)   */}
-      {/* ====================================================================== */}
-      {newBannerModalOpen && isSuperAdmin && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-5 my-8">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-cyan-400" />
-                <div>
-                  <h3 className="font-bold text-white text-base">Add Promotional Banner Slide</h3>
-                  <p className="text-xs text-slate-400">Upload background picture & configure writing on top.</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setNewBannerModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveNewBanner} className="space-y-4 text-xs">
-              {/* LIVE CARD PREVIEW WITH WRITING ON TOP */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-cyan-400 uppercase tracking-wider">
-                  Live Preview (How it will appear on the main screen):
-                </label>
-                <div className="h-44 w-full rounded-2xl bg-slate-950 border border-slate-700 relative overflow-hidden shadow-inner">
-                  {newBannerForm.image_url ? (
-                    <img src={newBannerForm.image_url} alt="Banner" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-950" />
-                  )}
-
-                  {!newBannerForm.hide_overlay && (
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/20 p-4 flex flex-col justify-between">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-cyan-400 uppercase ">
-                          {newBannerForm.badge || "FEATURED"}
-                        </span>
-                        <span className="text-xs text-slate-400 ">
-                          Order #{newBannerForm.display_order}
-                        </span>
-                      </div>
-
-                      <div>
-                        <h3 className="text-white font-black text-base line-clamp-1">{newBannerForm.title}</h3>
-                        <p className="text-cyan-300 text-xs font-medium line-clamp-1">{newBannerForm.highlight}</p>
-                        <p className="text-slate-300 text-[11px] line-clamp-1 mt-0.5">{newBannerForm.description}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-emerald-400 font-semibold">{newBannerForm.perk}</span>
-                        <span className="text-xs text-white font-bold uppercase tracking-wider">
-                          {newBannerForm.cta_text} →
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Picture Upload from PC */}
-              <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                <label className="block font-semibold text-slate-300">Background Picture (Upload from PC or URL)</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="file"
-                    ref={bannerFileInputRef}
-                    accept={MEDIA_ACCEPT}
-                    title="JPEG, PNG or WebP; up to 5 MB and 16 megapixels."
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        handleUploadFileFromPC(file, "banner");
-                        e.target.value = "";
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={uploadingImage}
-                    onClick={() => bannerFileInputRef.current?.click()}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap border border-slate-700"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Picture from Computer</span>
-                  </button>
-
-                  <input
-                    type="url"
-                    placeholder="Or paste background image URL..."
-                    value={newBannerForm.image_url}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, image_url: e.target.value })}
-                    className="flex-1 min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white  text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Writing on Top of Picture Fields */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Headline Title (Writing on top)</label>
-                  <input
-                    required
-                    value={newBannerForm.title}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, title: e.target.value })}
-                    placeholder="e.g. Incus Apex White Edition Rig"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Highlight / Subtitle</label>
-                  <input
-                    value={newBannerForm.highlight}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, highlight: e.target.value })}
-                    placeholder="e.g. Free 72-Hour Rig Stress Test Included"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Badge Text</label>
-                  <input
-                    value={newBannerForm.badge}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, badge: e.target.value })}
-                    placeholder="e.g. Limited Time Event / Official Partner"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Display Order (Position on Screen)</label>
-                  <input
-                    type="number"
-                    value={newBannerForm.display_order}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, display_order: Number(e.target.value) })}
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white "
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-300 mb-1">Description Copy</label>
-                <textarea
-                  rows={2}
-                  value={newBannerForm.description}
-                  onChange={(e) => setNewBannerForm({ ...newBannerForm, description: e.target.value })}
-                  placeholder="Design your custom rig with complimentary calibration..."
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Perk / Warranty Line</label>
-                  <input
-                    value={newBannerForm.perk}
-                    onChange={(e) => setNewBannerForm({ ...newBannerForm, perk: e.target.value })}
-                    placeholder="e.g. Full 3-Year Official Manufacturer Warranty"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Button CTA Text & Link</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={newBannerForm.cta_text}
-                      onChange={(e) => setNewBannerForm({ ...newBannerForm, cta_text: e.target.value })}
-                      placeholder="Shop Now"
-                      className="w-1/2 min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                    />
-                    <input
-                      value={newBannerForm.cta_link}
-                      onChange={(e) => setNewBannerForm({ ...newBannerForm, cta_link: e.target.value })}
-                      placeholder="/components/gpu"
-                      className="w-1/2 min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white "
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="hide_overlay"
-                  checked={newBannerForm.hide_overlay}
-                  onChange={(e) => setNewBannerForm({ ...newBannerForm, hide_overlay: e.target.checked })}
-                  className="accent-cyan-500 rounded"
-                />
-                <label htmlFor="hide_overlay" className="text-slate-300 cursor-pointer">
-                  Hide text overlay (Display pure raw picture with no writings on top)
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setNewBannerModalOpen(false)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold"
-                >
-                  Publish Banner to Main Screen
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AdminProductCreator onCancel={() => setNewProductModalOpen(false)} />
       )}
 
       {/* ====================================================================== */}
       {/* MODAL 6: CREATE PROMOTION CODE (SUPERADMIN ONLY)                       */}
       {/* ====================================================================== */}
       {newPromoModalOpen && isSuperAdmin && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="font-bold text-white text-base">Create Promotional Voucher</h3>
-                <p className="text-xs text-slate-400">Configure tiered discounts, minimum spends, and usage limits</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNewPromoModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreatePromo} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Promo Code</label>
-                  <input
-                    name="code"
-                    required
-                    placeholder="e.g. RTXSUPER10"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white uppercase focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Discount Type</label>
-                  <select
-                    name="discount_type"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden cursor-pointer"
-                  >
-                    <option value="percentage">Percentage Off (%)</option>
-                    <option value="fixed_amount">Fixed Amount (IDR)</option>
-                    <option value="free_shipping">Free Shipping</option>
-                    <option value="buy_x_get_y">Buy X Get Y Free</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-300 mb-1">Campaign Title</label>
-                <input
-                  name="title"
-                  required
-                  placeholder="e.g. 10% Off RTX Series GPUs"
-                  className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-300 mb-1">Description (Optional)</label>
-                <input
-                  name="description"
-                  placeholder="e.g. Applies to cart subtotals over 5jt"
-                  className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Discount Value</label>
-                  <input
-                    name="discount_value"
-                    type="number"
-                    min="0"
-                    required
-                    placeholder="e.g. 10 or 150000"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Max Discount Cap (IDR)</label>
-                  <input
-                    name="max_discount"
-                    type="number"
-                    min="0"
-                    placeholder="e.g. 1500000"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Min. Cart Spend (IDR)</label>
-                  <input
-                    name="min_spend"
-                    type="number"
-                    min="0"
-                    placeholder="e.g. 5000000"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Global Usage Limit</label>
-                  <input
-                    name="max_global_uses"
-                    type="number"
-                    min="1"
-                    placeholder="e.g. 100 uses"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Starts At</label>
-                  <input
-                    name="starts_at"
-                    type="date"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Ends At</label>
-                  <input
-                    name="ends_at"
-                    type="date"
-                    className="w-full min-h-[44px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:ring-2 focus:ring-[#37baf2] outline-hidden"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setNewPromoModalOpen(false)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#37baf2] hover:bg-[#52c6f5] text-[#0A0B0E] font-bold shadow-md shadow-[#37baf2]/20 cursor-pointer"
-                >
-                  Activate Voucher
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CreateDiscountCodeDialog onCreate={handleCreatePromo} onDismiss={() => setNewPromoModalOpen(false)} />
       )}
 
       {/* ====================================================================== */}
@@ -3983,18 +2456,12 @@ export default function AdminPortalPage() {
 
             {/* Modal Footer */}
             <div className="flex items-center justify-between pt-4 border-t border-slate-800 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const prodToEdit = selectedItemAnalytics;
-                  setSelectedItemAnalytics(null);
-                  openEditProductModal(prodToEdit);
-                }}
+              <Link href={`/admin/products/${encodeURIComponent(selectedItemAnalytics.id)}`}
                 className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 hover:text-cyan-200 border border-slate-700 text-xs font-semibold transition flex items-center gap-1.5"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>Edit Product Elements</span>
-              </button>
+                <span>Open product</span>
+              </Link>
 
               <button
                 type="button"

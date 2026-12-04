@@ -5,10 +5,11 @@ import { pageInput, queryText, type Pagination } from "./pagination";
 export type CollectionKind = "catalog" | "orders" | "products" | "customers" | "inventory";
 export interface CollectionPage<T = any> { rows: T[]; pagination: Pagination; stats?: any; facets?: any; }
 export interface ListFilters { search?: string; status?: string; sort?: string; id?: string; segment?: string; optInOnly?: boolean; scope?: string; }
-export function listFilters(filters: ListFilters): ListFilters {
+export const COLLECTION_SORT_MODES = ["date-desc", "date-asc", "total-desc", "total-asc"] as const;
+export function listFilters(filters: ListFilters, sortModes: readonly string[] = COLLECTION_SORT_MODES): ListFilters {
   const result = { ...filters, search: queryText(filters.search), status: queryText(filters.status, 40),
     sort: queryText(filters.sort, 24), id: queryText(filters.id, 100), segment: queryText(filters.segment, 40), scope: queryText(filters.scope, 12) || "all" };
-  if (result.sort && !["date-desc", "date-asc", "total-desc", "total-asc"].includes(result.sort)) throw new DatabaseError("sort", "collections", "INVALID_ARGUMENT");
+  if (result.sort && !sortModes.includes(result.sort)) throw new DatabaseError("sort", "collections", "INVALID_ARGUMENT");
   if (result.scope && !["current", "past", "all"].includes(result.scope)) throw new DatabaseError("scope", "collections", "INVALID_ARGUMENT");
   return result;
 }

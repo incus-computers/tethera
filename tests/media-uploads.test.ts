@@ -11,10 +11,19 @@ import { fixtureCookie } from "./support/session";
 
 const png = () => sharp({ create: { width: 32, height: 24, channels: 3, background: "red" } }).png().toBuffer();
 const file = (bytes: Uint8Array, name = "fixture.png", type = "image/png") => new File([new Uint8Array(bytes)], name, { type });
-function request(image?: File, cookie = "", origin = process.env.APP_URL || "http://localhost:3000") {
+function request(image?: File, cookie = "", origin = "http://localhost:3000") {
   const body = new FormData();
   if (image) body.append("file", image);
   return new NextRequest("http://localhost:3000/api/admin/upload", { method: "POST", headers: { cookie, origin }, body });
+}
+function streamingRequest(body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) {
+  const init = {
+    method: "POST",
+    headers: { origin: "http://localhost:3000", "content-type": "multipart/form-data; boundary=fixture", ...headers },
+    body,
+    duplex: "half" as const,
+  };
+  return new NextRequest("http://localhost:3000/api/admin/upload", init);
 }
 beforeEach(() => { process.env.APP_ENV = "demo"; });
 
@@ -91,6 +100,61 @@ describe("image routes and storage boundary", () => {
     expect((await POST(request(image))).status).toBe(401);
     expect((await POST(request(image, fixtureCookie("SUPPORT_AGENT")))).status).toBe(403);
     expect((await POST(request(image, fixtureCookie(), "https://untrusted.example"))).status).toBe(403);
+  });
+  it("denies unauthorized uploads and oversized declared lengths before reading the body", async () => {
+    const cases: { headers: Record<string, string>; status: number }[] = [
+      { headers: {}, status: 401 },
+      { headers: { cookie: fixtureCookie("SUPPORT_AGENT") }, status: 403 },
+      { headers: { cookie: fixtureCookie(), origin: "https://untrusted.example" }, status: 403 },
+      { headers: { cookie: fixtureCookie(), "content-length": String(MEDIA_MAX_BYTES + 64 * 1024 + 1) }, status: 413 },
+    ];
+    for (const { headers, status } of cases) {
+      const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => controller.close());
+      const body = new ReadableStream({ pull }, { highWaterMark: 0 });
+      expect((await POST(streamingRequest(body, headers))).status).toBe(status);
+      expect(pull).not.toHaveBeenCalled();
+    }
+  });
+  it("keeps the shared rate limit and security headers on streaming uploads", async () => {
+    vi.stubEnv("APP_ENV", "staging");
+    vi.stubEnv("ABUSE_HMAC_SECRET", "fixture-secret".repeat(3));
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fixture.invalid");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture-key");
+    try {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response("false"));
+      const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => controller.close());
+      const body = new ReadableStream({ pull }, { highWaterMark: 0 });
+      const response = await POST(streamingRequest(body));
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("60");
+      expect(response.headers.get("x-frame-options")).toBe("DENY");
+      expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(pull).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("rejects an oversized upload without waiting for the sender to finish", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(new Uint8Array(MEDIA_MAX_BYTES + 64 * 1024 + 1)); },
+      cancel,
+    }, { highWaterMark: 0 });
+    expect((await POST(streamingRequest(body, { cookie: fixtureCookie() }))).status).toBe(413);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+  it("times out an authorized upload stalled on its first read", async () => {
+    vi.useFakeTimers();
+    try {
+      const firstRead = Promise.withResolvers<void>();
+      const cancel = vi.fn();
+      const body = new ReadableStream<Uint8Array>({ pull() { firstRead.resolve(); }, cancel }, { highWaterMark: 0 });
+      const outcome = POST(streamingRequest(body, { cookie: fixtureCookie() }));
+      await Promise.race([firstRead.promise, outcome.then(response => {
+        throw new Error(`Upload returned ${response.status} before reading the body`);
+      })]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect((await outcome).status).toBe(408);
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
   it("uploads in dummy storage and serves canonical bytes with safe headers and ETag", async () => {
     const uploaded = await POST(request(file(await png(), "../../untrusted.png"), fixtureCookie("CATALOG_MANAGER")));

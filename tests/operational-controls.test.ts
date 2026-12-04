@@ -17,7 +17,7 @@ import { GET as operationsGet } from "@/app/api/admin/operations/route";
 import { GET as monitorGet } from "@/app/api/internal/operations/route";
 import { demoAuth } from "@/lib/auth/demo";
 import { issueSession, tokenHash } from "@/lib/auth/session";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 import { BaseRepository } from "@/lib/db/repositories/base.repository";
 import { operationsSnapshot } from "@/lib/operations/monitor";
 
@@ -165,7 +165,7 @@ describe("privacy ownership, verification and reviewed decisions", () => {
     const data=await response.json();expect(data.profile.id).toBe(account.profile.id);expect(data.scope).toContain("not a complete");expect(JSON.stringify(data)).not.toMatch(/token_hash|internal_evidence|cost_price|password|admin_notes/);
     const support=fixtureCookie("SUPPORT_AGENT");
     expect((await adminPrivacyGet(new NextRequest("http://localhost/api/admin/privacy",{headers:{cookie:support}}))).status).toBe(403);
-    expect((await adminPrivacyPost(new NextRequest("http://localhost/api/admin/privacy",{method:"POST",headers:{cookie:support},body:JSON.stringify({id:"any",status:"completed"})}))).status).toBe(403);
+    expect((await adminPrivacyPost(staffRequest("http://localhost/api/admin/privacy",{method:"POST",headers:{cookie:support},body:JSON.stringify({id:"any",status:"completed"})}))).status).toBe(403);
     const admin=fixtureCookie("SUPER_ADMIN");
     expect((await operationsGet(new NextRequest("http://localhost/api/admin/operations",{headers:{cookie:admin}}))).status).toBe(200);
     expect((await monitorGet(new NextRequest("http://localhost/api/internal/operations?secret=fake"))).status).toBe(401);

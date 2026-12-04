@@ -69,6 +69,21 @@ const mockOrderCourierFailed = {
 };
 
 describe("FluxOrdersTab - Workflow-Driven Dispatch and Simplified Inline View", () => {
+  it("shows the saved checkout service, collection, or a missing courier record", () => {
+    const orders = [
+      { ...mockOrderReadyForDispatch, courier_provider: "jnt", courier_info: { provider: "biteship", courier_company: "jne", service_code: "jne-yes", service_name: "JNE YES (Next Day)" } },
+      { ...mockOrderAccepted, fulfillment_type: "click_and_collect" },
+      mockOrderCourierFailed,
+    ];
+    const html = renderToStaticMarkup(<FluxOrdersTab orders={orders} initialExpandedOrderId={orders[0].id}
+      onInspectOrder={vi.fn()} onOpenDispatchModal={vi.fn()} onUpdateStatus={vi.fn()} onOpenRejectModal={vi.fn()} />);
+    expect(html).toContain("JNE YES (Next Day)");
+    expect(html).toContain("Click &amp; Collect");
+    expect(html).toContain("Courier not recorded");
+    expect(html).not.toContain("J&amp;T Express");
+    expect(html).not.toContain("Instant / Standard");
+  });
+
   it("does not render exclusive order management or open exclusive management page buttons", () => {
     const html = renderToStaticMarkup(
       <FluxOrdersTab

@@ -13,6 +13,7 @@ import { claimJob,enqueue,finishJob,jobRpc,startRemote,jobs } from "./store";
 import { BackgroundJob,JobError,JobKind } from "./types";
 import { deliverEmail,deliverWhatsapp,emailConfig } from "./providers";
 import { operationalHygiene } from "@/lib/operations/monitor";
+import { getStorefrontProfile } from "@/lib/storefront/profile";
 const runs=new BaseRepository<any>("worker_runs");
 const maintenance:JobKind[]=["inventory_expiry","payment_reconcile","shipping_reconcile","refund_reconcile","stock_scan"];
 export async function scheduleMaintenance(){
@@ -27,6 +28,13 @@ async function emailRequest(job:BackgroundJob){
   to=document.customer!.email;subject=`Invoice #${document.orderNumber} - Tethera`;html=generateInvoiceHtml(document);
  }else if(job.kind==="order_notice"){
   const order=await db.orders.findById(job.payload.orderId);if(!order)throw new JobError("order_missing","dead");to=order.customer_email;subject=`Order ${order.order_number}: ${job.payload.status.replaceAll("_"," ")}`;html=`<p>Order ${escapeHtml(order.order_number)}: ${escapeHtml(job.payload.status.replaceAll("_"," "))}.</p><p>Check your account for the latest status. This message records a previous order event.</p>`;
+  if(job.payload.status==="ready_for_pickup"){
+   if(order.status!=="ready_for_pickup"||!order.paid_at||order.fulfillment_type!=="click_and_collect")throw new JobError("pickup_no_longer_ready","cancelled");
+   if(!/^\d{4}$/.test(order.pickup_code||""))throw new JobError("pickup_code_unavailable","blocked");
+   subject=`Your Incus Computers order ${order.order_number} is ready for pickup`;
+   const address=getStorefrontProfile().pickupAddress;
+   html=`<p>Hi ${escapeHtml(order.customer_name)},</p><p>Your order ${escapeHtml(order.order_number)} is ready for pickup at Incus Store.</p>${address?`<p>${escapeHtml(address)}</p>`:""}<p>Your pickup code is <strong>${escapeHtml(order.pickup_code||"")}</strong>. Please show this code when collecting your order.</p>`;
+  }
  }else if(job.kind==="stock_alert"){
   const n:any=await db.stockNotifications.findById(job.payload.notificationId);if(!n?.verified_contact||n.notified_at)throw new JobError("subscription_inactive","cancelled");
   const product=await db.products.findById(n.product_id);if(!product?.is_active)throw new JobError("product_inactive","blocked");if(await availableStock(n.product_id,n.variant_id||null)<1)throw new JobError("stock_unavailable");
@@ -37,12 +45,16 @@ async function emailRequest(job:BackgroundJob){
 }
 async function whatsappRequest(job:BackgroundJob){
  const order=await db.orders.findById(job.payload.orderId);if(!order)throw new JobError("order_missing","dead");
+ const pickup=job.payload.status==="ready_for_pickup";
+ if(pickup&&(order.status!=="ready_for_pickup"||!order.paid_at||order.fulfillment_type!=="click_and_collect"))throw new JobError("pickup_no_longer_ready","cancelled");
+ if(pickup&&!/^\d{4}$/.test(order.pickup_code||""))throw new JobError("pickup_code_unavailable","blocked");
  const profile=await db.customers.findById(order.customer_id||"");
  if(!profile?.whatsapp_updates)throw new JobError("whatsapp_not_opted_in","cancelled");
  const phone=order.customer_phone.replace(/[^0-9]/g,"").replace(/^0/,"62");if(!/^62\d{8,13}$/.test(phone))throw new JobError("invalid_phone","blocked");
- const name=process.env.WHATSAPP_ORDER_TEMPLATE,language=process.env.WHATSAPP_TEMPLATE_LANGUAGE;
+ const name=pickup?process.env.WHATSAPP_PICKUP_TEMPLATE:process.env.WHATSAPP_ORDER_TEMPLATE,language=process.env.WHATSAPP_TEMPLATE_LANGUAGE;
  if(!isDemoMode()&&(!/^[a-z0-9_]{1,100}$/.test(name||"")||!language||process.env.WHATSAPP_ENABLED!=="true"||!process.env.WHATSAPP_API_TOKEN||!/^\d+$/.test(process.env.WHATSAPP_PHONE_NUMBER_ID||"")||!/^v\d+\.\d+$/.test(process.env.WHATSAPP_GRAPH_VERSION||"")))throw new JobError("whatsapp_not_configured","blocked");
- return {provider:"whatsapp",body:{messaging_product:"whatsapp",to:phone,type:"template",template:{name:name||"demo_order_update",language:{code:language||"id"},components:[{type:"body",parameters:[{type:"text",text:order.order_number},{type:"text",text:job.payload.status.replaceAll("_"," ")}]}]}}};
+ const parameters=pickup?[order.order_number,order.pickup_code||"",getStorefrontProfile().pickupAddress||"Incus Store"]:[order.order_number,job.payload.status.replaceAll("_"," ")];
+ return {provider:"whatsapp",body:{messaging_product:"whatsapp",to:phone,type:"template",template:{name:name||(pickup?"demo_pickup_ready":"demo_order_update"),language:{code:language||"en"},components:[{type:"body",parameters:parameters.map(text=>({type:"text",text}))}]}}};
 }
 async function handle(job:BackgroundJob){
  if(job.kind==="inventory_expiry"){const result=await expireReservations(50);if(result.some((r:any)=>!r.success))throw new JobError("inventory_reconciliation_required");return {id:null};}

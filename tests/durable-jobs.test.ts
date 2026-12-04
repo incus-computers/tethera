@@ -13,7 +13,7 @@ import { GET as adminGET,POST as adminPOST } from "@/app/api/admin/jobs/route";
 import { POST as workerPOST } from "@/app/api/internal/jobs/run/route";
 import { POST as stockPOST } from "@/app/api/products/[id]/notify-stock/route";
 import { POST as marketplacePOST } from "@/app/api/webhooks/marketplace/route";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 import { createOrderPOST } from "./support/checkout";
 import { transitionInventory } from "@/lib/inventory/lifecycle";
 let pg:Awaited<ReturnType<typeof bootstrapPostgres>>;
@@ -30,7 +30,7 @@ describe("durable PostgreSQL outbox and worker leases",()=>{
   await expect(pg.transaction(async tx=>{await tx.query("update public.orders set paid_at=now(),status='ready_for_pickup' where id=$1",[id]);await tx.query("insert into public.orders(id) values($1)",[id]);})).rejects.toBeDefined();
   expect((await pg.query("select * from public.background_jobs where payload->>'orderId'=$1",[id])).rows).toHaveLength(0);
   await pg.query("update public.orders set paid_at=now(),status='ready_for_pickup' where id=$1",[id]);await pg.query("update public.orders set status='ready_for_pickup' where id=$1",[id]);
-  expect((await pg.query("select kind from public.background_jobs where payload->>'orderId'=$1",[id])).rows).toHaveLength(2);
+  expect((await pg.query("select kind from public.background_jobs where payload->>'orderId'=$1",[id])).rows).toHaveLength(4);
   await pg.query("update public.background_jobs set status='cancelled' where payload->>'orderId'=$1",[id]);
  });
  it("deduplicates keys, rejects changed payloads, and gives concurrent claims one owner",async()=>{
@@ -92,6 +92,32 @@ describe("durable PostgreSQL outbox and worker leases",()=>{
  });
 });
 describe("dummy worker, failures and operator controls",()=>{
+ it("queues one pickup email and WhatsApp job and prepares the pickup details for both channels",async()=>{
+  const order=await db.orders.findById("ord-1007");
+  const profile=await db.customers.findById("cust-001");
+  await db.orders.update(order!.id,{customer_id:profile!.id});
+  await db.customers.update(profile!.id,{whatsapp_updates:true});
+  await db.orders.update(order!.id,{status:"finding_stock"});
+  await clearDemoQueue();
+  await db.orders.update(order!.id,{status:"ready_for_pickup"});
+  await db.orders.update(order!.id,{status:"ready_for_pickup"});
+  expect(await jobs.count()).toBe(2);
+  const fetcher=vi.spyOn(globalThis,"fetch");
+  await runWorker();
+  const email=(await jobs.findOne({kind:"order_notice"}))!;
+  const whatsapp=(await jobs.findOne({kind:"whatsapp_notice"}))!;
+  expect(email.status).toBe("simulated");
+  expect(email.request.body.to).toBe(order!.customer_email);
+  expect(email.request.body.subject).toContain("ready for pickup");
+  expect(email.request.body.html).toContain(order!.pickup_code);
+  expect(whatsapp.status).toBe("simulated");
+  expect(whatsapp.request.body.template.name).toBe("demo_pickup_ready");
+  expect(whatsapp.request.body.template.components[0].parameters).toEqual([
+   {type:"text",text:order!.order_number},{type:"text",text:order!.pickup_code},
+   {type:"text",text:expect.stringContaining("Mangga Dua")},
+  ]);
+  expect(fetcher).not.toHaveBeenCalled();
+ });
  it("rolls back payment and jobs when intent persistence fails and retries safely",async()=>{
   const id=randomUUID();await db.products.create({id,sku:id,slug:id,name:"Fixture",brand:"Fixture",retail_price:1001,is_active:true,specs:{}});await db.inventory.create({id,store_id:"00000000-0000-0000-0000-000000000001",product_id:id,stock_on_hand:2,stock_reserved:0});
   const response=await createOrderPOST(request("/api/checkout/create-order",{customer:{name:"Fixture",email:"fixture@example.test",phone:"081234567890"},fulfillmentType:"click_and_collect",items:[{id,quantity:1}]}));expect(response.status).toBe(200);const order=await response.json();
@@ -127,7 +153,10 @@ describe("dummy worker, failures and operator controls",()=>{
   await enqueue("email",randomUUID(),{to:"private@example.test",subject:"Private",html:"secret-html"});
   expect((await adminGET(request("/api/admin/jobs"))).status).toBe(401);
   const response=await adminGET(request("/api/admin/jobs",undefined,fixtureCookie("SUPPORT_AGENT")));const text=await response.text();expect(response.status).toBe(200);expect(text).not.toContain("secret-html");expect(text).not.toContain("private@example.test");
-  expect((await adminPOST(request("/api/admin/jobs",{action:"run_demo"},fixtureCookie("SUPPORT_AGENT")))).status).toBe(403);
+  expect((await adminPOST(staffRequest("http://localhost:3000/api/admin/jobs", {
+    method: "POST", headers: { cookie: fixtureCookie("SUPPORT_AGENT"), "content-type": "application/json" },
+    body: JSON.stringify({ action: "run_demo" }),
+  }))).status).toBe(403);
   vi.stubEnv("BACKGROUND_JOB_SECRET","fixture-job-secret-32-characters-long");expect((await workerPOST(request("/api/internal/jobs/run",{}))).status).toBe(401);
   const r=await workerPOST(new NextRequest("http://localhost/api/internal/jobs/run",{method:"POST",headers:{authorization:"Bearer "+process.env.BACKGROUND_JOB_SECRET}}));expect(r.status).toBe(200);
  });

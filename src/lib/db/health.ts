@@ -7,7 +7,7 @@ export async function checkDatabaseReadiness(): Promise<"demo" | "ready"> {
   const { data, error } = await client.rpc("application_schema_health");
   if (error) databaseError("readiness", "database", error);
   if (data !== true) throw new DatabaseError("readiness", "database", "SCHEMA_NOT_READY");
-  const version = await client.from("application_schema_versions").select("version").eq("version", "20261109090000_operational_controls").maybeSingle();
-  if (version.error || version.data?.version !== "20261109090000_operational_controls") throw new DatabaseError("readiness", "database", "SCHEMA_NOT_READY");
+  const version = await client.from("application_schema_versions").select("version").eq("version", "20261123090000_revert_order_advance").maybeSingle();
+  if (version.error || version.data?.version !== "20261123090000_revert_order_advance") throw new DatabaseError("readiness", "database", "SCHEMA_NOT_READY");
   return "ready";
 }

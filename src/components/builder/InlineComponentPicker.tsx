@@ -3,14 +3,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { AlertTriangle, Check, Info, Search, X } from "lucide-react";
-import { BUILDER_CATALOG, BuilderSlots, builderCatalogSlot, componentDetails, replacementIssues } from "../../lib/builder/configuration";
+import { BuilderSlots, builderCatalogSlot, componentDetails, replacementIssues } from "../../lib/builder/configuration";
 import type { BuilderSlotKey } from "../../lib/store/useBuilderStore";
 import type { ComponentItem } from "../../lib/data/mockHardware";
 import { formatRupiah } from "../../lib/utils/currency";
 import styles from "./PCBuilderView.module.css";
 
-export function InlineComponentPicker({ slot, name, slots, onSelect }: {
-  slot: BuilderSlotKey; name: string; slots: BuilderSlots; onSelect: (item: ComponentItem) => void;
+export function InlineComponentPicker({ slot, name, slots, catalog, onSelect }: {
+  slot: BuilderSlotKey; name: string; slots: BuilderSlots; catalog: ComponentItem[]; onSelect: (item: ComponentItem) => void;
 }) {
   const [search, setSearch] = useState("");
   const [compatibleOnly, setCompatibleOnly] = useState(true);
@@ -20,7 +20,7 @@ export function InlineComponentPicker({ slot, name, slots, onSelect }: {
   const detailTrigger = useRef<HTMLButtonElement | null>(null);
   const detailHeadingId = useId();
   const selected = slots[slot];
-  const candidates = useMemo(() => BUILDER_CATALOG.filter(item => item.slot === builderCatalogSlot(slot)).map(item => ({ item, issues: replacementIssues(slot, item, slots) })), [slot, slots]);
+  const candidates = useMemo(() => catalog.filter(item => item.slot === builderCatalogSlot(slot)).map(item => ({ item, issues: replacementIssues(slot, item, slots) })), [slot, slots, catalog]);
   const matching = candidates.filter(({ item, issues }) => (!compatibleOnly || !issues.length) && `${item.name} ${item.brand} ${item.sku}`.toLowerCase().includes(search.trim().toLowerCase()));
   matching.sort((a, b) => sort === "low" ? a.item.price - b.item.price : sort === "high" ? b.item.price - a.item.price : 0);
   const unavailable = candidates.filter(candidate => candidate.issues.length).length;

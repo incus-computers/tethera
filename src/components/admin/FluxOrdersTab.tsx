@@ -1,13 +1,15 @@
 "use client";
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
+import { getOrderShippingMethod } from "@/lib/shipping/orderCourier";
+import { CollectionControls, type usePagedCollection } from "@/components/ui/CollectionPager";
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   Search,
   X,
   Truck,
-  Eye,
   Copy,
   Clock,
   CheckCircle2,
@@ -25,23 +27,31 @@ import {
   MapPin,
   CreditCard,
   MessageSquare,
+  Download,
 } from "lucide-react";
 import { formatRupiah } from "@/lib/utils/currency";
 import {
-  getNextWorkflowStep,
+  getStaffOrderStep,
   canDispatchOrder,
   isOrderDispatched,
 } from "@/lib/utils/orderWorkflow";
 import { getStatusBadge } from "./FluxOverviewTab";
+import { RevertOrderButton } from "./RevertOrderButton";
+import { OrderHistoryExport } from "./OrderHistoryExport";
 
 interface FluxOrdersTabProps {
   orders: any[];
+  completedHistory?: Pick<ReturnType<typeof usePagedCollection>, "rows" | "meta" | "query" | "setQuery" | "loading" | "error" | "stats">;
+  showCompleted?: boolean;
+  onShowCompleted?: (active: boolean) => void;
   onInspectOrder: (order: any) => void;
   onOpenDispatchModal: (order: any) => void;
-  onUpdateStatus: (orderId: string, status: string) => void;
+  onUpdateStatus: (orderId: string, status: string, expectedStatus: string) => void;
   onOpenRejectModal: (order: any) => void;
   onSimulateCourierFailure?: (orderId: string) => void;
   initialExpandedOrderId?: string;
+  canRevert?: boolean;
+  onReverted?: () => void;
 }
 
 const isMatchStatus = (orderStatus: string, filter: string) => {
@@ -77,25 +87,28 @@ const isMatchStatus = (orderStatus: string, filter: string) => {
 
 export function FluxOrdersTab({
   orders,
-  onInspectOrder,
+  completedHistory,
+  showCompleted = false,
+  onShowCompleted,
   onOpenDispatchModal,
   onUpdateStatus,
   onOpenRejectModal,
   onSimulateCourierFailure,
   initialExpandedOrderId,
+  canRevert,
+  onReverted,
 }: FluxOrdersTabProps) {
   const [searchTerm, setSearchTerm] = useState("");
+  const [exportOpen, setExportOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "total-desc" | "total-asc">("date-desc");
-  const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>(() => {
-    return initialExpandedOrderId ? { [initialExpandedOrderId]: true } : {};
-  });
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(initialExpandedOrderId ?? null);
+  const activeTab = showCompleted ? "completed" : statusFilter;
+  const historyLoading = showCompleted && completedHistory && !completedHistory.error &&
+    (completedHistory.loading || completedHistory.stats === null);
 
   const toggleExpandOrder = (orderId: string) => {
-    setExpandedOrderIds((prev) => ({
-      ...prev,
-      [orderId]: !prev[orderId],
-    }));
+    setExpandedOrderId(previous => previous === orderId ? null : orderId);
   };
 
   // Status Filter Counts
@@ -126,8 +139,8 @@ export function FluxOrdersTab({
           const num = String(o.order_number || "").toLowerCase();
           const name = (o.customer_name || o.shipping_address?.full_name || o.user?.name || "").toLowerCase();
           const email = (o.customer_email || o.user?.email || "").toLowerCase();
-          const waybill = String(o.waybill_id || o.tracking_number || "").toLowerCase();
-          const courier = String(o.courier_provider || "").toLowerCase();
+          const waybill = String(o.courier_info?.waybill_id || o.waybill_id || o.courier_info?.tracking_id || o.tracking_number || "").toLowerCase();
+          const courier = getOrderShippingMethod(o).toLowerCase();
 
           if (
             !id.includes(q) &&
@@ -156,6 +169,7 @@ export function FluxOrdersTab({
         return 0;
       });
   }, [orders, statusFilter, searchTerm, sortBy]);
+  const displayedOrders = showCompleted ? completedHistory?.rows ?? [] : filteredOrders;
 
   const copyToClipboard = (text: string) => {
     if (navigator?.clipboard) {
@@ -168,7 +182,7 @@ export function FluxOrdersTab({
       {/* Top Header & Search Filter Bar */}
       <div className="bg-[#12141A] rounded-2xl border border-white/10 p-5 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-1">
         {/* Status Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-white/5 pb-4">
+        <div role="group" aria-label="Order views" className="flex flex-wrap items-center gap-2 border-b border-white/5 pb-4">
           {[
             { id: "all", label: "All Orders", count: statusCounts.all },
             { id: "pending", label: "Pending", count: statusCounts.pending },
@@ -176,33 +190,56 @@ export function FluxOrdersTab({
             { id: "shipped", label: "In Transit", count: statusCounts.shipped },
             { id: "delivered", label: "Delivered", count: statusCounts.delivered },
             { id: "cancelled", label: "Cancelled", count: statusCounts.cancelled },
+            ...(completedHistory ? [{ id: "completed", label: "Completed", count: showCompleted && !historyLoading && !completedHistory.error ? completedHistory.meta.total : undefined }] : []),
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setStatusFilter(tab.id)}
+              aria-pressed={activeTab === tab.id}
+              onClick={() => {
+                if (activeTab === tab.id) return;
+                setExpandedOrderId(null);
+                onShowCompleted?.(tab.id === "completed");
+                if (tab.id !== "completed") setStatusFilter(tab.id);
+              }}
               className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all flux-interactive-btn ${
-                statusFilter === tab.id
+                activeTab === tab.id
                   ? "bg-[#37baf2] text-[#0A0B0E] font-bold shadow-md shadow-[#37baf2]/20"
                   : "bg-white/5 hover:bg-white/10 text-slate-300 border border-white/5"
               }`}
             >
               <span>{tab.label}</span>
-              <span
+              {tab.count !== undefined && <span
                 className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                  statusFilter === tab.id
+                  activeTab === tab.id
                     ? "bg-[#0A0B0E]/20 text-[#0A0B0E]"
                     : "bg-white/10 text-slate-400"
                 }`}
               >
                 {tab.count}
-              </span>
+              </span>}
             </button>
           ))}
+          <button type="button" onClick={() => setExportOpen(true)}
+            className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10">
+            <Download size={16} aria-hidden="true" /> Export orders
+          </button>
         </div>
+        {exportOpen && <OrderHistoryExport completed={showCompleted} onClose={() => setExportOpen(false)} />}
 
         {/* Search & Sort Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {showCompleted && completedHistory ? (
+          <CollectionControls
+            meta={completedHistory.meta}
+            query={completedHistory.query}
+            onQuery={query => {
+              setExpandedOrderId(null);
+              completedHistory.setQuery(query);
+            }}
+            loading={Boolean(historyLoading)}
+            error={completedHistory.error}
+          />
+        ) : <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -244,18 +281,21 @@ export function FluxOrdersTab({
               </option>
             </select>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Orders Table Card */}
       <div className="bg-[#12141A] rounded-2xl border border-white/10 overflow-hidden shadow-xl flux-card-hover flux-animate-slide-up flux-delay-2">
-        {filteredOrders.length === 0 ? (
+        {historyLoading ? (
+          <p role="status" className="p-12 text-center text-sm text-slate-300">Loading completed orders…</p>
+        ) : showCompleted && completedHistory?.error ? null
+          : displayedOrders.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <ShoppingBag className="w-8 h-8 text-slate-500 mx-auto" />
             <p className="text-sm font-semibold text-slate-300">
-              No orders found matching the filter criteria.
+              {showCompleted ? "No completed orders found." : "No orders found matching the filter criteria."}
             </p>
-            {(statusFilter !== "all" || searchTerm) && (
+            {!showCompleted && (statusFilter !== "all" || searchTerm) && (
               <button
                 type="button"
                 onClick={() => {
@@ -284,12 +324,16 @@ export function FluxOrdersTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5 text-xs">
-                {filteredOrders.map((order) => {
-                  const isExpanded = !!expandedOrderIds[order.id];
+                {displayedOrders.map((order) => {
+                  const isExpanded = expandedOrderId === order.id;
                   const badge = getStatusBadge(order.status);
-                  const nextStep = getNextWorkflowStep(order.status,order.fulfillment_type);
-                  const canDispatch = (order.fulfillment_type==="delivery" && canDispatchOrder(order.status));
+                  const nextStep = getStaffOrderStep(order);
+                  const canDispatch = (order.paid_at && order.fulfillment_type==="delivery" && canDispatchOrder(order.status));
                   const isDispatched = isOrderDispatched(order.status);
+                  const shippingMethod = getOrderShippingMethod(order);
+                  const isCollection = order.fulfillment_type === "click_and_collect";
+                  const tracking = order.courier_info?.waybill_id || order.waybill_id || order.courier_info?.tracking_id ||
+                    order.tracking_number || order.courier_info?.tracking_number;
                   const totalVal = Number(order.total ?? order.total_amount ?? order.totalPrice) || 0;
                   const address = order.shipping_address || {};
                   const customerName =
@@ -351,9 +395,11 @@ export function FluxOrdersTab({
                         {/* Order ID & Date */}
                         <td className="py-4 px-4 font-medium text-slate-300">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-white font-bold inline-flex items-center gap-1.5 py-1 min-h-[44px]">
+                            <Link href={`/admin/orders/${encodeURIComponent(order.id)}`} target="_blank" rel="noopener noreferrer"
+                              onClick={event => event.stopPropagation()}
+                              className="text-white font-bold inline-flex items-center gap-1.5 py-1 min-h-[44px] hover:text-[#37baf2] hover:underline">
                               #{String(order.order_number || order.id).slice(-10)}
-                            </span>
+                            </Link>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -397,12 +443,10 @@ export function FluxOrdersTab({
 
                         {/* Courier */}
                         <td className="py-4 px-4">
-                          <div className="font-semibold text-white uppercase text-[11px]">
-                            {order.courier_provider || "Instant / Standard"}
+                          <div className="font-semibold text-white text-[11px]">
+                            {shippingMethod}
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            {order.waybill_id || order.tracking_number || "No tracking yet"}
-                          </div>
+                          {!isCollection && <div className="text-[10px] text-slate-400">{tracking || "No tracking yet"}</div>}
                         </td>
 
                         {/* Total Amount */}
@@ -413,7 +457,11 @@ export function FluxOrdersTab({
                         {/* Actions */}
                         <td className="py-4 px-4 text-right">
                           <div className="flex items-center justify-end gap-2">
-                            {nextStep && (
+                            {canRevert && onReverted && <RevertOrderButton order={order} onReverted={onReverted} />}
+                            {!order.paid_at && ["order_received", "pending_payment"].includes(order.status) && (
+                              <span className="text-xs text-amber-300">Awaiting payment</span>
+                            )}
+                            {(nextStep || canDispatch) && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -421,29 +469,16 @@ export function FluxOrdersTab({
                                   if (canDispatch) {
                                     onOpenDispatchModal(order);
                                   } else {
-                                    onUpdateStatus(order.id, nextStep.nextStatus);
+                                    if (nextStep) onUpdateStatus(order.id, nextStep.nextStatus, order.status);
                                   }
                                 }}
                                 className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#37baf2]/10 hover:bg-[#37baf2] text-[#37baf2] hover:text-[#0A0B0E] border border-[#37baf2]/30 text-xs font-bold inline-flex items-center gap-1.5 transition-all shadow-sm active:scale-95 group/btn shrink-0 flux-interactive-btn"
-                                title={canDispatch ? "Find Courier & Dispatch" : `Advance to ${nextStep.nextStatus}`}
+                                title={canDispatch ? "Find Courier & Dispatch" : `Advance to ${nextStep?.nextStatus}`}
                               >
-                                <span>{canDispatch ? "Find Courier" : nextStep.nextActionLabel}</span>
+                                <span>{canDispatch ? "Find Courier" : nextStep?.nextActionLabel}</span>
                                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover/btn:translate-x-0.5" />
                               </button>
                             )}
-
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInspectOrder(order);
-                              }}
-                              className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 min-h-[44px] min-w-[44px] inline-flex items-center justify-center transition-colors border border-white/5 flux-interactive-btn"
-                              title="Inspect Order Details"
-                              aria-label={`Inspect Order ${order.id}`}
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
 
                             {/* Only show Find Courier/Dispatch if canDispatch is true */}
                             {canDispatch && (
@@ -565,46 +600,25 @@ export function FluxOrdersTab({
                                   <div className="flex items-center justify-between text-xs font-bold text-slate-200 uppercase tracking-wider">
                                     <div className="flex items-center gap-2">
                                       <Truck className="w-3.5 h-3.5 text-emerald-400" />
-                                      <span>Courier &amp; Logistics</span>
+                                      <span>{isCollection ? "Collection" : "Courier & Logistics"}</span>
                                     </div>
-                                    <span className="text-[10px] text-slate-400">
-                                      {order.courier_service_code ||
-                                        order.courier_info?.service_name ||
-                                        "Standard Courier"}
-                                    </span>
                                   </div>
                                   <div className="space-y-2 text-xs">
-                                    <div>
-                                      <span className="text-slate-400 text-[11px]">Provider:</span>
-                                      <div className="font-bold text-white uppercase mt-0.5">
-                                        {order.courier_provider ||
-                                          order.courier_info?.provider ||
-                                          "Instant / Standard Courier"}
-                                      </div>
-                                    </div>
-                                    <div>
+                                    <div className="font-semibold text-white">{shippingMethod}</div>
+                                    {!isCollection && <div>
                                       <span className="text-slate-400 text-[11px]">
                                         Tracking / Waybill ID:
                                       </span>
                                       <div className="flex items-center gap-1.5 mt-0.5">
                                         <span className="font-semibold text-white">
-                                          {order.waybill_id ||
-                                            order.tracking_number ||
-                                            order.courier_info?.waybill_id || order.courier_info?.tracking_number ||
-                                            "Not assigned"}
+                                          {tracking || "Not assigned"}
                                         </span>
-                                        {(order.waybill_id ||
-                                          order.tracking_number ||
-                                          order.courier_info?.waybill_id || order.courier_info?.tracking_number) && (
+                                        {tracking && (
                                           <button
                                             type="button"
                                             onClick={(e) => {
                                               e.stopPropagation();
-                                              copyToClipboard(
-                                                order.waybill_id ||
-                                                  order.tracking_number ||
-                                                  order.courier_info?.waybill_id || order.courier_info?.tracking_number
-                                              );
+                                              copyToClipboard(tracking);
                                             }}
                                             className="p-1 rounded text-slate-400 hover:text-white"
                                             title="Copy tracking number"
@@ -613,7 +627,7 @@ export function FluxOrdersTab({
                                           </button>
                                         )}
                                       </div>
-                                    </div>
+                                    </div>}
                                     {canDispatch ? (
                                       <div className="pt-2 border-t border-white/5">
                                         <button
@@ -628,7 +642,7 @@ export function FluxOrdersTab({
                                           <span>Find Courier &amp; Dispatch</span>
                                         </button>
                                       </div>
-                                    ) : isDispatched ? (
+                                    ) : isDispatched && !isCollection ? (
                                       <div className="pt-2 border-t border-white/5 space-y-1.5">
                                         <div className="flex items-center justify-between text-[11px] bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-lg px-2.5 py-1.5 font-semibold">
                                           <span className="flex items-center gap-1.5">
@@ -653,14 +667,14 @@ export function FluxOrdersTab({
                                           </button>
                                         )}
                                       </div>
-                                    ) : (
+                                    ) : !isDispatched ? (
                                       <div className="pt-2 border-t border-white/5">
                                         <div className="flex items-center gap-1.5 text-slate-400 text-[11px] bg-white/[0.02] rounded-lg px-2.5 py-1.5 border border-white/5">
                                           <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                                          <span>Dispatch available when Ready for Dispatch</span>
+                                          <span>{order.fulfillment_type === "click_and_collect" ? "Collection available when Ready for Pickup" : "Dispatch available when Ready for Dispatch"}</span>
                                         </div>
                                       </div>
-                                    )}
+                                    ) : null}
                                   </div>
                                 </div>
 
@@ -771,7 +785,7 @@ export function FluxOrdersTab({
                               {/* Bottom Action Bar */}
                               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5">
                                 <div className="flex items-center gap-2">
-                                  {nextStep && (
+                                  {(nextStep || canDispatch) && (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -779,7 +793,7 @@ export function FluxOrdersTab({
                                         if (canDispatch) {
                                           onOpenDispatchModal(order);
                                         } else {
-                                          onUpdateStatus(order.id, nextStep.nextStatus);
+                                          if (nextStep) onUpdateStatus(order.id, nextStep.nextStatus, order.status);
                                         }
                                       }}
                                       className="min-h-[44px] px-4 py-2 rounded-xl bg-[#37baf2]/10 hover:bg-[#37baf2] text-[#37baf2] hover:text-[#0A0B0E] border border-[#37baf2]/30 text-xs font-bold inline-flex items-center gap-1.5 transition-all shadow-sm active:scale-95 group/btn flux-interactive-btn"
@@ -787,7 +801,7 @@ export function FluxOrdersTab({
                                       <span>
                                         {canDispatch
                                           ? "Find Courier & Dispatch"
-                                          : `Advance Workflow: ${nextStep.nextActionLabel}`}
+                                          : `Advance Workflow: ${nextStep?.nextActionLabel}`}
                                       </span>
                                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover/btn:translate-x-0.5" />
                                     </button>
@@ -805,17 +819,6 @@ export function FluxOrdersTab({
                                       <span>Find Courier</span>
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onInspectOrder(order);
-                                    }}
-                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 hover:text-white border border-white/5 text-xs font-bold inline-flex items-center gap-1.5 transition-colors flux-interactive-btn"
-                                  >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    <span>Inspect in Drawer</span>
-                                  </button>
                                 </div>
                               </div>
                             </div>

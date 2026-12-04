@@ -17,7 +17,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: any, init?: RequestInit) => {
     const url = new URL(String(input)), method = init?.method || "GET";
     if (url.pathname.endsWith("/rpc/application_schema_health")) return json(failure !== "readiness");
-    if (url.pathname.endsWith("/application_schema_versions")) return json({ version: "20261109090000_operational_controls" });
+    if (url.pathname.endsWith("/application_schema_versions")) return json({ version: "20261123090000_revert_order_advance" });
     if (url.pathname.endsWith(`/bucket/${MEDIA_BUCKET}`)) return json({ id: MEDIA_BUCKET, public: failure === "public", file_size_limit: MEDIA_MAX_BYTES, allowed_mime_types: ["image/webp"] });
     if (url.pathname.includes("/object/")) {
       const name = url.pathname.split("/").at(-1)!;

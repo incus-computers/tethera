@@ -2,6 +2,7 @@ import { withApiProtection } from "@/lib/operations/apiProtection";
 import { safeFailure } from "@/lib/operations/telemetry";
 import { readAdminProductPage } from "@/lib/db/collectionQueries";
 import { normalizeProduct } from "@/lib/db/repositories/products.repository";
+import { db } from "@/lib/db";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
@@ -33,7 +34,7 @@ async function handleGET(req: NextRequest) {
         status: 200,
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": 'attachment; filename="tethera-catalog-sample-template.csv"',
+          "Content-Disposition": 'attachment; filename="incus-catalog-sample-template.csv"',
           "Cache-Control": "no-store",
         },
       });
@@ -52,9 +53,11 @@ async function handleGET(req: NextRequest) {
         if(seen.has(row.id))return NextResponse.json({success:false,error:"Catalog changed during export. Please retry."},{status:409});
         bytes+=Buffer.byteLength(JSON.stringify(row));
         if(bytes>5*1024*1024)return NextResponse.json({success:false,error:"This export is too large. Narrow the export using a search."},{status:413});
-        seen.add(row.id);products.push(normalizeProduct(row));
+        seen.add(row.id);
         inventoryMap.set(row.id,{product_id:row.id,stock_on_hand:row.stock_on_hand,stock_reserved:row.stock_reserved} as StoreInventory);
       }
+      const exportProducts = await db.products.withVariantAvailability(result.rows.map(normalizeProduct));
+      products.push(...exportProducts);
       if(page>=result.pagination.totalPages)break;
     }
     if(products.length!==expectedTotal)return NextResponse.json({success:false,error:"Catalog changed during export. Please retry."},{status:409});
@@ -69,7 +72,7 @@ async function handleGET(req: NextRequest) {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="tethera-catalog-export-${dateStamp}.csv"`,
+        "Content-Disposition": `attachment; filename="incus-catalog-export-${dateStamp}.csv"`,
         "Cache-Control": "no-store",
       },
     });

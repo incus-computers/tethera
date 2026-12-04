@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import { Sun, Moon } from "lucide-react";
 import { useThemeStore } from "../../lib/store/useThemeStore";
 
@@ -11,11 +11,7 @@ interface ThemeToggleProps {
 }
 
 export function ThemeToggle({ variant = "header", className = "", isCompact = false }: ThemeToggleProps) {
-  const { theme, setTheme, initTheme, isMounted } = useThemeStore();
-
-  useEffect(() => {
-    initTheme();
-  }, [initTheme]);
+  const { theme, setTheme, isMounted } = useThemeStore();
 
   const isDark = isMounted && theme === "dark";
 

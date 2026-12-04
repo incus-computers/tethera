@@ -8,6 +8,7 @@ import { CheckoutError } from "./errors";
 import { catalogParcel } from "@/lib/shipping/packages";
 import { normalizeIndonesianPhone } from "@/lib/i18n/indonesia";
 import type { PolicyAcceptance } from "@/lib/storefront/types";
+import { formFactorRank, normalizeHardwareSpecs } from "@/lib/data/hardwareSpecs";
 
 export const MAX_QUANTITY = 100;
 export function integer(value: unknown, label: string, min = 0, max = 9_999_999_999): number {
@@ -35,6 +36,7 @@ export interface CheckoutInput {
   promoCode: string | null;
   notes: string;
   expectedTotal: number | null;
+  expectedInsuranceFee?: number;
   policyAcceptance?: PolicyAcceptance;
 }
 function selection(item: any): Selection {
@@ -48,15 +50,7 @@ function selection(item: any): Selection {
   return { productId:text(productId,"product identifier",100), variantId,
     quantity: integer(item.quantity === undefined ? 1 : item.quantity, "quantity", 1, MAX_QUANTITY) };
 }
-export function normalizeCheckout(body: any, ratesOnly=false): CheckoutInput {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new CheckoutError("Invalid checkout request.");
-  const c = body.customer;
-  if (!c?.name || !c?.email || !c?.phone) throw new CheckoutError("Customer name, phone, and email are required.");
-  const email = text(c.email, "email").toLowerCase();
-  let phone:string;
-  try { phone=normalizeIndonesianPhone(c.phone); } catch(error) { throw new CheckoutError((error as Error).message); }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\+?[\d\s()-]{8,30}$/.test(phone)) throw new CheckoutError("Invalid email or phone.");
-  if (!["delivery", "click_and_collect"].includes(body.fulfillmentType)) throw new CheckoutError("Invalid fulfillment type.");
+function normalizeBasket(body: any): Pick<CheckoutInput, "items" | "builds"> {
   if ((body.items !== undefined && !Array.isArray(body.items)) || (body.customPCs !== undefined && !Array.isArray(body.customPCs))) throw new CheckoutError("Invalid basket.");
   const items = (body.items || []).map(selection);
   const builds = (body.customPCs || []).filter((pc: any) => !pc?.isPrebuilt).map((pc: any) => {
@@ -73,19 +67,44 @@ export function normalizeCheckout(body: any, ratesOnly=false): CheckoutInput {
   for (const pc of (body.customPCs || []).filter((pc: any) => pc?.isPrebuilt)) items.push(selection({id:pc.catalogProductId,quantity:1}));
   if (!items.length && !builds.length) throw new CheckoutError("Your basket is empty.");
   if (items.length > 100 || builds.length > 10 || items.length + builds.reduce((n: number, b: any) => n + Object.keys(b.parts).length, 0) > 100) throw new CheckoutError("Basket is too large.");
+  return { items, builds };
+}
+
+function deliveryPostcode(address: any): string {
+  if (!address || typeof address !== "object") throw new CheckoutError("Delivery address required.");
+  if (address.country !== undefined && address.country !== "Indonesia" && address.country !== "ID") throw new CheckoutError("Delivery is available only within Indonesia.");
+  const postalCode = text(address.postalCode, "delivery postalCode");
+  if (!/^\d{5}$/.test(postalCode)) throw new CheckoutError("Invalid Indonesian postal code.");
+  return postalCode;
+}
+
+export function normalizeShippingRates(body: any) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new CheckoutError("Invalid shipping rates request.");
+  return { ...normalizeBasket(body), address: { postalCode: deliveryPostcode(body.shippingAddress) } };
+}
+
+export function normalizeCheckout(body: any): CheckoutInput {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new CheckoutError("Invalid checkout request.");
+  const c = body.customer;
+  if (!c?.name || !c?.email || !c?.phone) throw new CheckoutError("Customer name, phone, and email are required.");
+  const email = text(c.email, "email").toLowerCase();
+  let phone:string;
+  try { phone=normalizeIndonesianPhone(c.phone); } catch(error) { throw new CheckoutError((error as Error).message); }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\+?[\d\s()-]{8,30}$/.test(phone)) throw new CheckoutError("Invalid email or phone.");
+  if (!["delivery", "click_and_collect"].includes(body.fulfillmentType)) throw new CheckoutError("Invalid fulfillment type.");
+  const { items, builds } = normalizeBasket(body);
   let address: Record<string, any> | null = null, rate: CheckoutInput["rate"] = null;
   if (body.fulfillmentType === "delivery") {
     const a = body.shippingAddress;
-    if (!a || typeof a !== "object") throw new CheckoutError("Delivery address required.");
-    if (a.country !== undefined && a.country !== "Indonesia" && a.country !== "ID") throw new CheckoutError("Delivery is available only within Indonesia.");
+    const postalCode = deliveryPostcode(a);
     address = {};
-    for (const key of ["street", "subdistrict", "city", "province", "postalCode"]) address[key] = text(a[key], `delivery ${key}`);
-    if (!/^\d{5}$/.test(address.postalCode)) throw new CheckoutError("Invalid Indonesian postal code.");
+    for (const key of ["street", "subdistrict", "city", "province"]) address[key] = text(a[key], `delivery ${key}`);
+    address.postalCode = postalCode;
     for (const key of ["unit", "deliveryNotes"]) address[key] = a[key] ? text(a[key], key, 1000) : "";
     address.country = "Indonesia";
     // Rate and booking use this same saved destination, rather than a previous browser location.
     // Postal routing is saved and reused; stale area IDs/coordinates from browser location state are ignored.
-    if(!ratesOnly)rate = { courierId: text(body.selectedRate?.courierId, "courier", 40), serviceCode: text(body.selectedRate?.serviceCode, "courier service", 80) };
+    rate = { courierId: text(body.selectedRate?.courierId, "courier", 40), serviceCode: text(body.selectedRate?.serviceCode, "courier service", 80) };
   }
   let policy:PolicyAcceptance|undefined;
   if (body.policyAcceptance !== undefined) {
@@ -95,10 +114,11 @@ export function normalizeCheckout(body: any, ratesOnly=false): CheckoutInput {
   }
   return { customer: { name: text(c.name, "customer name", 120), email, phone, customerId: text(c.customerId, "verified owner", 150) }, fulfillmentType: body.fulfillmentType,
     items, builds, address, rate, promoCode: body.promoCode ? text(body.promoCode, "promotion code", 80).toUpperCase() : null,
-    notes: body.notes ? text(body.notes, "notes", 2000) : "", expectedTotal: body.expectedTotal === undefined ? null : integer(body.expectedTotal, "expected total"), ...(policy?{policyAcceptance:policy}:{}) };
+    notes: body.notes ? text(body.notes, "notes", 2000) : "", expectedTotal: body.expectedTotal === undefined ? null : integer(body.expectedTotal, "expected total"),
+    ...(body.expectedInsuranceFee !== undefined ? { expectedInsuranceFee: integer(body.expectedInsuranceFee, "expected shipping insurance") } : {}), ...(policy?{policyAcceptance:policy}:{}) };
 }
 export function checkoutFingerprint(input: CheckoutInput) { return createHash("sha256").update(JSON.stringify(input)).digest("hex"); }
-export function catalogSnapshot(p: Product) { return { id: p.id, is_active: p.is_active, retail_price: p.retail_price, sale_price: p.sale_price ?? null, specs: p.specs || {}, sku: p.sku, name: p.name, category_id: p.category_id ?? null, category_slug: p.category_slug ?? null, pc_builder_slot: p.pc_builder_slot ?? null }; }
+export function catalogSnapshot(p: Product) { return { id: p.id, is_active: p.is_active, retail_price: p.retail_price, sale_price: p.sale_price ?? null, specs: p.specs || {}, sku: p.sku, name: p.name, category_id: p.category_id ?? null, category_slug: p.category_slug ?? null, pc_builder_slot: p.pc_builder_slot ?? null, warranty_months: p.warranty_months ?? null }; }
 export function variantSnapshot(v: ProductVariantRow) { return { id: v.id, product_id: v.product_id, is_active: v.is_active, price: v.price, sale_price: v.sale_price ?? null, sku: v.sku, name: v.name, weight_grams: v.weight_grams ?? null, shipping:v.shipping??null }; }
 
 export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" | "address">) {
@@ -114,7 +134,12 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
       v = await checkoutVariants.findById(s.variantId);
       if (!v?.is_active || v.product_id !== p.id) throw new CheckoutError("The selected variant is unavailable for this product.", 409);
       variants.set(v.id, variantSnapshot(v));
-    } else if (((p.variations || p.specs?.variations)?.length || 0) > 0 || (await checkoutVariants.findMany({product_id: p.id, is_active: true}, {limit:1})).length) throw new CheckoutError("Choose an available product variant.", 409);
+    } else {
+      const options = await checkoutVariants.findMany({ product_id: p.id, is_active: true }, { limit: 1 });
+      const legacyOnly = !options.length && (p.variations || p.specs?.variations)?.length &&
+        !(await checkoutVariants.findMany({ product_id: p.id }, { limit: 1 })).length;
+      if (options.length || legacyOnly) throw new CheckoutError("Choose an available product variant.", 409);
+    }
     if (slot) {
       const expectedSlot = slot === "storage_secondary" || slot === "storage_tertiary" ? "storage_primary" : slot;
       if (!p.pc_builder_slot || (p.pc_builder_slot !== expectedSlot && p.pc_builder_slot !== slot)) throw new CheckoutError(`Invalid product for build slot ${slot}.`);
@@ -126,7 +151,7 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
     stock.set(key, { ...s, quantity: integer((existing?.quantity || 0) + s.quantity, "combined quantity", 1, MAX_QUANTITY) });
     lines.push({ product_id: p.id, variant_id: v?.id || null, quantity: s.quantity, unit_price: unit, is_custom_build: !!build,
       product_title_snapshot: p.name, sku_snapshot: v?.sku || p.sku, variant_title_snapshot: v?.name || null,
-      checkout_metadata: build ? { build, slot } : null } as any);
+      checkout_metadata: { warrantyMonths: p.warranty_months ?? null, ...(build ? { build, slot } : {}) } } as any);
     eligibleItems.push({ lineIndex:lines.length-1, product_id: p.id, category_slug: p.category_slug, quantity: s.quantity, unit_price: unit,sku:v?.sku||p.sku });
     return { p, v, unit };
   }
@@ -138,14 +163,22 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
     const products: Record<string, Product> = {};
     for (const [slot, s] of Object.entries(build.parts)) { const r = await resolve(s, `build-${index + 1}`, slot); products[slot] = r.p; }
     for (const slot of ["cpu", "motherboard", "ram", "storage_primary", "case", "psu"]) if (!products[slot]) throw new CheckoutError(`Build requires ${slot}.`);
-    const spec = (p: Product, key: string, camel: string) => p.specs[key] ?? p.specs[camel];
-    if (!products.cpu.specs.socket || products.cpu.specs.socket !== products.motherboard.specs.socket) throw new CheckoutError("CPU and motherboard sockets must match.");
-    const ram = spec(products.ram, "ram_type", "ramType"), boardRam = spec(products.motherboard, "ram_type", "ramType");
+    const specs = Object.fromEntries(Object.entries(products).map(([slot, p]) => [slot, normalizeHardwareSpecs(p.specs || {})]));
+    if (!specs.cpu.socket || specs.cpu.socket !== specs.motherboard.socket) throw new CheckoutError("CPU and motherboard sockets must match.");
+    const ram = specs.ram.ramType, boardRam = specs.motherboard.ramType;
     if (!ram || !boardRam || ram !== boardRam) throw new CheckoutError("Memory and motherboard types must match.");
-    const gpuLength = products.gpu && spec(products.gpu, "length_mm", "lengthMm"), clearance = spec(products.case, "max_gpu_length_mm", "maxGpuLengthMm");
-    if (products.gpu && (!gpuLength || !clearance || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
-    const power = Object.values(products).reduce((n, p) => n + Number(spec(p, "tdp_watts", "tdpWatts") || 0), 100);
-    if (!Number.isFinite(power) || !products.psu.specs.wattage || products.psu.specs.wattage < Math.ceil(power * 1.3)) throw new CheckoutError("Power supply capacity is insufficient or missing.");
+    if (specs.ram.memoryType === "Laptop Memory") throw new CheckoutError("Laptop memory does not fit this desktop build.");
+    if (specs.cooler?.coolingType === "Cooling Fans") throw new CheckoutError("Case fans do not replace a CPU cooler.");
+    const caseSize = formFactorRank(specs.case.formFactor);
+    if (caseSize && formFactorRank(specs.motherboard.formFactor) > caseSize) throw new CheckoutError("The motherboard is larger than this case supports.");
+    const radiator = specs.cooler?.radiatorSizeMm, radiatorLimit = specs.case.radiatorSizeMm;
+    if (typeof radiator === "number" && typeof radiatorLimit === "number" && radiator > radiatorLimit) {
+      throw new CheckoutError("The case does not support the selected radiator size.");
+    }
+    const gpuLength = specs.gpu?.lengthMm, clearance = specs.case.maxGpuLengthMm;
+    if (products.gpu && (typeof gpuLength !== "number" || gpuLength <= 0 || typeof clearance !== "number" || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
+    const power = Object.values(specs).reduce((n, part) => n + Number(part.tdpWatts ?? 0), 100);
+    if (!Number.isFinite(power) || typeof specs.psu.wattage !== "number" || specs.psu.wattage < Math.ceil(power * 1.3)) throw new CheckoutError("Power supply capacity is insufficient or missing.");
     const tier = SERVICE_TIERS.find(t => t.id === build.serviceId)!;
     assemblyFee += money(tier.price, "assembly fee");
     if (tier.price) lines.push({ quantity: 1, unit_price: tier.price, is_custom_build: true, product_title_snapshot: tier.name, sku_snapshot: tier.id, checkout_metadata: { build: `build-${index + 1}`, serviceId: tier.id } } as any);

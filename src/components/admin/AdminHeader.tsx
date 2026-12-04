@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { AdminThemeToggle } from "./AdminTheme";
 import {
   Menu,
   RefreshCw,
@@ -8,7 +9,6 @@ import {
   Bell,
   Plus,
   ShieldCheck,
-  Database,
   Calendar,
 } from "lucide-react";
 import { AdminTab } from "./AdminSidebar";
@@ -34,12 +34,16 @@ const TAB_TITLES: Record<AdminTab, { title: string; subtitle: string }> = {
     subtitle: "Manage transactions, dispatch couriers, and track delivery status",
   },
   products: {
-    title: "Hardware Catalog",
-    subtitle: "Inventory controls, pricing tiers, specifications, and variations",
+    title: "Products & Stock",
+    subtitle: "",
+  },
+  purchasing: {
+    title: "Purchasing",
+    subtitle: "Suppliers, purchase orders, and deliveries",
   },
   promotions: {
     title: "Promotions & Layout",
-    subtitle: "Dynamic hero banners, homepage modules, and discount campaigns",
+    subtitle: "Discount codes and homepage content",
   },
   crm: {
     title: "Customer Directory",
@@ -90,13 +94,8 @@ export function AdminHeader({
         </nav>
       </div>
 
-      {/* Right: Actions, Database Status, Refresh & Controls */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {/* Database Live Status Indicator */}
-        <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-xs">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-[11px] font-semibold text-slate-300">Live Database</span>
-        </div>
+        <AdminThemeToggle />
 
         {/* Refresh Data Button */}
         <button

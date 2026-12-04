@@ -85,10 +85,38 @@ export async function revokeSession(req: NextRequest, kind: SessionKind) {
 export function clearSessionCookie(response: NextResponse, kind: SessionKind) {
   response.cookies.set(SESSION_COOKIES[kind], "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
 }
-export function checkOrigin(req: NextRequest) {
-  if (["GET","HEAD","OPTIONS"].includes(req.method)) return;
+
+function staffOrigin(req: NextRequest) {
+  if (isDemoMode()) {
+    // Next can normalize the loopback address to localhost in its internal URL.
+    const authority = req.headers.get("host");
+    return authority ? `${req.nextUrl.protocol}//${authority}` : req.nextUrl.origin;
+  }
+  // The proxy's request URL and forwarded host headers do not establish the public origin.
+  try {
+    const configured = new URL(process.env.APP_URL || "");
+    if (["https:", "http:"].includes(configured.protocol) && !configured.username && !configured.password) {
+      return configured.origin;
+    }
+  } catch { /* missing or invalid APP_URL */ }
+  throw new AuthError("Staff origin is not configured.", 503);
+}
+
+export function checkOrigin(req: NextRequest, scope: "staff" | "storefront" = "storefront") {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
   const origin = req.headers.get("origin");
-  if ((origin && origin !== (process.env.APP_URL ? new URL(process.env.APP_URL).origin : req.nextUrl.origin)) || req.headers.get("sec-fetch-site") === "cross-site") throw new AuthError("Cross-site request denied.", 403);
+  const fetchSite = req.headers.get("sec-fetch-site");
+
+  if (scope === "staff") {
+    if (origin !== staffOrigin(req) || (fetchSite !== null && fetchSite !== "same-origin")) {
+      throw new AuthError("Staff actions require a same-origin request.", 403);
+    }
+    return;
+  }
+
+  if ((origin && origin !== (process.env.APP_URL ? new URL(process.env.APP_URL).origin : req.nextUrl.origin)) || fetchSite === "cross-site") {
+    throw new AuthError("Cross-site request denied.", 403);
+  }
 }
 export function authResponse(error: unknown) {
   return NextResponse.json({ success: false, error: error instanceof AuthError ? error.message : "Authentication temporarily unavailable." }, { status: error instanceof AuthError ? error.status : 503, headers: { "Cache-Control": "no-store" } });

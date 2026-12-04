@@ -6,6 +6,7 @@ import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { adjustStock, listVariantStock, stockAdjustmentFailure, stockRequestKey } from "@/lib/inventory/adjustments";
 import { requireAdminPermission } from "@/lib/auth/rbac";
 import { FLAGSHIP_STORE_ID } from "@/lib/db/repositories/stores.repository";
 import { Product, StoreInventory } from "@/lib/db/types";
@@ -19,17 +20,6 @@ import {
 import { safeRevalidate } from "@/lib/cache/revalidate";
 
 export const dynamic = "force-dynamic";
-
-const VALID_REASON_CODES = [
-  "SALE",
-  "RESTOCK",
-  "RETURN",
-  "DAMAGE",
-  "MANUAL_AUDIT",
-  "CANCELLED_ORDER",
-] as const;
-
-type ReasonCode = (typeof VALID_REASON_CODES)[number];
 
 // GET: Retrieve warehouse inventory with low stock alerts and ledger trail
 async function handleGET(req: NextRequest) {
@@ -50,6 +40,14 @@ async function handleGET(req: NextRequest) {
     const productId = searchParams.get("productId");
     const {page,limit}=pageInput(searchParams.get("page"),searchParams.get("limit"));
     queryText(productId,100);
+    if (productId && searchParams.get("balance") === "true") {
+      if (!(await db.products.findById(productId))) return notFoundProblem("Product not found.");
+      const [inventory, variants] = await Promise.all([
+        db.inventory.getByProductAndStore(productId),
+        listVariantStock(productId),
+      ]);
+      return NextResponse.json({ success: true, inventory, variants });
+    }
     const connected=await connectedPage("inventory",{productId:productId||"",lowStockOnly},page,limit);
     if(connected){
       const movements=productId?await db.inventoryLedger.getMovementsByProduct(productId,limit):await db.inventoryLedger.getRecentMovements(limit);
@@ -149,119 +147,30 @@ async function handlePOST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const {
-      productId,
-      variantId,
-      storeId = FLAGSHIP_STORE_ID,
-      deltaQuantity,
-      newStockOnHand,
-      reasonCode,
-      notes,
-      lowStockThreshold,
-    } = body;
+    if (!body?.reasonCode) return badRequestProblem("Invalid or missing 'reasonCode'.", { instance: req.nextUrl.pathname });
+    const { inventory, previousStock, ledgerEntry } = await adjustStock({
+      productId: body.productId,
+      storeId: body.storeId,
+      variantId: body.variantId,
+      deltaQuantity: body.deltaQuantity,
+      newStockOnHand: body.newStockOnHand,
+      expectedStock: body.expectedStock,
+      lowStockThreshold: body.lowStockThreshold,
+      reasonCode: body.reasonCode,
+      notes: body.notes,
+      requestKey: stockRequestKey(req),
+    }, perm.user!, req);
 
-    if (!productId) {
-      return badRequestProblem("Missing required field: 'productId'.", {
-        instance: req.nextUrl.pathname,
-      });
-    }
-
-    const product = await db.products.findById(productId);
-    if (!product) {
-      return notFoundProblem(`Product '${productId}' not found.`, {
-        instance: req.nextUrl.pathname,
-      });
-    }
-
-    if (!reasonCode || !VALID_REASON_CODES.includes(reasonCode as ReasonCode)) {
-      return badRequestProblem(
-        `Invalid or missing 'reasonCode'. Must be one of: ${VALID_REASON_CODES.join(", ")}`,
-        { instance: req.nextUrl.pathname }
-      );
-    }
-
-    if (
-      deltaQuantity === undefined &&
-      newStockOnHand === undefined &&
-      lowStockThreshold === undefined
-    ) {
-      return badRequestProblem(
-        "At least one adjustment field ('deltaQuantity', 'newStockOnHand', or 'lowStockThreshold') must be provided.",
-        { instance: req.nextUrl.pathname }
-      );
-    }
-
-    // Get current inventory record
-    let currentInv = await db.inventory.getByProductAndStore(productId, storeId);
-    const previousStock = currentInv ? currentInv.stock_on_hand : 0;
-
-    let targetStock = previousStock;
-    if (deltaQuantity !== undefined) {
-      targetStock = previousStock + Number(deltaQuantity);
-    } else if (newStockOnHand !== undefined) {
-      targetStock = Number(newStockOnHand);
-    }
-    targetStock = Math.max(0, targetStock);
-
-    // Update stock on hand and create immutable ledger entry
-    const updatedInv = await db.inventory.updateOnHandStock(
-      productId,
-      targetStock,
-      storeId,
-      {
-        reasonCode: reasonCode as ReasonCode,
-        actorId: perm.user?.id || "admin",
-        notes: notes || `Manual stock adjustment: ${reasonCode}`,
-        variantId: variantId || null,
-      }
-    );
-
-    // Update low stock threshold if supplied
-    if (lowStockThreshold !== undefined) {
-      await db.inventory.updateLowStockThreshold(
-        productId,
-        Math.max(0, Number(lowStockThreshold)),
-        storeId
-      );
-    }
-
-    // Fetch the updated inventory and latest movement
-    const finalInv = await db.inventory.getByProductAndStore(productId, storeId);
-    const productMovements = await db.inventoryLedger.getMovementsByProduct(productId);
-    const latestMovement = productMovements[0] || null;
-
-    // Record immutable audit log
-    await db.auditLogs.log({
-      actor_id: perm.user?.id || "unknown",
-      actor_name: perm.user?.name || "Staff Admin",
-      role: perm.user?.role || "ADMIN",
-      action: "INVENTORY_ADJUSTED",
-      entity_type: "inventory",
-      entity_id: productId,
-      before_state: {
-        stock_on_hand: previousStock,
-        low_stock_threshold: currentInv?.low_stock_threshold ?? 2,
-      },
-      after_state: {
-        stock_on_hand: finalInv?.stock_on_hand,
-        low_stock_threshold: finalInv?.low_stock_threshold,
-        reason_code: reasonCode,
-        delta: targetStock - previousStock,
-      },
-      ip_address: req.headers.get("x-forwarded-for") || "127.0.0.1",
-      user_agent: req.headers.get("user-agent") || undefined,
-    });
-
-    // Invalidate inventory ISR cache
-    safeRevalidate("inventory", { productId });
-
+    safeRevalidate("inventory", { productId: inventory.product_id });
     return NextResponse.json({
       success: true,
-      message: `Stock for '${product.name}' updated from ${previousStock} to ${targetStock} units (${reasonCode}).`,
-      inventory: finalInv,
-      ledgerEntry: latestMovement,
+      message: ledgerEntry ? `Stock updated from ${previousStock} to ${inventory.stock_on_hand} units.` : "Low-stock threshold updated.",
+      inventory,
+      ledgerEntry,
     });
-  } catch (error: any) {
+  } catch (error) {
+    const adjustmentFailure = stockAdjustmentFailure(error, req);
+    if (adjustmentFailure) return adjustmentFailure;
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     safeFailure();

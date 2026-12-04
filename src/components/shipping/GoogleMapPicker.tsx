@@ -367,7 +367,7 @@ export function GoogleMapPicker({
       {/* INTERACTIVE REAL MAP CANVAS */}
       <div className="relative rounded-2xl overflow-hidden border border-slate-300 dark:border-zinc-700 bg-slate-200 dark:bg-zinc-800 shadow-inner h-[320px] sm:h-[360px]">
         {/* Leaflet Google Roadmap Canvas */}
-        <div ref={mapContainerRef} className="w-full h-full z-10" />
+        <div ref={mapContainerRef} className="storefront-map w-full h-full z-10" />
 
         {/* Geocoding Loading Indicator */}
         {isGeocoding && (

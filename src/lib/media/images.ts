@@ -9,35 +9,61 @@ export class MediaError extends Error {
 /** Bound the streamed request before multipart parsing, including chunked transfers. */
 export async function readImageFile(request: Request): Promise<File> {
   const maxRequest = MEDIA_MAX_BYTES + 64 * 1024;
-  if (!/^multipart\/form-data;\s*boundary=/i.test(request.headers.get("content-type") || ""))
+  const contentType = request.headers.get("content-type") || "";
+  if (!/^multipart\/form-data;\s*boundary=/i.test(contentType))
     throw new MediaError("Upload one JPEG, PNG or WebP image using the file field.", 415);
-  if (Number(request.headers.get("content-length")) > maxRequest)
+  const declared = request.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxRequest))
     throw new MediaError("Image uploads must be 5 MB or smaller.", 413);
   if (!request.body) throw new MediaError("No image file provided.");
+
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
   let size = 0;
-  let deadline: ReturnType<typeof setTimeout>;
-  const timedOut = new Promise<never>((_, reject) => {
-    deadline = setTimeout(() => { reject(new MediaError("Image upload timed out. Please retry.", 408)); void reader.cancel().catch(() => {}); }, 30_000);
-    deadline.unref?.();
-  });
-  try {
-    while (true) {
-      const { done, value } = await Promise.race([reader.read(), timedOut]);
-      if (done) break;
+  let finished = false;
+  let failure: MediaError | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  function stop(controller: ReadableStreamDefaultController<Uint8Array>, error: MediaError) {
+    failure = error;
+    controller.error(error);
+    void reader.cancel().catch(() => {});
+  }
+
+  // Feed the multipart parser directly and reject a chunk before it adds to the parser's buffer.
+  const bounded = new ReadableStream<Uint8Array>({
+    start(controller) {
+      deadline = setTimeout(() => {
+        stop(controller, new MediaError("Image upload timed out. Please retry.", 408));
+      }, 30_000);
+      deadline.unref?.();
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (failure) return;
+      if (done) {
+        finished = true;
+        clearTimeout(deadline);
+        controller.close();
+        return;
+      }
       size += value.byteLength;
       if (size > maxRequest) {
-        await reader.cancel();
-        throw new MediaError("Image uploads must be 5 MB or smaller.", 413);
+        stop(controller, new MediaError("Image uploads must be 5 MB or smaller.", 413));
+        return;
       }
-      chunks.push(value);
-    }
-  } finally { clearTimeout(deadline!); reader.releaseLock(); }
+      controller.enqueue(value);
+    },
+  }, { highWaterMark: 0 });
+
   let form: FormData;
   try {
-    form = await new Response(Buffer.concat(chunks), { headers: { "content-type": request.headers.get("content-type")! } }).formData();
-  } catch { throw new MediaError("Invalid image upload form."); }
+    form = await new Response(bounded, { headers: { "content-type": contentType } }).formData();
+  } catch {
+    throw failure ?? new MediaError("Invalid image upload form.");
+  } finally {
+    clearTimeout(deadline);
+    if (!finished && !failure) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
   const entries = Array.from(form.entries());
   if (entries.length !== 1 || entries[0][0] !== "file" || !(entries[0][1] instanceof File))
     throw new MediaError("Upload exactly one image using the file field.");

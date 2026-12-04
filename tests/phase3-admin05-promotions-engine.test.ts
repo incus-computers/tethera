@@ -1,4 +1,4 @@
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -330,7 +330,7 @@ describe("ADMIN-05 Tiered Promotional Discount Rules Engine", () => {
       const startsAt = new Date().toISOString();
       const endsAt = new Date(Date.now() + 86400000 * 7).toISOString();
 
-      const req = new NextRequest("http://localhost:3000/api/admin/promotions", {
+      const req = staffRequest("http://localhost:3000/api/admin/promotions", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -371,7 +371,7 @@ describe("ADMIN-05 Tiered Promotional Discount Rules Engine", () => {
         usage_count: 0,
       });
 
-      const req = new NextRequest("http://localhost:3000/api/admin/promotions", {
+      const req = staffRequest("http://localhost:3000/api/admin/promotions", {
         method: "PUT",
         headers: {
           "content-type": "application/json",
@@ -404,7 +404,7 @@ describe("ADMIN-05 Tiered Promotional Discount Rules Engine", () => {
         usage_count: 0,
       });
 
-      const req = new NextRequest(`http://localhost:3000/api/admin/promotions?id=${promo.id}`, {
+      const req = staffRequest(`http://localhost:3000/api/admin/promotions?id=${promo.id}`, {
         method: "DELETE",
         headers: {
           cookie: fixtureCookie("SUPER_ADMIN"),

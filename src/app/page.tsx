@@ -34,6 +34,7 @@ import { WhatsAppInquiryButton } from "../components/whatsapp/WhatsAppInquiryBut
 import { SponsorMarquee } from "../components/marketing/SponsorMarquee";
 import { PromotionalBanners } from "../components/marketing/PromotionalBanners";
 import { ProductItemTileImage } from "../components/products/ProductItemTileImage";
+import { usePrebuiltCatalog } from "@/lib/data/usePrebuiltCatalog";
 import { PrebuiltSystemCard } from "../components/products/PrebuiltSystemCard";
 import {
   DEFAULT_HOMEPAGE_MODULES,
@@ -42,6 +43,7 @@ import {
   HomepageModuleItem,
   CustomPcHeroConfig,
   resolveActivePrebuilts,
+  homepageSectionName,
 } from "../lib/data/homepageConfig";
 
 /**
@@ -244,9 +246,14 @@ export default function HomePage() {
     setVisibleCount(INITIAL_BATCH);
   };
 
+  const { items: prebuiltCatalog, loading: prebuiltsLoading, error: prebuiltCatalogError } = usePrebuiltCatalog();
   const activePrebuilts = useMemo(
-    () => resolveActivePrebuilts(featuredPrebuiltIds, PREBUILT_SYSTEMS, 4),
-    [featuredPrebuiltIds]
+    () => resolveActivePrebuilts(
+      featuredPrebuiltIds,
+      prebuiltsLoading || prebuiltCatalogError ? PREBUILT_SYSTEMS : prebuiltCatalog,
+      4,
+    ),
+    [featuredPrebuiltIds, prebuiltCatalog, prebuiltsLoading, prebuiltCatalogError]
   );
 
   // =========================================================================
@@ -254,23 +261,24 @@ export default function HomePage() {
   // =========================================================================
 
   // 1. Brand Partners Marquee
-  const renderBrandMarquee = () => (
-    <div key="brand_marquee" className="pt-4 sm:pt-6">
-      <SponsorMarquee />
-    </div>
+  const renderBrandMarquee = (module: HomepageModuleItem) => module.brandLogos?.length === 0 ? null : (
+    <section key="brand_marquee" aria-label={homepageSectionName(module)} className="pt-4 sm:pt-6">
+      <SponsorMarquee logos={module.brandLogos} />
+    </section>
   );
 
   // 2. Promotional Banners (Hero Carousel - Double Height)
-  const renderPromotionalBanners = () => (
-    <div key="promotional_banners" className="pt-2 sm:pt-4">
+  const renderPromotionalBanners = (name: string) => (
+    <section key="promotional_banners" aria-label={name} className="pt-2 sm:pt-4">
       <PromotionalBanners />
-    </div>
+    </section>
   );
 
   // 3. Custom Desktop PCs Showcase Banner (Dynamic Text, Guarantees & Image)
-  const renderCustomPcHero = () => (
+  const renderCustomPcHero = (name: string) => (
     <section
       key="custom_pc_hero"
+      aria-label={name}
       className="bg-gradient-to-b from-white to-slate-100/60 dark:from-zinc-950 dark:to-zinc-900/60 border-y border-slate-300 dark:border-white/40 py-12 sm:py-16 transition-colors"
     >
       <div className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16">
@@ -377,12 +385,12 @@ export default function HomePage() {
   );
 
   // 4. Pre-built Systems Showcase
-  const renderPrebuiltSystems = () => (
+  const renderPrebuiltSystems = (name: string) => (
     <section key="prebuilt_systems" id="prebuilt" className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8 pb-4 border-b border-slate-300 dark:border-white/40 gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-black text-zinc-900 dark:text-zinc-100 tracking-tight">
-            Ready to Go PCs
+            {name}
           </h2>
           <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
             Assembled, stress-tested, and ready for same-day Click &amp; Collect pickup.
@@ -410,12 +418,12 @@ export default function HomePage() {
   );
 
   // 5. Item Catalog
-  const renderComponentCatalog = () => (
+  const renderComponentCatalog = (name: string) => (
     <section key="component_catalog" id="components" className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 pb-4 border-b border-slate-300 dark:border-white/40 gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-black text-zinc-900 dark:text-zinc-100 tracking-tight">
-            Item Catalog
+            {name}
           </h2>
         </div>
 
@@ -584,23 +592,6 @@ export default function HomePage() {
           </div>
         </div>
       )}
-
-      {visibleCount >= totalComponents && totalComponents > 0 && (
-        <div className="py-6 text-center text-xs font-medium text-slate-400 dark:text-zinc-500">
-          Showing all {totalComponents} items
-        </div>
-      )}
-
-      {/* View All Components CTA (Container invisible) */}
-      <div className="text-center pt-2">
-        <Link
-          href="/components"
-          className="min-h-[44px] inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold text-zinc-900 dark:text-zinc-100 hover:text-[#37baf2] dark:hover:text-[#37baf2] transition-colors uppercase tracking-wider group focus-visible:outline-2 focus-visible:outline-[#37baf2]"
-        >
-          <span>View All Items &amp; Hardware</span>
-          <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-        </Link>
-      </div>
     </section>
   );
 
@@ -611,15 +602,15 @@ export default function HomePage() {
         .map((module) => {
           switch (module.id) {
             case "brand_marquee":
-              return renderBrandMarquee();
+              return renderBrandMarquee(module);
             case "promotional_banners":
-              return renderPromotionalBanners();
+              return renderPromotionalBanners(homepageSectionName(module));
             case "custom_pc_hero":
-              return renderCustomPcHero();
+              return renderCustomPcHero(homepageSectionName(module));
             case "prebuilt_systems":
-              return renderPrebuiltSystems();
+              return renderPrebuiltSystems(homepageSectionName(module));
             case "component_catalog":
-              return renderComponentCatalog();
+              return renderComponentCatalog(homepageSectionName(module));
             default:
               return null;
           }

@@ -21,7 +21,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { formatRupiah } from "@/lib/utils/currency";
-import { getNextWorkflowStep } from "@/lib/utils/orderWorkflow";
+import { getStaffOrderStep } from "@/lib/utils/orderWorkflow";
 import { AdminTab } from "./AdminSidebar";
 
 interface FluxOverviewTabProps {
@@ -32,7 +32,7 @@ interface FluxOverviewTabProps {
   onNavigateTab: (tab: AdminTab) => void;
   onInspectOrder: (order: any) => void;
   onOpenNewProductModal: () => void;
-  onUpdateStatus?: (orderId: string, status: string) => void;
+  onUpdateStatus?: (orderId: string, status: string, expectedStatus: string) => void;
   analyticsData?: any;
 }
 
@@ -55,12 +55,13 @@ export function getProductStock(p: any): number {
 export function getStatusBadge(status: string) {
   const s = (status || "").toLowerCase().trim();
   switch (s) {
+    case "completed":
     case "finished":
     case "delivered":
     case "delivery_arrived":
     case "collected":
       return {
-        label: s === "collected" ? "Collected in Store" : s === "finished" ? "Finished" : "Delivered",
+        label: s === "collected" ? "Collected in Store" : s === "completed" ? "Completed" : s === "finished" ? "Finished" : "Delivered",
         dotColor: "bg-emerald-400",
         classes: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
       };
@@ -411,7 +412,7 @@ export function FluxOverviewTab({
       {/* 4 Flux Metric Stat Cards with Subtle Gradient Sheen on the Right & Circular Logo Containers */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
         {/* Card 1: Weekly Revenue */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-1 shadow-lg">
+        <div className="admin-gradient-panel rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-1 shadow-lg">
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
@@ -448,7 +449,7 @@ export function FluxOverviewTab({
         </div>
 
         {/* Card 2: Orders Total & Volume */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-2 shadow-lg">
+        <div className="admin-gradient-panel rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-2 shadow-lg">
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
@@ -476,7 +477,7 @@ export function FluxOverviewTab({
         </div>
 
         {/* Card 3: Average Order Value */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-3 shadow-lg">
+        <div className="admin-gradient-panel rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-3 shadow-lg">
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
@@ -498,7 +499,7 @@ export function FluxOverviewTab({
         </div>
 
         {/* Card 4: Catalog & Low Stock */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-4 shadow-lg">
+        <div className="admin-gradient-panel rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-4 shadow-lg">
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
@@ -528,7 +529,7 @@ export function FluxOverviewTab({
       </div>
 
       {/* Sales Trajectory Line Graph Card (Pure Line Graph, No Bar Graph, Sheen on Right) */}
-      <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-5 space-y-4">
+      <div className="admin-gradient-panel rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-5 space-y-4">
         {/* Graph Header: Unboxed stats with no containers */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/5 pb-4 relative z-10">
           <div className="flex items-center gap-3">
@@ -556,7 +557,7 @@ export function FluxOverviewTab({
               </span>
             </div>
 
-            <span className="text-white/20 select-none">|</span>
+            <span aria-hidden="true" className="text-white/20 select-none">|</span>
 
             <div className="flex items-center gap-1.5">
               <span>Daily Avg:</span>
@@ -600,9 +601,9 @@ export function FluxOverviewTab({
             >
               <defs>
                 <linearGradient id="fluxSalesAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#37baf2" stopOpacity="0.22" />
-                  <stop offset="60%" stopColor="#37baf2" stopOpacity="0.06" />
-                  <stop offset="100%" stopColor="#37baf2" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor="var(--admin-chart-line, #37baf2)" stopOpacity="0.22" />
+                  <stop offset="60%" stopColor="var(--admin-chart-line, #37baf2)" stopOpacity="0.06" />
+                  <stop offset="100%" stopColor="var(--admin-chart-line, #37baf2)" stopOpacity="0.0" />
                 </linearGradient>
 
                 {/* Left-to-Right Progressive Reveal Clip Path */}
@@ -625,7 +626,7 @@ export function FluxOverviewTab({
                 y1="35"
                 x2="670"
                 y2="35"
-                stroke="rgba(255,255,255,0.05)"
+                stroke="var(--admin-chart-grid, rgba(255,255,255,0.05))"
                 strokeDasharray="4 4"
               />
               <line
@@ -633,7 +634,7 @@ export function FluxOverviewTab({
                 y1="92"
                 x2="670"
                 y2="92"
-                stroke="rgba(255,255,255,0.05)"
+                stroke="var(--admin-chart-grid, rgba(255,255,255,0.05))"
                 strokeDasharray="4 4"
               />
               <line
@@ -641,7 +642,7 @@ export function FluxOverviewTab({
                 y1="150"
                 x2="670"
                 y2="150"
-                stroke="rgba(255,255,255,0.08)"
+                stroke="var(--admin-chart-axis, rgba(255,255,255,0.08))"
               />
 
               {/* Left-to-Right Animated Trajectory Group */}
@@ -656,7 +657,7 @@ export function FluxOverviewTab({
                 <path
                   d={chartLinePath}
                   fill="none"
-                  stroke="#37baf2"
+                  stroke="var(--admin-chart-line, #37baf2)"
                   strokeWidth="2.75"
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -675,7 +676,7 @@ export function FluxOverviewTab({
                   y1="25"
                   x2={chartPoints[hoveredDayIndex].x}
                   y2="165"
-                  stroke="#37baf2"
+                  stroke="var(--admin-chart-line, #37baf2)"
                   strokeWidth="1.5"
                   strokeDasharray="3 3"
                   opacity="0.6"
@@ -759,7 +760,7 @@ export function FluxOverviewTab({
       {/* Harmonics Operations Layout: Recent Orders, Order Fulfillment Pipeline, Low Stock Warning */}
       <div className="space-y-6">
         {/* Section 1: Recent Orders */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-5">
+        <div className="admin-gradient-panel rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-5">
           <div className="flex items-center justify-between gap-3 border-b border-white/5 pb-4">
             <div>
               <h2 className="text-base font-bold text-white tracking-tight">
@@ -799,7 +800,7 @@ export function FluxOverviewTab({
                 <tbody className="divide-y divide-white/5 text-xs">
                   {recentOrders.map((order) => {
                     const badge = getStatusBadge(order.status);
-                    const nextStep = getNextWorkflowStep(order.status,order.fulfillment_type);
+                    const nextStep = getStaffOrderStep(order);
                     const totalVal = Number(order.total ?? order.total_amount ?? order.totalPrice) || 0;
                     const customerName =
                       order.customer_name ||
@@ -813,7 +814,10 @@ export function FluxOverviewTab({
                         className="hover:bg-white/[0.02] transition-colors group flux-table-row"
                       >
                         <td className="py-3 px-3 font-medium text-slate-300">
-                          #{String(order.id).slice(-8)}
+                          <Link href={`/admin/orders/${encodeURIComponent(order.id)}`} target="_blank" rel="noopener noreferrer"
+                            className="inline-flex min-h-[44px] items-center hover:text-[#37baf2] hover:underline">
+                            #{order.order_number || String(order.id).slice(-8)}
+                          </Link>
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-semibold text-white">{customerName}</div>
@@ -839,7 +843,7 @@ export function FluxOverviewTab({
                             {onUpdateStatus && nextStep && (
                               <button
                                 type="button"
-                                onClick={() => onUpdateStatus(order.id, nextStep.nextStatus)}
+                                onClick={() => onUpdateStatus(order.id, nextStep.nextStatus, order.status)}
                                 className="min-h-[44px] px-2.5 py-1 rounded-lg bg-[#37baf2]/10 hover:bg-[#37baf2] text-[#37baf2] hover:text-[#0A0B0E] border border-[#37baf2]/30 text-xs font-bold inline-flex items-center gap-1 transition-all flux-interactive-btn"
                                 title={`Advance to ${nextStep.nextStatus}`}
                               >
@@ -868,7 +872,7 @@ export function FluxOverviewTab({
         </div>
 
         {/* Section 2: Fulfillment Pipeline Breakdown */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-5">
+        <div className="admin-gradient-panel rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-5">
           <div className="border-b border-white/5 pb-3">
             <h2 className="text-base font-bold text-white tracking-tight">
               Order Fulfillment Pipeline
@@ -907,7 +911,7 @@ export function FluxOverviewTab({
         </div>
 
         {/* Section 3: Low Stock Warning (Aligned to match Recent Orders & Fulfillment Pipeline) */}
-        <div className="bg-gradient-to-r from-[#12141A] to-[#161B22] rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-6">
+        <div className="admin-gradient-panel rounded-2xl border border-white/10 p-5 sm:p-6 shadow-xl space-y-4 flux-card-hover flux-animate-slide-up flux-delay-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/5 pb-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shadow-sm shrink-0">

@@ -1,6 +1,8 @@
 "use client";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 import { isPaymentFlowRoute } from "@/lib/storefront/routes";
+import { isCustomProductCategory } from "@/lib/data/productCategories";
+import { useProductCategories } from "@/lib/data/useProductCategories";
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
@@ -80,6 +82,9 @@ export function PersistentHeader() {
   const [isStoreModalOpen, setIsStoreModalOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAllCategoriesOpen, setIsAllCategoriesOpen] = useState(false);
+  const { categories } = useProductCategories((isAllCategoriesOpen || isMobileMenuOpen)
+    && !pathname?.startsWith("/admin") && !isPaymentFlowRoute(pathname));
+  const customCategories = categories.filter(isCustomProductCategory);
   const categoriesTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
   const categoriesContainerRef = React.useRef<HTMLDivElement | null>(null);
   const lastScrollYRef = React.useRef(0);
@@ -513,7 +518,7 @@ export function PersistentHeader() {
                 }`}
                 onMouseEnter={handleCategoriesMouseEnter}
               >
-                <div className="w-full bg-white dark:bg-zinc-900 rounded-xl shadow-xl border border-slate-200 dark:border-zinc-800 p-1.5 text-zinc-900 dark:text-zinc-100 transition-colors">
+                <div className="w-full max-h-[min(70dvh,36rem)] overflow-y-auto overscroll-contain bg-white dark:bg-zinc-900 rounded-xl shadow-xl border border-slate-200 dark:border-zinc-800 p-1.5 text-zinc-900 dark:text-zinc-100 transition-colors">
                   {/* Category List (Clean text rows without icons, comfortable spacing and size) */}
                   <div className="flex flex-col gap-0.5">
                     {/* Processors */}
@@ -579,6 +584,14 @@ export function PersistentHeader() {
                       className="flex items-center px-3 py-2 min-h-[40px] rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-sm font-semibold text-zinc-800 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors tactile-item"
                     >
                       {t("Power Supplies (PSUs)")}</Link>
+
+                    {customCategories.map(category => (
+                      <Link key={category.slug} href={`/components/${encodeURIComponent(category.slug)}`}
+                        onClick={() => setIsAllCategoriesOpen(false)}
+                        className="flex min-h-[40px] items-center rounded-lg px-3 py-2 text-sm font-semibold text-zinc-800 wrap-anywhere transition-colors hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                        {category.name}
+                      </Link>
+                    ))}
 
                     {/* Prebuilts */}
                     <Link
@@ -936,6 +949,16 @@ export function PersistentHeader() {
                     </div>
                     <span className="text-zinc-900 dark:text-white">{t("Power Supplies (PSUs)")}</span>
                   </Link>
+                  {customCategories.map(category => (
+                    <Link key={category.slug} href={`/components/${encodeURIComponent(category.slug)}`}
+                      onClick={() => setIsMobileMenuOpen(false)}
+                      className="flex min-h-[44px] items-center gap-3 rounded-xl p-2 text-xs font-bold text-zinc-900 transition-colors hover:bg-slate-100 dark:text-white dark:hover:bg-zinc-800">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/60 bg-slate-100 text-zinc-700 dark:border-zinc-700/60 dark:bg-zinc-800 dark:text-zinc-300">
+                        <LayoutGrid size={16} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 wrap-anywhere">{category.name}</span>
+                    </Link>
+                  ))}
                 </div>
               </div>
 

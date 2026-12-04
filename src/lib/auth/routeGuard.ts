@@ -32,9 +32,11 @@ function permission(path:string,method:string): AdminPermission {
   if(path==="/api/admin/privacy")return method==="GET"?"privacy:read":"privacy:manage";
   if(path==="/api/admin/operations")return "operations:read";
   if(path==="/api/admin/jobs")return method==="GET"?"jobs:read":"jobs:manage";
+  if(path==="/api/admin/purchasing")return "purchasing:manage";
   if(path.includes("/products")) return method==="GET"?"products:read":method==="DELETE"?"products:delete":"products:write";
   if(path.includes("/inventory")) return method==="GET"?"inventory:read":"inventory:adjust";
   if(path.includes("/customers")) return method==="GET"?"customers:read":"customers:write";
+  if(path==="/api/admin/rma/bench-tests") return method==="GET"?"refunds:read":"returns:inspect";
   if(path.includes("/rma")) return method==="GET"?"refunds:read":"refunds:write";
   if(path.includes("/audit-logs")) return "audit_logs:read";
   if(path.includes("/promotions") || path.includes("/banners") || path.includes("/homepage-modules")) return method==="GET"?"promotions:read":"promotions:write";
@@ -68,8 +70,8 @@ export function withAccess(handler: Handler) {
  return async(req: NextRequest,context?: any)=>{
   try {
     const path=req.nextUrl.pathname, method=req.method, url=new URL(req.url);
-    checkOrigin(req);
     if(path.startsWith("/api/admin/")) {
+      checkOrigin(req, "staff");
       // Homepage configuration is public storefront data, only writes require staff.
       if(!(path==="/api/admin/homepage-modules" && method==="GET")) {
         const access=await requireAdminPermission(req,permission(path,method));
@@ -77,6 +79,7 @@ export function withAccess(handler: Handler) {
       }
       const response=await handler(req,context); response.headers.set("Cache-Control","no-store"); return response;
     }
+    checkOrigin(req);
     const usesJson=!["GET","HEAD"].includes(method) && req.body !== null;
     let body: any;
     try {
@@ -134,22 +137,25 @@ export function withAccess(handler: Handler) {
       changed=true;
     }
     if(path==="/api/checkout/create-order" || path==="/api/checkout/quote" || path==="/api/checkout/shipping-rates") {
-      if(!body?.customer || typeof body.customer!=="object") throw new AuthError("Customer details required.",400);
-      if(session) {
-        const profile=await customerProfile(req);
-        body.customer={...body.customer,customerId:profile.id,email:profile.email,isGuest:false};
-      } else {
-        let id=guestId(req);
-        if(!id) {
-          const response=NextResponse.json({success:false,error:"Initialize the checkout session before submitting. Retry after loading checkout."},{status:409});
-          response.cookies.set(guestCookie,randomBytes(32).toString("base64url"),{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/",maxAge:2592000});
-          response.headers.set("Cache-Control","no-store");return response;
-        }
-        body.customer={...body.customer,customerId:id,isGuest:true};
+      const ratesOnly=path==="/api/checkout/shipping-rates";
+      if(!ratesOnly && (!body?.customer || typeof body.customer!=="object")) throw new AuthError("Customer details required.",400);
+      const guest=session?null:guestId(req);
+      if(!session && !guest) {
+        const response=NextResponse.json({success:false,error:"Initialize the checkout session before submitting. Retry after loading checkout."},{status:409});
+        response.cookies.set(guestCookie,randomBytes(32).toString("base64url"),{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/",maxAge:2592000});
+        response.headers.set("Cache-Control","no-store");return response;
       }
-      if(typeof body.customer.email==="string") body.customer.email=body.customer.email.trim().toLowerCase();
-      // Validate capability signing configuration before checkout has any side effects.
-      generateGuestTrackingToken("configuration-check","nobody@example.invalid");
+      if(!ratesOnly) {
+        if(session) {
+          const profile=await customerProfile(req);
+          body.customer={...body.customer,customerId:profile.id,email:profile.email,isGuest:false};
+        } else {
+          body.customer={...body.customer,customerId:guest,isGuest:true};
+        }
+        if(typeof body.customer.email==="string") body.customer.email=body.customer.email.trim().toLowerCase();
+        // Validate capability signing configuration before checkout has any side effects.
+        generateGuestTrackingToken("configuration-check","nobody@example.invalid");
+      }
       changed=true;
     }
     if(path==="/api/checkout/payment-success" || path==="/api/checkout/midtrans/charge" || path==="/api/checkout/midtrans/status") {

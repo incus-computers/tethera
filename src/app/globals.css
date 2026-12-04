@@ -5,6 +5,7 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   --background: #F8FAFC;
   --foreground: #0A0B0E;
   --surface: #FFFFFF;
@@ -93,6 +94,25 @@ body {
 .dark [class*="item-frame"] {
   background-color: #12141A !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.storefront-map.leaflet-container {
+  background-color: var(--surface-subtle);
+}
+
+.storefront-map .leaflet-bar a {
+  background-color: var(--surface);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+
+.storefront-map .leaflet-bar a:hover,
+.storefront-map .leaflet-bar a:focus-visible {
+  background-color: var(--surface-subtle);
+}
+
+.storefront-map .leaflet-bar a.leaflet-disabled {
+  color: var(--text-secondary);
 }
 
 /* Custom sleek scrollbar for light theme */

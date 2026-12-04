@@ -24,20 +24,20 @@ Authenticated Midtrans notifications still trigger independent payment verificat
 
 Return case transitions are requested -> approved -> item_received -> inspected -> completed. Requested/approved cases can instead be rejected. Invalid jumps and reopening closed cases are refused. Closing a return case does not itself confirm a refund or restore inventory.
 
-After inspection, record explicit order item IDs, quantities and either restock or quarantine. Each request uses its own UUID v4 key. The order and return case are locked; rows must belong to that order and be physical items. Cumulative received quantities across all return cases and keys cannot exceed ordered quantities or the settled order-linked inventory coverage. Missing historical sale coverage is a reconciliation case, not permission to invent stock.
+After inspection, record the order item, the returned quantity, and serial numbers for tracked units. Each request uses its own UUID v4 key. Cumulative receipts across all return cases and keys are limited to the order line quantity. Tracked serial numbers must match units shipped or collected for that line.
 
-Sellable quantities increase the original variant stock or the correct original warehouse stock and add RETURN ledger entries in the same transaction as the receipt/audit. Quarantined quantities count as received but do not increase sellable stock. Repeated keys replay the receipt; different keys cannot exceed the remaining quantities. Any later write failure rolls back the whole receipt and stock change. Reclassifying quarantine stock, exchanges/replacements, serial-number inspection, reverse courier pickup and manual non-Midtrans reimbursement remain separate workflows; this change does not simulate those as completed live actions.
+The receipt is an event on the return case. It leaves the original sale and inventory balances as they were. Staff who put stock back on sale record a separate adjustment in **Admin → Inventory**. Repeated receipt keys replay the saved receipt, and a failed serial or audit write rolls back the receipt. Existing receipts and stock history retain their recorded values.
 
 ## Dummy walkthrough
 
 1. Run npm run dev:demo and place an order. Complete the simulated payment as the shopper.
 2. Sign in to /admin with the demo Super Admin button, open the order details drawer, and expand Returns and refunds.
 3. For money only, enter a refund reason and a partial whole-rupiah amount, then Request refund. The confirmation uses a DEMO-REFUND identifier and contacts no provider. Try a second partial amount; anything above the remaining paid amount is refused. Refresh to see durable-in-process operation history.
-4. For stock recovery, enter New return case reason and Create return case (or submit a return as the shopper). Mark it approved, item received, then inspected. Select that case, the actual order item and quantity.
-5. Record one inspected/sellable unit, then try a larger remaining quantity. Over-returns are refused. Record a different unit as quarantine and observe that it does not add sellable stock. Refund and receipt are independent; either can happen first when its own prerequisites hold.
-6. Close the return case only when its operational work is done. Restart the demo process to reset dummy data. Historical seeded orders without genuine dummy settlement/stock coverage need a new checkout for stock recovery testing.
+4. Enter New return case reason and Create return case (or submit a return as the shopper). Mark it approved, item received, then inspected. Select the case and order item, enter the quantity and any required serial numbers, then select Record inspected receipt.
+5. Confirm the receipt appears in the case and the stock count stays the same. If the unit should go back on sale, add it manually from **Admin → Inventory**.
+6. Close the return case once its work is done. Restart the demo process to reset dummy data.
 
-Offline checks: npm run test:refunds. Tests cover whole-IDR inputs, paid/ownership/role gates, one concurrent claim, cumulative partial refunds, unknown POST recovery with one provider POST, pending/confirmed evidence, wrong merchant/amount/history, inspection sequencing, per-item/variant bounds, quarantine, transactional rollback, SQL grants and shipment interlocks.
+`npm run test:refunds` covers refunds, inspection sequencing, cumulative receipt quantities, receipt rollback, unchanged stock balances, manual inventory adjustments, SQL grants and shipment interlocks.
 
 ## New migration and connected sandbox acceptance
 
@@ -45,7 +45,7 @@ The user reported completing the seven updates through 20261106233000_biteship_d
 
 supabase/migrations/20261107010000_refund_recovery.sql
 
-Review/apply this file once after the shipping migration. It introduces private operation/event/receipt tables, links future confirmed refunds to operations, removes direct service writes to refund/return case rows, and extends the service transaction functions and readiness/security checks. It preserves legacy refund rows for explicit reconciliation. No migration is applied by startup or tests. Current application readiness requires the Step 9 marker, so an earlier true result does not certify this new version.
+This file introduced the private refund and receipt tables. Apply the current [receipt-only migration](../supabase/migrations/20261120160000_return_receipts_without_stock.sql) in order and run the version-specific check in the [deployment checklist](deployment-checklist.md). Automated tests apply migrations to a disposable database.
 
 Use a separate dummy/staging project and sandbox Midtrans payment attempt created by this application's new checkout. Configure MIDTRANS_ENV=sandbox, the matching server key/merchant ID and APP_ENV=staging. MIDTRANS_REFUNDS_ENABLED=true permits new provider refund requests; leave it false until the account, sandbox methods and test plan are ready. Turning this flag off stops new requests while authenticated reconciliation remains available. Existing production gateway environment/key/activation gates still apply.
 

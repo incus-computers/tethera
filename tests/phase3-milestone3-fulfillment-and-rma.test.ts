@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
 
@@ -24,7 +24,7 @@ import {
 describe("Phase 3 Milestone 3: Split Fulfillment & RMA Return / Refund Engine", () => {
   describe("Multi-Carrier Split Fulfillment (/api/admin/fulfillments)", () => {
     it("blocks SUPPORT_AGENT lacking orders:dispatch with 403 Forbidden", async () => {
-      const req = new NextRequest("http://localhost:3000/api/admin/fulfillments", {
+      const req = staffRequest("http://localhost:3000/api/admin/fulfillments", {
         method: "POST",
         headers: { cookie: fixtureCookie("SUPPORT_AGENT") },
         body: JSON.stringify({
@@ -41,43 +41,23 @@ describe("Phase 3 Milestone 3: Split Fulfillment & RMA Return / Refund Engine", 
       expect(json.error).toMatch(/lacks permission 'orders:dispatch'/i);
     });
 
-    it("allows FULFILLMENT_OPERATOR to create split fulfillment and records audit log", async () => {
-      await db.orders.update("ord-1002",{paid_at:new Date().toISOString()});
-      const initialLogs = await db.auditLogs.getRecentLogs(10, "fulfillment");
-      const initialCount = initialLogs.length;
-
-      const req = new NextRequest("http://localhost:3000/api/admin/fulfillments", {
+    it.each([undefined, "quote", "book"])("routes retired split delivery action %s to whole-order dispatch", async action => {
+      const before = await db.fulfillments.getFulfillmentsByOrder("ord-1002");
+      const req = staffRequest("http://localhost:3000/api/admin/fulfillments", {
         method: "POST",
-        headers: {
-          cookie: fixtureCookie("FULFILLMENT_OPERATOR"),
-          "x-forwarded-for": "192.168.1.100",
-        },
-        body: JSON.stringify({
-          orderId: "ord-1002",
-          carrier: "jne",
-          serviceCode: "reg",
-          waybillId: "JNE-WAYBILL-889900",
-          trackingUrl: "https://tracking.jne.co.id/JNE-WAYBILL-889900",
-          items: [{ orderItemId: "item-3", quantity: 1 }],
-          notes: "First box shipped with GPU.",
-        }),
+        headers: { cookie: fixtureCookie("FULFILLMENT_OPERATOR") },
+        body: JSON.stringify({ action, orderId: "ord-1002", carrier: "jne", items: [{ orderItemId: "item-3", quantity: 1 }] }),
       });
-
-      const res = await fulfillmentsPOST(req);
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.success).toBe(true);
-      expect(json.fulfillment.waybill_id).toBe("JNE-WAYBILL-889900");
-      expect(json.fulfillment.carrier).toBe("jne");
-
-      // Verify audit log entry was created
-      const logsAfter = await db.auditLogs.getRecentLogs(10, "fulfillment");
-      expect(logsAfter.length).toBeGreaterThan(initialCount);
-      expect(logsAfter[0].action).toBe("FULFILLMENT_CREATED");
-      expect(logsAfter[0].role).toBe("FULFILLMENT_OPERATOR");
+      const response = await fulfillmentsPOST(req);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: expect.stringMatching(/whole order/i) });
+      expect(await db.fulfillments.getFulfillmentsByOrder("ord-1002")).toEqual(before);
     });
 
-    it("retrieves fulfillments and line-item allocations via GET", async () => {
+    it("retrieves historical fulfillments and line-item allocations via GET", async () => {
+      await db.fulfillments.createSplitFulfillment("ord-1002", {
+        carrier: "jne", serviceCode: "reg", waybillId: "HISTORICAL-WAYBILL", items: [{ orderItemId: "item-3", quantity: 1 }],
+      });
       const req = new NextRequest(
         "http://localhost:3000/api/admin/fulfillments?orderId=ord-1002",
         {
@@ -167,7 +147,7 @@ describe("Phase 3 Milestone 3: Split Fulfillment & RMA Return / Refund Engine", 
       createdRmaId = targetRma.id;
 
       // Staff transitions RMA status to approved
-      const putReq = new NextRequest("http://localhost:3000/api/admin/rma", {
+      const putReq = staffRequest("http://localhost:3000/api/admin/rma", {
         method: "PUT",
         headers: { cookie: fixtureCookie("SUPER_ADMIN") },
         body: JSON.stringify({
@@ -192,7 +172,7 @@ describe("Phase 3 Milestone 3: Split Fulfillment & RMA Return / Refund Engine", 
       const initialInv = await db.inventory.getByProductAndStore("cpu-1");
       const initialStock = initialInv?.stock_on_hand || 0;
 
-      const refundReq = new NextRequest("http://localhost:3000/api/admin/rma", {
+      const refundReq = staffRequest("http://localhost:3000/api/admin/rma", {
         method: "POST",
         headers: {
           cookie: fixtureCookie("SUPER_ADMIN"),

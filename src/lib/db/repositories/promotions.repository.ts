@@ -146,7 +146,7 @@ export class PromotionsRepository extends BaseRepository<Promotion> {
     }
 
     const subtotal = Math.max(0, Number(params.subtotal || 0));
-    if (promo.min_spend !== undefined && subtotal < promo.min_spend) {
+    if (promo.min_spend != null && subtotal < promo.min_spend) {
       return {
         valid: false,
         discountAmount: 0,

@@ -12,12 +12,15 @@ import { db,BaseRepository } from "@/lib/db";
 import { transitionInventory } from "@/lib/inventory/lifecycle";
 import { createOrderPOST } from "./support/checkout";
 import { POST as promotionPOST, DELETE as promotionDELETE, PUT as promotionPUT } from "@/app/api/admin/promotions/route";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 import { GET as invoice } from "@/app/api/orders/invoice/route";
+import { GET as printInvoice } from "@/app/api/admin/orders/[id]/invoice/route";
 import { POST as send } from "@/app/api/orders/invoice/send/route";
 import { generateInvoiceHtml,invoiceAmounts } from "@/lib/utils/invoiceDownload";
 import { sendInvoiceEmail } from "@/lib/notifications/email";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
+import { renderPrintInvoice } from "@/lib/checkout/printInvoice";
+import { getStorefrontProfile } from "@/lib/storefront/profile";
 const policy={code:"fixture",rateBps:1100,mode:"inclusive" as const};
 const snapshot=(overrides:any={})=>buildFinancialSnapshot({lines:[{name:'CPU <script>alert("x")</script>',sku:"CPU&1",kind:"merchandise",unitPrice:1001,quantity:3},{name:"Assembly",kind:"assembly",unitPrice:251,quantity:1}],shippingFee:103,discount:101,discountWeights:[3003,0,0],taxPolicy:policy,...overrides});
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();});
@@ -75,7 +78,7 @@ async function placed(promoOverrides:any={}){
  const response=await createOrderPOST(new NextRequest("http://localhost/api/checkout/create-order",{method:"POST",body:JSON.stringify(body)}));
  const data=await response.json(),cookie=response.headers.get("set-cookie")?.split(";")[0]||"";return {id,promotion,body,data,cookie,response};
 }
-const req=(path:string,cookie:string,body?:any)=>new NextRequest("http://localhost"+path,{method:body?"POST":"GET",headers:{cookie,"content-type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+const req=(path:string,cookie:string,body?:any)=>new NextRequest("http://localhost"+path,{method:body?"POST":"GET",headers:{cookie,"content-type":"application/json",...(path.startsWith("/api/admin/")?{origin:"http://localhost"}:{})},...(body?{body:JSON.stringify(body)}:{})});
 describe("voucher claim lifecycle and owned documents",()=>{
  it("preserves explicit zero caps when a staff member creates a voucher",async()=>{
   const response=await promotionPOST(req("/api/admin/promotions",fixtureCookie("SUPER_ADMIN"),{code:randomUUID(),title:"Zero-cap fixture",discount_type:"fixed_amount",discount_value:100,min_spend:0,max_discount:0,max_uses_per_user:0,max_global_uses:0}));
@@ -96,7 +99,7 @@ describe("voucher claim lifecycle and owned documents",()=>{
  });
  it("retains voucher history across deletion/rename attempts and permits deactivation",async()=>{
   const p=await placed();await transitionInventory(p.data.orderId,"cancel");
-  const remove=new NextRequest("http://localhost/api/admin/promotions?id="+p.promotion.id,{method:"DELETE",headers:{cookie:fixtureCookie("SUPER_ADMIN")}});
+  const remove=staffRequest("http://localhost/api/admin/promotions?id="+p.promotion.id,{method:"DELETE",headers:{cookie:fixtureCookie("SUPER_ADMIN")}});
   expect((await promotionDELETE(remove)).status).toBe(409);
   expect((await promotionPUT(req("/api/admin/promotions",fixtureCookie("SUPER_ADMIN"),{id:p.promotion.id,code:"RENAMED"}))).status).toBe(409);
   expect((await promotionPUT(req("/api/admin/promotions",fixtureCookie("SUPER_ADMIN"),{id:p.promotion.id,is_active:false}))).status).toBe(200);
@@ -116,6 +119,47 @@ describe("voucher claim lifecycle and owned documents",()=>{
  });
 });
 describe("commercial documents and tax setup",()=>{
+ it("serves the printable original invoice only to staff with order access",async()=>{
+  const p=await placed();
+  await db.products.update(p.id,{name:"Replacement listing",retail_price:99_999});
+  const path=`/api/admin/orders/${p.data.orderId}/invoice`;
+  const context={params:Promise.resolve({id:p.data.orderId})};
+  expect((await printInvoice(req(path,p.cookie),context)).status).toBe(401);
+  expect((await printInvoice(req(path,""),context)).status).toBe(401);
+  const response=await printInvoice(req(path,fixtureCookie("FULFILLMENT_OPERATOR")),context);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  const html=await response.text();
+  expect(html).toContain("Frozen CPU");
+  expect(html).toContain("Rp 900");
+  expect(html).toContain("Payment not confirmed");
+  expect(html).toContain("Warranty and returns");
+  expect(html).toContain("Warranty coverage");
+  expect(html).not.toContain("Replacement listing");
+ });
+ it("prints quoted delivery and insurance separately, escapes text and retains committed totals",()=>{
+  const financial=snapshot({shippingFee:103,insuranceFee:28});
+  const doc={orderNumber:"INV<&>",financialSnapshot:financial,subtotal:9999,shippingFee:9999,grandTotal:9999,
+   items:financial.lines.map(line=>({id:String(line.index),name:line.name,variant:"Fixture <32GB>",price:line.unitPrice,quantity:line.quantity}))};
+  const html=renderPrintInvoice(doc,getStorefrontProfile(),"fixture-nonce");
+  expect(html).toContain("Invoice INV&lt;&amp;&gt;");
+  expect(html).toContain("Fixture &lt;32GB&gt;");
+  expect(html).toContain("CPU &lt;script&gt;");
+  expect(html).toContain('<dt>Delivery</dt><dd>Rp 75</dd>');
+  expect(html).toContain('<dt>Shipping insurance</dt><dd>Rp 28</dd>');
+  expect(html).toContain("Rp 3.256");
+  expect(html).toContain('nonce="fixture-nonce"');
+ });
+ it("prints the warranty version saved on the order when available",()=>{
+  const html=renderPrintInvoice({orderNumber:"INC20260904",subtotal:100,shippingFee:0,grandTotal:100,
+   warrantyTerms:{document:{title:"Original Warranty",sections:[{heading:"Coverage",text:"Saved terms <warranty>."}]},
+    version:"recorded-v1",effectiveDate:"2026-11-01",demo:false}},getStorefrontProfile());
+  expect(html).toContain("Original Warranty");
+  expect(html).toContain("recorded-v1");
+  expect(html).toContain("Saved terms &lt;warranty&gt;.");
+  expect(html).not.toContain("Initial reporting (draft proposal)");
+ });
  it("uses saved rounding in printable/email/account summaries, escapes HTML and reports unpaid orders truthfully",async()=>{
   const f=snapshot({lines:[{name:'<script>alert("x")</script>',kind:"merchandise",unitPrice:5,quantity:1},{name:"B",kind:"merchandise",unitPrice:5,quantity:1}],shippingFee:0,discount:0,discountWeights:[0,0,0]});
   const document={orderNumber:"INV<&>",customer:{name:"<img src=x>",email:"fixture@example.test",phone:""},financialSnapshot:f,subtotal:9999,shippingFee:9999,grandTotal:9999};

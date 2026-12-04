@@ -315,7 +315,7 @@ export function RichTextEditor({
           </div>
         </div>
       ) : (
-        <div style={{ minHeight }} className="p-4 bg-slate-900/30 overflow-y-auto max-h-[400px]">
+        <div style={{ minHeight }} className="rich-text-preview p-4 bg-slate-900/30 overflow-y-auto max-h-[400px]">
           {value.trim() ? (
             <RichTextRenderer content={value} />
           ) : (
@@ -494,7 +494,7 @@ export function RichTextEditor({
                 <button
                   type="button"
                   onClick={handleConfirmInsertImage}
-                  className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+                  className="px-4 py-1.5 admin-filled-action rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
                 >
                   Insert Picture at Cursor
                 </button>

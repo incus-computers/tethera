@@ -4,6 +4,8 @@ import { getServerSupabase } from "@/lib/db/client";
 import { databaseError } from "@/lib/db/errors";
 import { AuthError } from "@/lib/auth/errors";
 import type { CustomerProfile } from "@/lib/types/customer";
+import { customerShippingAddress } from "@/lib/api/customerOrder";
+import { publicBuilderParts } from "@/lib/api/publicCatalog";
 
 export interface PrivacyRequest { id: string; customer_id: string; kind: "access" | "erasure" | "correction"; status: "requested" | "in_review" | "completed" | "declined"; requester_notes: string; response_notes: string; internal_evidence: string; decided_by?: string; created_at: string; updated_at: string }
 export const privacyRequests = new BaseRepository<PrivacyRequest>("privacy_requests");
@@ -54,7 +56,10 @@ export async function accountDataExport(profile: CustomerProfile, userId: string
   ]);
   if (requests.length > 1000) throw new AuthError("Submit an access request for a larger export.", 409);
   const result = { generatedAt: new Date().toISOString(), scope: "Self-service account data. This is not a complete data-subject access response. Request staff review for order lines, returns, correspondence, provider records and other operational records.",
-    profile: { id: profile.id, email: profile.email, fullName: profile.fullName, phone: profile.phone, address: profile.address, marketing: profile.marketing }, orders, builds, reviews, wishlist, subscriptions, privacyRequests: requests.map(publicPrivacyRequest) };
+    profile: { id: profile.id, email: profile.email, fullName: profile.fullName, phone: profile.phone, address: profile.address, marketing: profile.marketing },
+    orders: orders.map(order => ({ ...order, shipping_address: customerShippingAddress(order.shipping_address) })),
+    builds: builds.map(build => ({ ...build, configuration: publicBuilderParts(build.configuration) })),
+    reviews, wishlist, subscriptions, privacyRequests: requests.map(publicPrivacyRequest) };
   if (new TextEncoder().encode(JSON.stringify(result)).byteLength > 5 * 1024 * 1024) throw new AuthError("Export is too large. Submit an access request for staff assistance.", 409);
   return result;
 }

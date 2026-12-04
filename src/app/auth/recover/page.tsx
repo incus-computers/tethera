@@ -2,6 +2,9 @@
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 import { useState } from "react";
 import Link from "next/link";
+
+const inputClass = "mt-2 w-full rounded border border-zinc-300 bg-white p-3 text-zinc-950 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
+
 export default function RecoverPassword() {
   const {t}=useTranslation();
  const [identifier,setIdentifier]=useState(""),[code,setCode]=useState(""),[password,setPassword]=useState("");
@@ -20,10 +23,10 @@ export default function RecoverPassword() {
  return <main className="mx-auto w-full max-w-md space-y-5 px-5 py-12">
   <h1 className="text-2xl font-bold">Reset your password</h1>
   <form onSubmit={submit} className="space-y-4">
-   <label className="block">Email or Indonesian phone number<input required value={identifier} disabled={sent} onChange={e=>setIdentifier(e.target.value)} autoComplete="username" className="mt-2 w-full rounded border p-3 text-zinc-950"/></label>
-   {sent && <><label className="block">Verification code<input required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} className="mt-2 w-full rounded border p-3 text-zinc-950"/></label>
-   <label className="block">New password (12–128 characters)<input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} className="mt-2 w-full rounded border p-3 text-zinc-950"/></label></>}
-   {demoCode && <p className="text-amber-700">Demo verification code: {demoCode}</p>}
+   <label className="block">Email or Indonesian phone number<input required value={identifier} disabled={sent} onChange={e=>setIdentifier(e.target.value)} autoComplete="username" className={inputClass}/></label>
+   {sent && <><label className="block">Verification code<input required inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value)} className={inputClass}/></label>
+   <label className="block">New password (12–128 characters)<input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} className={inputClass}/></label></>}
+   {demoCode && <p className="text-amber-700 dark:text-amber-300">Demo verification code: {demoCode}</p>}
    <button disabled={busy} className="rounded bg-emerald-500 px-5 py-3 font-semibold text-zinc-950">{busy?"Please wait...":sent?"Verify and reset password":t("Send verification code")}</button>
   </form>
   {message && <p role="status">{message}</p>}

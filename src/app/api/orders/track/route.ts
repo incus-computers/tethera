@@ -4,6 +4,7 @@ import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
 import { safeShippingUrl } from "@/lib/shipping/gateway";
+import { scalarFields } from "@/lib/api/publicFields";
 import { db } from "@/lib/db";
 import {
   generateGuestTrackingToken,
@@ -50,12 +51,14 @@ async function sanitizeOrderForTracking(order: any, items: any[]) {
           serviceName: order.courier_info.service_name,
           waybillId: order.courier_info.waybill_id,
           trackingId: order.courier_info.tracking_id,
-          trackingUrl: order.courier_info.tracking_url,
+          trackingUrl: safeShippingUrl(order.courier_info.tracking_url),
           status: order.courier_info.status,
           driverName: order.courier_info.driver_name,
           vehiclePlate: order.courier_info.vehicle_plate,
           estimatedArrival: order.courier_info.estimated_arrival,
-          statusHistory: order.courier_info.status_history || [],
+          statusHistory: Array.isArray(order.courier_info.status_history)
+            ? order.courier_info.status_history.map((event: unknown) => scalarFields(event, ["status", "updated_at"]))
+            : [],
         }
       : null,
     items: items.map((it: any) => ({

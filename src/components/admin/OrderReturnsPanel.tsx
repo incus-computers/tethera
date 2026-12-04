@@ -1,28 +1,50 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { formatRupiah } from "@/lib/utils/currency";
+import { ReturnBenchTests } from "./ReturnBenchTests";
+import { ReturnDecisions } from "./ReturnDecisions";
+import type { BenchTest } from "@/lib/refunds/benchTest";
+import type { ReturnDecision } from "@/lib/refunds/returnDecision";
 
-export function OrderReturnsPanel({order, canWrite, onChanged}: {order: any; canWrite: boolean; onChanged?: (status: string) => void}) {
+type ReceiptLine = { id: string; name: string; variant?: string | null; quantity: number; serialRequired: boolean };
+
+export function OrderReturnsPanel({order, canWrite, canInspect, onChanged}: {
+  order: any; canWrite: boolean; canInspect: boolean; onChanged?: (status: string) => void;
+}) {
   const [data, setData] = useState<any>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState(""), [reason, setReason] = useState(""), [rmaId, setRmaId] = useState("");
   const [returnReason,setReturnReason]=useState("");
-  const [itemId, setItemId] = useState(""), [quantity, setQuantity] = useState("1"), [disposition, setDisposition] = useState("quarantine");
+  const [itemId, setItemId] = useState(""), [quantity, setQuantity] = useState("1");
+  const [serialDraft, setSerialDraft] = useState("");
   const refundDraft = useRef<any>(null), receiptDraft = useRef<any>(null);
   const storageKey = "refund-draft:" + order.id;
   const receiptStorageKey = "return-receipt-draft:" + order.id;
+  function clearReceiptDraft() {
+    if (receiptDraft.current?.body.items[0].serialNumbers?.length) sessionStorage.removeItem(receiptStorageKey);
+    else localStorage.removeItem(receiptStorageKey);
+    receiptDraft.current = null;
+  }
   const load = async () => {
     const response = await fetch("/api/admin/rma?orderId=" + encodeURIComponent(order.id), {cache: "no-store"});
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || "Could not load return and refund history.");
-    if(receiptDraft.current && result.receipts.some((receipt:any)=>receipt.request_key===receiptDraft.current.key)){localStorage.removeItem(receiptStorageKey);receiptDraft.current=null;}
+    if(receiptDraft.current && result.receipts.some((receipt:any)=>receipt.request_key===receiptDraft.current.key)) clearReceiptDraft();
     setData(result);
     return result;
   };
   useEffect(() => {
     let active = true;
-    setData(null); setError(""); setNotice(""); setAmount(""); setReason(""); setReturnReason(""); setRmaId(""); setItemId(""); refundDraft.current = null; receiptDraft.current = null;
+    setData(null); setError(""); setNotice(""); setAmount(""); setReason(""); setReturnReason(""); setRmaId(""); setItemId(""); setSerialDraft(""); refundDraft.current = null; receiptDraft.current = null;
     try { const saved = JSON.parse(localStorage.getItem(storageKey) || "null"); if (saved) {refundDraft.current = saved; setAmount(String(saved.body.amount)); setReason(saved.body.reason);} } catch { /* unavailable storage does not authorise a refund */ }
-    try { const saved=JSON.parse(localStorage.getItem(receiptStorageKey)||"null");if(saved){receiptDraft.current=saved;setRmaId(saved.body.rmaId);setItemId(saved.body.items[0].orderItemId);setQuantity(String(saved.body.items[0].quantity));setDisposition(saved.body.items[0].disposition);} }catch{ /* unavailable storage does not authorise a receipt */ }
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(receiptStorageKey) || localStorage.getItem(receiptStorageKey) || "null");
+      if (saved) {
+        const line = saved.body.items[0];
+        receiptDraft.current=saved;
+        setRmaId(saved.body.rmaId); setItemId(line.orderItemId); setQuantity(String(line.quantity));
+        setSerialDraft((line.serialNumbers ?? []).join("\n"));
+      }
+    } catch { /* unavailable storage does not authorise a receipt */ }
     load().catch(e => { if (active) setError(e.message); });
     return () => {active = false;};
   }, [order.id]); // order is a server-authorised admin record
@@ -42,7 +64,7 @@ export function OrderReturnsPanel({order, canWrite, onChanged}: {order: any; can
         const history=await load();
         if([400,404,409].includes(e.status)){
           if(refundDraft.current && !history.operations.some((operation:any)=>operation.request_key===refundDraft.current.key)){localStorage.removeItem(storageKey);refundDraft.current=null;}
-          if(receiptDraft.current && !history.receipts.some((receipt:any)=>receipt.request_key===receiptDraft.current.key)){localStorage.removeItem(receiptStorageKey);receiptDraft.current=null;}
+          if(receiptDraft.current && !history.receipts.some((receipt:any)=>receipt.request_key===receiptDraft.current.key)) clearReceiptDraft();
         }
       } catch { /* retain the same request after an ambiguous outcome */ }
     }
@@ -59,19 +81,37 @@ export function OrderReturnsPanel({order, canWrite, onChanged}: {order: any; can
     if (!result.pending) {localStorage.removeItem(storageKey); refundDraft.current = null; setAmount(""); setReason("");}
     return result;
   });
+  const receiptLines: ReceiptLine[] = data?.receiptLines ?? [];
+  const benchTests: BenchTest[] = data?.benchTests ?? [];
+  const decisions: ReturnDecision[] = data?.decisions ?? [];
+  const onBenchTestSaved = (saved: BenchTest) => setData((previous: any) => ({
+    ...previous, benchTests: [saved, ...(previous.benchTests ?? []).filter((test: BenchTest) => test.id !== saved.id)],
+  }));
+  const onDecisionSaved = (saved: ReturnDecision) => setData((previous: any) => ({
+    ...previous, decisions: [saved, ...(previous.decisions ?? []).filter((decision: ReturnDecision) => decision.id !== saved.id)],
+  }));
+  const selectedLine = receiptLines.find(line => line.id === itemId);
+  const serialNumbers = serialDraft.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const receive = () => run(async () => {
-    const draft = receiptDraft.current || {key: crypto.randomUUID(), body: {action: "receive_items", rmaId, items: [{orderItemId: itemId, quantity: Number(quantity), disposition}]}};
-    localStorage.setItem(receiptStorageKey,JSON.stringify(draft));receiptDraft.current=draft;
-    const result = await send(draft.body, "POST", draft.key);localStorage.removeItem(receiptStorageKey);receiptDraft.current = null; return result;
+    const item = { orderItemId: itemId, quantity: Number(quantity),
+      ...(selectedLine?.serialRequired ? { serialNumbers } : {}) };
+    const draft = receiptDraft.current || {key: crypto.randomUUID(), body: {action: "receive_items", rmaId, items: [item]}};
+    const storage = draft.body.items[0].serialNumbers?.length ? sessionStorage : localStorage;
+    storage.setItem(receiptStorageKey, JSON.stringify(draft)); receiptDraft.current = draft;
+    const result = await send(draft.body, "POST", draft.key);
+    clearReceiptDraft();
+    setSerialDraft("");
+    return result;
   });
   const next: Record<string, string> = {requested: "approved", approved: "item_received", item_received: "inspected", inspected: "completed"};
   const unresolved = data?.operations?.some((operation: any) => operation.state !== "completed");
   const selectedRma = data?.returnRequests?.find((rma: any) => rma.id === rmaId);
+  const returnedUnits = data?.receiptItems.reduce((sum: number, item: any) => sum + item.quantity, 0) ?? 0;
   const inputClass = "min-h-[44px] rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 w-full text-xs";
   const buttonClass = "min-h-[44px] rounded-lg px-3 py-2 border border-cyan-800 text-cyan-300 text-xs disabled:opacity-40";
   return <details className="rounded-xl border border-white/10 p-4 text-xs space-y-3">
     <summary className="cursor-pointer font-semibold min-h-[44px]">Returns and refunds</summary>
-    <p>Refunds move money. Inspected return receipts control inventory separately.</p>
+    <p>Record refunds and inspected return receipts here. Make stock adjustments in Inventory.</p>
     {error && <p role="alert" className="text-rose-300">{error}</p>}{notice && <p role="status" className="text-emerald-300">{notice}</p>}
     {!data ? <button className={buttonClass} onClick={() => run(async () => {await load(); return {};})}>Reload history</button> : <>
       {data.operations.map((operation: any) => <div key={operation.id} className="rounded-lg bg-white/5 p-3 space-y-2">
@@ -83,9 +123,19 @@ export function OrderReturnsPanel({order, canWrite, onChanged}: {order: any; can
         })}>Check provider confirmation</button>}
       </div>)}
       {data.returnRequests.map((rma: any) => <div key={rma.id} className="rounded-lg bg-white/5 p-3 space-y-2">
-        <div>{rma.rma_number} · {rma.status}</div>
+        <div>{rma.warranty_order_item_id && <strong className="mr-2">Warranty claim</strong>}{rma.rma_number} · {rma.status}</div>
+        {rma.warranty_order_item_id && <>
+          <p className="text-slate-300">{receiptLines.find((line: any) => line.id === rma.warranty_order_item_id)?.name || "Order item"} · Qty {rma.warranty_quantity}</p>
+          <p className="whitespace-pre-wrap break-words text-slate-300">{rma.customer_notes}</p>
+        </>}
         {canWrite && next[rma.status] && <button className={buttonClass} disabled={busy} onClick={() => run(() => send({rmaId: rma.id, status: next[rma.status]}, "PUT"))}>Mark {next[rma.status].replace(/_/g, " ")}</button>}
         {canWrite && ["requested","approved"].includes(rma.status) && <button className={buttonClass} disabled={busy} onClick={()=>run(()=>send({rmaId:rma.id,status:"rejected"},"PUT"))}>Reject return</button>}
+        <ReturnBenchTests rmaId={rma.id} reason={rma.reason} items={receiptLines}
+          tests={benchTests.filter(test => test.rma_id === rma.id)}
+          canInspect={canInspect && ["item_received", "inspected"].includes(rma.status)} onSaved={onBenchTestSaved} />
+        <ReturnDecisions rmaId={rma.id} items={receiptLines} tests={benchTests.filter(test => test.rma_id === rma.id)}
+          decisions={decisions.filter(decision => decision.rma_id === rma.id)} canDecide={canWrite && rma.status === "inspected"}
+          onSaved={onDecisionSaved} />
       </div>)}
       {canWrite && <>
         <label className="block space-y-1">Return case (optional for refunds)<select className={inputClass} value={rmaId} disabled={busy || Boolean(receiptDraft.current)} onChange={e => setRmaId(e.target.value)}><option value="">No linked return</option>{data.returnRequests.map((rma: any) => <option value={rma.id} key={rma.id}>{rma.rma_number} · {rma.status}</option>)}</select></label>
@@ -95,12 +145,26 @@ export function OrderReturnsPanel({order, canWrite, onChanged}: {order: any; can
         <label className="block space-y-1">Refund amount (IDR)<input className={inputClass} inputMode="numeric" value={amount} disabled={busy || Boolean(refundDraft.current)} onChange={e => setAmount(e.target.value)} /></label>
         <button className={buttonClass} disabled={busy || !order.paid_at || unresolved || (!refundDraft.current && (!reason.trim() || !Number.isSafeInteger(Number(amount)) || Number(amount) <= 0))} onClick={refund}>{refundDraft.current ? "Retry same refund request" : "Request refund"}</button>
         <div className="border-t border-white/10 pt-3 space-y-2">
-          <p>Record physically inspected items. Quarantine records their receipt without adding sellable stock.</p>
-          <select aria-label="Returned item" className={inputClass} value={itemId} disabled={busy || Boolean(receiptDraft.current)} onChange={e => setItemId(e.target.value)}><option value="">Select item</option>{(order.items || order.order_items || []).filter((item: any) => item.product_id).map((item: any) => <option key={item.id} value={item.id}>{item.product_title_snapshot || item.product?.name || item.product_id} · ordered {item.quantity}</option>)}</select>
+          <p>Record the items received and inspected.</p>
+          <select aria-label="Returned item" className={inputClass} value={itemId} disabled={busy || Boolean(receiptDraft.current)}
+            onChange={event => { setItemId(event.target.value); setSerialDraft(""); }}>
+            <option value="">Select item</option>{receiptLines.map(line => <option key={line.id} value={line.id}>
+              {line.name}{line.variant ? ` · ${line.variant}` : ""} · ordered {line.quantity}
+            </option>)}
+          </select>
           <input aria-label="Returned quantity" className={inputClass} inputMode="numeric" value={quantity} disabled={busy || Boolean(receiptDraft.current)} onChange={e => setQuantity(e.target.value)} />
-          <select aria-label="Return disposition" className={inputClass} value={disposition} disabled={busy || Boolean(receiptDraft.current)} onChange={e => setDisposition(e.target.value)}><option value="quarantine">Quarantine / not sellable</option><option value="restock">Inspected and sellable</option></select>
-          <button className={buttonClass} disabled={busy || (!receiptDraft.current && (selectedRma?.status !== "inspected" || !itemId))} onClick={receive}>{receiptDraft.current?"Retry same receipt":"Record inspected receipt"}</button>
-          <p>{data.receiptItems.reduce((sum: number, item: any) => sum + item.quantity, 0)} item units recorded as returned.</p>
+          {selectedLine?.serialRequired && <label className="block space-y-1">
+            <span>Returned serial numbers</span>
+            <textarea value={serialDraft} onChange={event => setSerialDraft(event.target.value)}
+              disabled={busy || Boolean(receiptDraft.current)} autoComplete="off" spellCheck={false}
+              className={inputClass} rows={3} maxLength={12900} placeholder="Scan or enter one serial number per line" />
+          </label>}
+          <button className={buttonClass} disabled={busy || (!receiptDraft.current && (selectedRma?.status !== "inspected" || !selectedLine ||
+            !/^\d+$/.test(quantity) || Number(quantity) < 1 || Number(quantity) > selectedLine.quantity ||
+            (selectedLine.serialRequired && serialNumbers.length !== Number(quantity))))} onClick={receive}>
+            {receiptDraft.current ? "Retry same receipt" : "Record inspected receipt"}
+          </button>
+          <p>{returnedUnits} {returnedUnits === 1 ? "unit" : "units"} recorded as returned.</p>
         </div>
       </>}
     </>}

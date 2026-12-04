@@ -1,9 +1,10 @@
 "use client";
 
+import { usePrebuiltCatalog } from "@/lib/data/usePrebuiltCatalog";
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { PREBUILT_SYSTEMS, PrebuiltSystem } from "../../../lib/data/mockHardware";
+import { PrebuiltSystem } from "../../../lib/data/mockHardware";
 import {
   ChevronDown,
   ArrowRight,
@@ -25,6 +26,7 @@ type SortOption = "featured" | "price-asc" | "price-desc" | "name-asc";
 type ViewMode = "grid-4" | "grid-3" | "grid-2" | "list";
 
 export default function WorkstationsPage() {
+  const { items: prebuilts, loading, error } = usePrebuiltCatalog();
   const INITIAL_BATCH = 12;
   const BATCH_INCREMENT = 6;
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH);
@@ -63,7 +65,7 @@ export default function WorkstationsPage() {
 
   // Filtered & Sorted Workstation Systems
   const filteredWorkstations = useMemo(() => {
-    return PREBUILT_SYSTEMS.filter((rig) => {
+    return prebuilts.filter((rig) => {
       // Must be workstation system
       const isWorkstation =
         rig.systemType === "workstation" ||
@@ -164,6 +166,7 @@ export default function WorkstationsPage() {
       return 0;
     });
   }, [
+    prebuilts,
     searchQuery,
     primaryCategory,
     tierFilter,
@@ -249,7 +252,7 @@ export default function WorkstationsPage() {
       {/* Hero Header Banner */}
       <section
         aria-label="Workstations Showcase"
-        className="w-full bg-[#12141A] text-white rounded-2xl sm:rounded-3xl p-6 sm:p-10 lg:p-12 relative overflow-hidden border border-white/10 shadow-2xl"
+        className="w-full bg-white dark:bg-[#12141A] text-slate-950 dark:text-white rounded-2xl sm:rounded-3xl p-6 sm:p-10 lg:p-12 relative overflow-hidden border border-slate-200 dark:border-white/10 shadow-2xl"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
           {/* Left Column: Breadcrumb, Title, Subtitle */}
@@ -257,36 +260,36 @@ export default function WorkstationsPage() {
             {/* Breadcrumb Navigation */}
             <nav
               aria-label="Breadcrumb"
-              className="flex items-center gap-2 text-xs sm:text-sm text-[#8B949E] font-medium"
+              className="flex items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-[#8B949E] font-medium"
             >
               <Link
                 href="/"
-                className="hover:text-white transition-colors focus:outline-none focus:underline"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors focus:outline-none focus:underline"
               >
                 Desktop computers
               </Link>
-              <span className="text-[#555D68]" aria-hidden="true">
+              <span className="text-slate-500 dark:text-[#555D68]" aria-hidden="true">
                 /
               </span>
               <Link
                 href="/prebuilt-systems"
-                className="hover:text-white transition-colors focus:outline-none focus:underline"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors focus:outline-none focus:underline"
               >
                 Prebuilt Systems
               </Link>
-              <span className="text-[#555D68]" aria-hidden="true">
+              <span className="text-slate-500 dark:text-[#555D68]" aria-hidden="true">
                 /
               </span>
-              <span aria-current="page" className="text-zinc-200 font-bold">Workstations</span>
+              <span aria-current="page" className="text-slate-800 dark:text-zinc-200 font-bold">Workstations</span>
             </nav>
 
             {/* Main Header Title */}
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight leading-tight">
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-slate-950 dark:text-white tracking-tight leading-tight">
               Workstations
             </h1>
 
             {/* Description Subtitle */}
-            <p className="text-sm sm:text-base text-zinc-300 max-w-xl font-normal leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-700 dark:text-zinc-300 max-w-xl font-normal leading-relaxed">
               High-compute precision systems engineered for 3D rendering, machine learning,
               CAD modeling, and demanding multi-threaded creator workflows.
             </p>
@@ -494,7 +497,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>Category</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "category" && (
@@ -540,7 +543,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>Availability</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "availability" && (
@@ -583,7 +586,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>Case</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "case" && (
@@ -628,7 +631,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>CPU</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "cpu" && (
@@ -673,7 +676,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>Graphics Card</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "gpu" && (
@@ -718,7 +721,7 @@ export default function WorkstationsPage() {
                 }`}
               >
                 <span>Memory</span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               </button>
 
               {activeDropdown === "memory" && (
@@ -757,7 +760,7 @@ export default function WorkstationsPage() {
               }}
               className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1A1D24] text-zinc-700 dark:text-zinc-300 hover:border-slate-400 transition-colors"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
               <span>More filters</span>
             </button>
 
@@ -778,7 +781,7 @@ export default function WorkstationsPage() {
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             {/* Search Input */}
             <div className="relative min-w-[200px] flex-1 sm:flex-initial">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-600 dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
@@ -793,7 +796,7 @@ export default function WorkstationsPage() {
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-white p-0.5"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-white p-0.5"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -815,7 +818,7 @@ export default function WorkstationsPage() {
                 className={`min-h-[40px] px-2 py-1 rounded text-xs transition-colors ${
                   viewMode === "grid-4"
                     ? "bg-white dark:bg-[#12141A] text-zinc-900 dark:text-white shadow-xs font-bold"
-                    : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
                 }`}
               >
                 <Columns4 className="w-4 h-4" />
@@ -829,7 +832,7 @@ export default function WorkstationsPage() {
                 className={`min-h-[40px] px-2 py-1 rounded text-xs transition-colors ${
                   viewMode === "grid-3"
                     ? "bg-white dark:bg-[#12141A] text-zinc-900 dark:text-white shadow-xs font-bold"
-                    : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
                 }`}
               >
                 <Columns3 className="w-4 h-4" />
@@ -843,7 +846,7 @@ export default function WorkstationsPage() {
                 className={`min-h-[40px] px-2 py-1 rounded text-xs transition-colors ${
                   viewMode === "grid-2"
                     ? "bg-white dark:bg-[#12141A] text-zinc-900 dark:text-white shadow-xs font-bold"
-                    : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
                 }`}
               >
                 <Columns2 className="w-4 h-4" />
@@ -857,7 +860,7 @@ export default function WorkstationsPage() {
                 className={`min-h-[40px] px-2 py-1 rounded text-xs transition-colors ${
                   viewMode === "list"
                     ? "bg-white dark:bg-[#12141A] text-zinc-900 dark:text-white shadow-xs font-bold"
-                    : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
                 }`}
               >
                 <List className="w-4 h-4" />
@@ -898,7 +901,7 @@ export default function WorkstationsPage() {
         ) : (
           <div className="py-16 text-center space-y-4 bg-white dark:bg-[#12141A] border border-slate-200 dark:border-white/10 rounded-2xl">
             <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-              No workstation systems found matching your criteria.
+              {loading ? "Loading workstation PCs..." : error ? "Could not load workstation PCs. Please refresh to try again." : "No workstation systems found matching your criteria."}
             </p>
             <button
               type="button"

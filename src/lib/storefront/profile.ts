@@ -33,10 +33,10 @@ export function parseStorefrontProfile(raw: string): StorefrontProfile {
     required(config.reviewedBy, 120);
   }
   const documents = {} as StorefrontProfile["documents"];
-  for (const key of ["privacy", "terms", "warranty", "shipping"] as PolicyKey[]) {
+  for (const key of ["privacy", "terms", "warranty", "shipping", "insurance"] as const) {
     documents[key] = {} as StorefrontProfile["documents"][PolicyKey];
     for (const locale of ["id", "en"] as const) {
-      const doc = config.documents?.[key]?.[locale];
+      const doc = config.documents?.[key]?.[locale] ?? (key === "insurance" ? draftPolicies.insurance[locale] : undefined);
       if (!Array.isArray(doc?.sections) || doc.sections.length < 1 || doc.sections.length > 12) throw new Error("Provide reviewed policy sections in both languages.");
       documents[key][locale] = { title: required(doc.title, 150), sections: doc.sections.map((section: any) => ({ heading: required(section.heading, 150), text: required(section.text, 4000) })) };
     }

@@ -4,7 +4,10 @@ import { enqueue } from "./store";
 import { BaseRepository } from "@/lib/db/repositories/base.repository";
 export async function orderEffects(old:any,next:any){
  if(!old.paid_at&&next.paid_at){await enqueue("order_invoice",`order:${next.id}:paid:email`,{orderId:next.id});await enqueue("whatsapp_notice",`order:${next.id}:paid:whatsapp`,{orderId:next.id,status:"payment_received"});}
- else if(old.status!==next.status&&["cancelled","ready_for_pickup","collected","on_delivery","partially_fulfilled","delivery_arrived","courier_failed","refunded","partially_refunded"].includes(next.status)){
+ if(old.status!==next.status&&next.status==="ready_for_pickup"&&next.paid_at&&next.fulfillment_type==="click_and_collect"){
+  await enqueue("order_notice",`order:${next.id}:status:ready_for_pickup:email`,{orderId:next.id,status:"ready_for_pickup"});
+  await enqueue("whatsapp_notice",`order:${next.id}:status:ready_for_pickup:whatsapp`,{orderId:next.id,status:"ready_for_pickup"});
+ }else if(!(!old.paid_at&&next.paid_at)&&old.status!==next.status&&["cancelled","collected","on_delivery","partially_fulfilled","delivery_arrived","courier_failed","refunded","partially_refunded"].includes(next.status)){
   await enqueue("order_notice",`order:${next.id}:status:${next.status}:email`,{orderId:next.id,status:next.status});
   await enqueue("whatsapp_notice",`order:${next.id}:status:${next.status}:whatsapp`,{orderId:next.id,status:next.status});
  }

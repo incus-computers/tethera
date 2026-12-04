@@ -32,6 +32,53 @@ async function call(p:ReturnType<typeof payload>,alterFinancial?:(snapshot:Retur
   return result.rows[0].result;
 }
 async function reserved(id:string) {return (await pg.query<{stock_reserved:number}>("select stock_reserved from public.store_inventory where product_id=$1",[id])).rows[0].stock_reserved;}
+
+async function adjust(productId: string, input: Record<string, unknown>, actor = { id: "staff", name: "Warehouse", role: "FULFILLMENT_OPERATOR" }) {
+  return (await pg.query<{ result: any }>("select public.adjust_staff_inventory($1::jsonb, $2::jsonb) result", [
+    JSON.stringify({ productId, storeId: store, ...input }), JSON.stringify(actor),
+  ])).rows[0].result;
+}
+
+describe("staff inventory transaction on disposable PostgreSQL", () => {
+  it("protects active reservations and rejects a stale count after payment settlement", async () => {
+    const id = await fixture(10);
+    const order = await call(payload(id, 4));
+    await expect(adjust(id, { newStockOnHand: 3, expectedStock: 10 })).rejects.toMatchObject({ code: "PT409" });
+    expect(await reserved(id)).toBe(4);
+    expect((await transition(order.order.id, "settle")).success).toBe(true);
+    await expect(adjust(id, { newStockOnHand: 11, expectedStock: 10 })).rejects.toMatchObject({ code: "PT409" });
+    const result = await adjust(id, { deltaQuantity: 2, requestKey: randomUUID() });
+    expect(result.inventory).toMatchObject({ stock_on_hand: 8, stock_reserved: 0 });
+    expect(result.ledgerEntry).toMatchObject({ previous_stock: 6, new_stock: 8, delta_quantity: 2 });
+  });
+
+  it("adjusts the selected variant exactly once and leaves parent stock untouched", async () => {
+    const id = await fixture(7), other = await fixture(), variant = randomUUID();
+    await pg.query("insert into public.product_variants(id,product_id,sku,name,attribute_type,attribute_value,price,stock_quantity,reserved_quantity) values($1,$2,$1,'Variant','color','Black',1000,3,2)", [variant, id]);
+    await expect(adjust(other, { variantId: variant, newStockOnHand: 5, expectedStock: 3 })).rejects.toMatchObject({ code: "PT404" });
+    await expect(adjust(id, { newStockOnHand: 8, expectedStock: 7 })).rejects.toMatchObject({ code: "PT409" });
+    await expect(adjust(id, { variantId: variant, deltaQuantity: -2, requestKey: randomUUID() })).rejects.toMatchObject({ code: "PT409" });
+    const input = { variantId: variant, deltaQuantity: 4, requestKey: randomUUID() };
+    const [first, replay] = await Promise.all([adjust(id, input), adjust(id, input)]);
+    expect(first).toEqual(replay);
+    await expect(adjust(id, { ...input, deltaQuantity: 9 })).rejects.toMatchObject({ code: "PT409" });
+    expect(first.inventory).toMatchObject({ variant_id: variant, stock_on_hand: 7, stock_reserved: 2 });
+    expect(first.ledgerEntry).toMatchObject({ variant_id: variant, delta_quantity: 4 });
+    expect((await pg.query("select stock_on_hand from public.store_inventory where product_id=$1", [id])).rows).toEqual([{ stock_on_hand: 7 }]);
+    expect((await pg.query("select id from public.inventory_adjustment_ledger where product_id=$1", [id])).rows).toHaveLength(1);
+    expect((await pg.query("select id from public.admin_audit_logs where entity_id=$1", [id])).rows).toHaveLength(1);
+  });
+
+  it("rolls back the balance and ledger when the audit write fails", async () => {
+    const id = await fixture();
+    await expect(adjust(id, { deltaQuantity: 5, requestKey: randomUUID() }, {
+      id: "staff", name: null as unknown as string, role: "FULFILLMENT_OPERATOR",
+    })).rejects.toMatchObject({ code: "23502" });
+    expect((await pg.query("select stock_on_hand from public.store_inventory where product_id=$1", [id])).rows).toEqual([{ stock_on_hand: 10 }]);
+    expect((await pg.query("select id from public.inventory_adjustment_ledger where product_id=$1", [id])).rows).toEqual([]);
+  });
+});
+
 describe("checkout transaction on disposable PostgreSQL",()=>{
   it("persists one order and order-linked hold and replays without side effects",async()=>{
     const id=await fixture(),p=payload(id),first=await call(p);
@@ -79,6 +126,8 @@ describe("checkout transaction on disposable PostgreSQL",()=>{
     const row=(await pg.query<{data:any}>("select to_jsonb(p) as data from public.promotions p where id=$1",[promo])).rows[0].data;
     const p=payload(id);p.promotion=row;(p.order as any).promo_code=promo;p.order.discount_amount=100;p.order.total=900;
     const first=await call(p);expect(await call(p)).toEqual(first);
+    await expect(pg.query("update public.promotions set code='RENAMED' where id=$1",[promo])).rejects.toMatchObject({code:"PT409"});
+    await expect(pg.query("delete from public.promotions where id=$1",[promo])).rejects.toMatchObject({code:"PT409"});
     const next=structuredClone(p);next.request.request_key=randomUUID();next.order.id=next.order.order_number=randomUUID();
     await expect(call(next)).rejects.toMatchObject({code:"PT409"});expect(await reserved(id)).toBe(1);
     expect((await pg.query<{usage_count:number}>("select usage_count from public.promotions where id=$1",[promo])).rows[0].usage_count).toBe(1);
@@ -100,6 +149,113 @@ describe("checkout transaction on disposable PostgreSQL",()=>{
 async function transition(id:string,action:string,reference="fixture-payment",amount:number|null=null){
  return (await pg.query<{r:any}>("select public.transition_order_inventory($1,$2,$3,'fixture',$4::numeric) r",[id,action,reference,amount])).rows[0].r;
 }
+
+async function staffChange(id: string, change: Record<string, unknown>, name: string | null = "Warehouse") {
+  return (await pg.query<{ result: any }>("select public.apply_staff_order_change($1,$2::jsonb,$3::jsonb) result", [
+    id, JSON.stringify(change), JSON.stringify({ id: "staff", name, role: "FULFILLMENT_OPERATOR" }),
+  ])).rows[0].result;
+}
+
+describe("transactional staff order actions", () => {
+  it("lets a Super Admin revert the last recorded advance once without changing payment or inventory", async () => {
+    const product = await fixture();
+    const checkout = payload(product);
+    checkout.order.fulfillment_type = "delivery";
+    const { order } = await call(checkout);
+    await transition(order.id, "settle");
+    await staffChange(order.id, { nextStatus: "finding_stock", expectedStatus: "order_accepted" });
+    const change = { revert: true, expectedStatus: "finding_stock" };
+    await expect(staffChange(order.id, change)).rejects.toMatchObject({ code: "42501" });
+    const undo = () => pg.query<{ result: any }>("select public.apply_staff_order_change($1,$2::jsonb,$3::jsonb) result", [
+      order.id, JSON.stringify(change), JSON.stringify({ id: "super", name: "Super Admin", role: "SUPER_ADMIN" }),
+    ]);
+    expect((await undo()).rows[0].result.order).toMatchObject({ status: "order_accepted", payment_reference: "fixture-payment" });
+    await expect(undo()).rejects.toMatchObject({ code: "PT409" });
+    expect((await pg.query("select after_state from public.admin_audit_logs where entity_id=$1 and action='ORDER_STATUS_REVERTED'", [order.id])).rows)
+      .toEqual([{ after_state: { status: "order_accepted" } }]);
+  });
+  it("requires verified payment and one valid step, and rejects a stale request from another staff view", async () => {
+    const product = await fixture();
+    const checkout = payload(product);
+    checkout.order.fulfillment_type = "delivery";
+    const { order } = await call(checkout);
+    await expect(staffChange(order.id, { nextStatus: "finding_stock", expectedStatus: "pending_payment" })).rejects.toMatchObject({ code: "PT409" });
+    expect((await transition(order.id, "settle")).success).toBe(true);
+
+    await expect(staffChange(order.id, { nextStatus: "ready_for_dispatch", expectedStatus: "order_accepted" })).rejects.toMatchObject({ code: "PT409" });
+    expect((await staffChange(order.id, { nextStatus: "finding_stock", expectedStatus: "order_accepted" })).order.status).toBe("finding_stock");
+    await expect(staffChange(order.id, { nextStatus: "finding_stock", expectedStatus: "order_accepted" })).rejects.toMatchObject({ code: "PT409" });
+    expect((await staffChange(order.id, { nextStatus: "ready_for_dispatch", expectedStatus: "finding_stock" })).order.status).toBe("ready_for_dispatch");
+    await expect(staffChange(order.id, { nextStatus: "shipped", expectedStatus: "ready_for_dispatch" })).rejects.toMatchObject({ code: "PT409" });
+    await expect(staffChange(order.id, { nextStatus: "cancelled", expectedStatus: "ready_for_dispatch" })).rejects.toMatchObject({ code: "PT409" });
+    expect((await staffChange(order.id, { notes: "Packed for dispatch." })).order).toMatchObject({
+      status: "ready_for_dispatch", notes: "Packed for dispatch.", payment_reference: "fixture-payment",
+    });
+    const events = (await pg.query("select action, before_state, after_state from public.admin_audit_logs where entity_id=$1 order by created_at", [order.id])).rows;
+    expect(events).toMatchObject([
+      { action: "ORDER_STATUS_CHANGED", before_state: { status: "order_accepted" }, after_state: { status: "finding_stock" } },
+      { action: "ORDER_STATUS_CHANGED", before_state: { status: "finding_stock" }, after_state: { status: "ready_for_dispatch" } },
+      { action: "ORDER_UPDATED", before_state: { status: "ready_for_dispatch" }, after_state: { status: "ready_for_dispatch" } },
+    ]);
+  });
+
+  it("blocks staff cancellation while Midtrans can settle and rolls back cancellation if its audit cannot be written", async () => {
+    const product = await fixture();
+    const active = await call(payload(product));
+    const prepared = await pg.query<{ result: any }>("select public.prepare_midtrans_attempt($1,'sandbox','merchant') result", [active.order.id]);
+    expect(prepared.rows[0].result.success).toBe(true);
+    const change = { nextStatus: "cancelled", expectedStatus: "pending_payment", notes: "Customer requested cancellation." };
+    await expect(staffChange(active.order.id, change)).rejects.toMatchObject({ code: "PT409" });
+    expect(await reserved(product)).toBe(1);
+
+    const uncharged = await call(payload(product));
+    await expect(staffChange(uncharged.order.id, change, null)).rejects.toMatchObject({ code: "23502" });
+    expect(await reserved(product)).toBe(2);
+    expect((await staffChange(uncharged.order.id, change)).order).toMatchObject({ status: "cancelled", notes: change.notes });
+    expect(await reserved(product)).toBe(1);
+  });
+
+  it("verifies pickup without disclosing the code and commits failed attempts to the rate limit", async () => {
+    const product = await fixture();
+    const first = payload(product);
+    const second = payload(product);
+    Object.assign(first.order, { pickup_code: "7321" });
+    for (const checkout of [first, second]) {
+      const result = await call(checkout);
+      await transition(result.order.id, "settle", randomUUID());
+    }
+    const handoff = { nextStatus: "collected", expectedStatus: "ready_for_pickup" };
+    expect(await staffChange(first.order.id, { ...handoff, pickupCode: "4444" })).toMatchObject({ success: false, status: 403 });
+    const verified = await staffChange(first.order.id, { ...handoff, pickupCode: "7321" });
+    expect(verified.order.status).toBe("collected");
+    expect(verified.order).not.toHaveProperty("pickup_code");
+    const audit = (await pg.query("select action, before_state, after_state from public.admin_audit_logs where entity_id=$1", [first.order.id])).rows;
+    expect(audit).toMatchObject([{ action: "ORDER_PICKUP_CONFIRMED", after_state: { status: "collected" } }]);
+    expect(JSON.stringify(audit)).not.toContain("7321");
+    const issuedCode = (await pg.query<{ pickup_code: string }>("select pickup_code from public.orders where id=$1", [second.order.id])).rows[0].pickup_code;
+    expect(issuedCode).toMatch(/^\d{4}$/);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect(await staffChange(second.order.id, { ...handoff, pickupCode: "0000" })).toMatchObject({ status: 403 });
+    }
+    expect(await staffChange(second.order.id, { ...handoff, pickupCode: issuedCode })).toMatchObject({ status: 429 });
+  });
+
+  it("keeps a pickup on hold while a refund is unresolved", async () => {
+    const product = await fixture();
+    const checkout = payload(product);
+    Object.assign(checkout.order, { pickup_code: "7321" });
+    const { order } = await call(checkout);
+    await transition(order.id, "settle");
+    const operation = randomUUID();
+    await pg.query(
+      "insert into public.refund_operations(id,order_id,request_key,fingerprint,amount,reason,actor,environment,state) values($1,$2,$1,'fixture',100,'Fixture','staff','demo','review')",
+      [operation, order.id],
+    );
+    await expect(staffChange(order.id, { nextStatus: "collected", expectedStatus: "ready_for_pickup", pickupCode: "7321" }))
+      .rejects.toMatchObject({ code: "PT409", message: expect.stringContaining("refund or return") });
+    expect((await staffChange(order.id, { notes: "Refund under review." })).order.status).toBe("ready_for_pickup");
+  });
+});
 describe("atomic reservation lifecycle in PostgreSQL",()=>{
  it("consumes a hold once, records one sale and keeps paid state monotonic",async()=>{
   const id=await fixture(1),o=(await call(payload(id))).order;
@@ -271,7 +427,7 @@ async function sqlRma(orderId:string,inspect=true){
  if(inspect)for(const status of ["approved","item_received","inspected"])await pg.query("select public.transition_return_request($1,$2,null,'fixture-admin')",[r.id,status]);
  return r.id;
 }
-async function sqlReceipt(rmaId:string,line:string,quantity=1,disposition="restock",key=randomUUID(),hash="a".repeat(64)){
+async function sqlReceipt(rmaId:string,line:string,quantity=1,key=randomUUID(),hash="a".repeat(64),disposition?:string){
  return (await pg.query<{r:any}>("select public.receive_return_items($1,$2,$3::jsonb,'fixture-admin') r",[key,hash,JSON.stringify({rma_id:rmaId,items:[{order_item_id:line,quantity,disposition}]})])).rows[0].r;
 }
 describe("atomic refunds and bounded physical recovery in PostgreSQL",()=>{
@@ -331,29 +487,32 @@ describe("atomic refunds and bounded physical recovery in PostgreSQL",()=>{
   const f=await refundFixture(),rma=await sqlRma(f.order.id,false),line=f.items[0].id,key=randomUUID();
   await expect(sqlReceipt(rma,line)).rejects.toMatchObject({code:"PT409"});
   for(const status of ["approved","item_received","inspected"])await pg.query("select public.transition_return_request($1,$2,null,'fixture-admin')",[rma,status]);
-  const first=await sqlReceipt(rma,line,1,"restock",key);expect((await sqlReceipt(rma,line,1,"restock",key)).receipt.id).toBe(first.receipt.id);
-  await expect(sqlReceipt(rma,line,1,"restock",key,"b".repeat(64))).rejects.toMatchObject({code:"PT409"});
-  await expect(sqlReceipt(rma,line,2)).rejects.toMatchObject({code:"PT409"});await sqlReceipt(rma,line,1,"quarantine");
-  expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[f.product])).rows[0].stock_on_hand).toBe(4);
+  const first=await sqlReceipt(rma,line,1,key);expect((await sqlReceipt(rma,line,1,key)).receipt.id).toBe(first.receipt.id);
+  await expect(sqlReceipt(rma,line,1,key,"b".repeat(64))).rejects.toMatchObject({code:"PT409"});
+  await expect(sqlReceipt(rma,line,2)).rejects.toMatchObject({code:"PT409"});
+  const olderClient=await sqlReceipt(rma,line,1,randomUUID(),"a".repeat(64),"restock");
+  expect((await pg.query("select disposition from public.return_receipt_items where receipt_id=$1",[olderClient.receipt.id])).rows).toEqual([{disposition:"recorded"}]);
+  expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[f.product])).rows[0].stock_on_hand).toBe(3);
+  expect((await pg.query("select id from public.inventory_adjustment_ledger where reference_order_id=$1 and reason_code='RETURN'",[f.order.id])).rows).toEqual([]);
   await pg.query("select public.transition_return_request($1,'completed',null,'fixture-admin')",[rma]);
   const next=await sqlRma(f.order.id);await expect(sqlReceipt(next,line)).rejects.toMatchObject({code:"PT409"});
   await expect(pg.query("select public.transition_return_request($1,'approved',null,'fixture-admin')",[rma])).rejects.toMatchObject({code:"PT409"});
  });
- it("restores variant stock rather than the parent and rejects foreign lines or missing sale coverage",async()=>{
+ it("records a return without warehouse history or variant stock writes and rejects foreign lines",async()=>{
   const f=await refundFixture(true),other=await refundFixture(),rma=await sqlRma(f.order.id);
   await expect(sqlReceipt(rma,other.items[0].id)).rejects.toMatchObject({code:"22023"});
+  await pg.query("update public.inventory_reservations set status='released' where order_id=$1",[f.order.id]);
   await sqlReceipt(rma,f.items[0].id);
-  expect((await pg.query<{stock_quantity:number}>("select stock_quantity from public.product_variants where id=$1",[f.variant])).rows[0].stock_quantity).toBe(4);
+  expect((await pg.query<{stock_quantity:number}>("select stock_quantity from public.product_variants where id=$1",[f.variant])).rows[0].stock_quantity).toBe(3);
   expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[f.product])).rows[0].stock_on_hand).toBe(5);
-  await pg.query("update public.inventory_reservations set status='released' where order_id=$1",[f.order.id]);await expect(sqlReceipt(rma,f.items[0].id)).rejects.toMatchObject({code:"PT409"});
  });
- it("rolls receipt, stock and ledger back together on a ledger insert failure",async()=>{
+ it("rolls back the receipt if its audit write fails",async()=>{
   const f=await refundFixture(),rma=await sqlRma(f.order.id),key=randomUUID();
-  await pg.exec("create function public.reject_return_fixture() returns trigger language plpgsql as $$begin raise exception 'Injected failure';end$$;create trigger reject_return_fixture before insert on public.inventory_adjustment_ledger for each row execute function public.reject_return_fixture();");
-  try{await expect(sqlReceipt(rma,f.items[0].id,1,"restock",key)).rejects.toThrow();expect((await pg.query("select id from public.return_receipts where request_key=$1",[key])).rows).toEqual([]);}
-  finally{await pg.exec("drop trigger reject_return_fixture on public.inventory_adjustment_ledger;drop function public.reject_return_fixture();");}
+  await pg.exec("create function public.reject_return_fixture() returns trigger language plpgsql as $$begin raise exception 'Injected failure';end$$;create trigger reject_return_fixture before insert on public.admin_audit_logs for each row when (new.action='RETURN_RECEIVED') execute function public.reject_return_fixture();");
+  try{await expect(sqlReceipt(rma,f.items[0].id,1,key)).rejects.toThrow(/Injected failure/);expect((await pg.query("select id from public.return_receipts where request_key=$1",[key])).rows).toEqual([]);}
+  finally{await pg.exec("drop trigger reject_return_fixture on public.admin_audit_logs;drop function public.reject_return_fixture();");}
   expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[f.product])).rows[0].stock_on_hand).toBe(3);
-  await sqlReceipt(rma,f.items[0].id,1,"restock",key);
+  await sqlReceipt(rma,f.items[0].id,1,key);
  });
  it("keeps provider evidence private, service writes transactional and readiness intact",async()=>{
   for(const role of ["anon","authenticated"])for(const table of ["refund_operations","refund_events","return_receipts","return_receipt_items"])expect((await pg.query<{allowed:boolean}>("select has_table_privilege($1,$2,'SELECT') allowed",[role,"public."+table])).rows[0].allowed).toBe(false);

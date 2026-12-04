@@ -3,13 +3,13 @@ import { randomUUID } from "crypto";
 import { NextRequest } from "next/server";
 import { db, BaseRepository, InventoryReservationRow } from "@/lib/db";
 import { transitionInventory } from "@/lib/inventory/lifecycle";
-import { createReturn, transitionReturn, issueRefund, prepareRefund, applyRefundEvidence, refundOperations, receiveReturn } from "@/lib/refunds/service";
+import { createReturn, transitionReturn, issueRefund, prepareRefund, applyRefundEvidence, refundOperations, receiveReturn, returnReceipts, returnReceiptItems } from "@/lib/refunds/service";
 import { fingerprint, refundInput } from "@/lib/refunds/contracts";
 import { refundStatus, refundablePayment, refundConfig } from "@/lib/refunds/provider";
 import { paymentAttempts } from "@/lib/payment/attempts";
 import { POST as adminPOST } from "@/app/api/admin/rma/route";
 import { POST as jobPOST } from "@/app/api/internal/refunds/reconcile/route";
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 
 let order:any, product:string, line:string;
 beforeEach(async()=>{
@@ -60,26 +60,35 @@ describe("refund and physical recovery invariants",()=>{
   expect((await applyRefundEvidence(op,pending)).pending).toBe(false);
  });
  it("requires inspection and bounds returned quantities across receipt keys and RMAs",async()=>{
-  const rma=await createReturn(order.id,"Fixture");const receipt={rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1,disposition:"restock"}]};
+  const rma=await createReturn(order.id,"Fixture");const receipt={rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1}]};
   await expect(receiveReturn(receipt,"staff")).rejects.toThrow(/Inspect/);
   for(const status of ["approved","item_received","inspected"] as const)await transitionReturn(rma.id,status,null,"staff");
   const first=await receiveReturn(receipt,"staff");expect((await receiveReturn(receipt,"staff")).receipt.id).toBe(first.receipt.id);
-  expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(4);
-  await expect(receiveReturn({...receipt,requestKey:randomUUID(),items:[{orderItemId:line,quantity:2,disposition:"restock"}]},"staff")).rejects.toThrow(/exceeds/);
-  await receiveReturn({...receipt,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1,disposition:"quarantine"}]},"staff");
-  expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(4);
+  expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(3);
+  await expect(receiveReturn({...receipt,requestKey:randomUUID(),items:[{orderItemId:line,quantity:2}]},"staff")).rejects.toThrow(/exceeds/);
+  const oldDraft={...receipt,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1,disposition:"restock"}]};
+  const second=await receiveReturn(oldDraft,"staff");
+  expect((await returnReceiptItems.findMany({receipt_id:second.receipt.id}))[0].disposition).toBe("recorded");
+  expect(await receiveReturn(oldDraft,"staff")).toMatchObject({replayed:true,receipt:{id:second.receipt.id}});
+  expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(3);
   await transitionReturn(rma.id,"completed",null,"staff");const next=await inspected();
   await expect(receiveReturn({...receipt,rmaId:next.id,requestKey:randomUUID()},"staff")).rejects.toThrow(/exceeds/);
   await expect(transitionReturn(rma.id,"requested",null,"staff")).rejects.toThrow(/transition/);
  });
- it("rolls all receipt and stock writes back on ledger persistence failure",async()=>{
-  const rma=await inspected(),receipt={rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1,disposition:"restock"}]};
-  vi.spyOn(db.inventoryLedger,"recordAdjustment").mockRejectedValueOnce(new Error("Injected ledger failure"));
-  await expect(receiveReturn(receipt,"staff")).rejects.toThrow();expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(3);
-  await receiveReturn(receipt,"staff");expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(4);
+ it("rolls back receipt records if the audit fails and retries without touching stock",async()=>{
+  const rma=await inspected(),receipt={rmaId:rma.id,requestKey:randomUUID(),items:[{orderItemId:line,quantity:1}]};
+  const before=await db.orders.findById(order.id);
+  vi.spyOn(db.auditLogs,"log").mockRejectedValueOnce(new Error("Injected audit failure"));
+  await expect(receiveReturn(receipt,"staff")).rejects.toThrow(/Injected audit failure/);
+  expect(await returnReceipts.findOne({request_key:receipt.requestKey})).toBeNull();
+  const movements=await db.inventoryLedger.getMovementsByOrder(order.id);
+  await receiveReturn(receipt,"staff");
+  expect((await db.inventory.getByProductAndStore(product))!.stock_on_hand).toBe(3);
+  expect(await db.orders.findById(order.id)).toEqual(before);
+  expect(await db.inventoryLedger.getMovementsByOrder(order.id)).toEqual(movements);
  });
  it("enforces refund permissions, request keys and scheduler authentication",async()=>{
-  const req=(role:string)=>new NextRequest("http://localhost/api/admin/rma",{method:"POST",headers:{cookie:fixtureCookie(role)},body:JSON.stringify(input(order.id))});
+  const req=(role:string)=>staffRequest("http://localhost/api/admin/rma",{method:"POST",headers:{cookie:fixtureCookie(role)},body:JSON.stringify(input(order.id))});
   expect((await adminPOST(req("SUPPORT_AGENT"))).status).toBe(403);expect((await adminPOST(req("SUPER_ADMIN"))).status).toBe(400);
   vi.stubEnv("REFUND_JOB_SECRET","fixture-independent-secret-32-characters");expect((await jobPOST(new NextRequest("http://localhost/api/internal/refunds/reconcile",{method:"POST"}))).status).toBe(401);
  });

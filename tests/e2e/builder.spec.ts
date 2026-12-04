@@ -154,11 +154,19 @@ test("three SSDs survive sharing, removal, undo and the cart with independent ad
   expect(cart.totalPrice).toBe(48289000);
 });
 
-test("empty builds, fit filtering and missing linked parts remain understandable at narrow widths", async ({ page }) => {
+test("empty builds, fit filtering and missing linked parts remain understandable at narrow widths", async ({ page, request }) => {
+  // Complete Next's initial development compilation before the first browser navigation.
+  expect((await request.get("/builder")).status()).toBe(200);
+  const response = await request.get("/api/products?slot=cpu&limit=100");
+  expect(response.ok()).toBe(true);
+  const { products, pagination } = await response.json();
+  expect(pagination.totalPages).toBe(1);
+  const optionCount = products.reduce((total: number, product: { variations: unknown[] }) => total + Math.max(1, product.variations.length), 0);
+  expect(optionCount).toBeGreaterThan(0);
   await page.goto("/builder");
   await expect(page.getByRole("heading", { name: "Build your PC" })).toBeVisible();
   await page.getByRole("button", { name: "Select cpu", exact: true }).click();
-  await expect(page.getByRole("region", { name: "CPU options", exact: true }).locator("article")).toHaveCount(8);
+  await expect(page.getByRole("region", { name: "CPU options", exact: true }).locator("article")).toHaveCount(optionCount);
   await expect(page.getByRole("button", { name: /Show more options/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Review build", exact: true }).filter({ visible: true }).first().click();
   await expect(page.getByRole("button", { name: "Add configured PC to cart" })).toBeDisabled();
@@ -196,9 +204,15 @@ test("build codes restore a simulation in another browser and keep sourcing-base
   const simulation = page.getByRole("form", { name: "Simulation code", exact: true });
   const codeField = simulation.getByRole("textbox", { name: "Simulation Code", exact: true });
   await expect(codeField).toBeVisible();
-  const panelBox = (await simulation.boundingBox())!;
-  const nameBox = (await page.locator('[class*="buildNameCard"]').boundingBox())!;
-  if (page.viewportSize()!.width > 980) expect(Math.abs(panelBox.y - nameBox.y)).toBeLessThan(1);
+  const nameCard = page.locator('[class*="buildNameCard"]');
+  await expect(nameCard).toBeVisible();
+  if (page.viewportSize()!.width > 980) {
+    const alignedPair = simulation.or(nameCard);
+    await expect.poll(() => alignedPair.evaluateAll(elements => {
+      if (elements.length !== 2) return Infinity;
+      return Math.abs(elements[0].getBoundingClientRect().top - elements[1].getBoundingClientRect().top);
+    })).toBeLessThan(1);
+  }
   await expect(page.getByRole("radio", { name: /Standard Build 5-7 Working Days/ })).toBeVisible();
   await expect(page.getByRole("radio", { name: /Express Priority Build 2-3 Working Days/ })).toBeVisible();
   await expect(page.getByText("After all parts have been sourced", { exact: true })).toHaveCount(3);

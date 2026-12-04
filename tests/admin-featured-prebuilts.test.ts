@@ -1,4 +1,4 @@
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 // @ts-ignore
 import { describe, it, expect } from "vitest";
 import fs from "fs";
@@ -55,7 +55,7 @@ describe("Admin Featured Prebuilt Systems Configuration", () => {
   });
 
   it("API route PUT updates and returns updated featuredPrebuiltIds", async () => {
-    const req = new NextRequest("http://localhost:3000/api/admin/homepage-modules", {
+    const req = staffRequest("http://localhost:3000/api/admin/homepage-modules", {
       method: "PUT",
       headers: { cookie: fixtureCookie() },
       body: JSON.stringify({
@@ -73,7 +73,7 @@ describe("Admin Featured Prebuilt Systems Configuration", () => {
     expect(getData.featuredPrebuiltIds).toEqual(["pb-3", "pb-2", "pb-1"]);
 
     // Restore to default
-    const restoreReq = new NextRequest("http://localhost:3000/api/admin/homepage-modules", {
+    const restoreReq = staffRequest("http://localhost:3000/api/admin/homepage-modules", {
       method: "PUT",
       headers: { cookie: fixtureCookie() },
       body: JSON.stringify({
@@ -81,6 +81,38 @@ describe("Admin Featured Prebuilt Systems Configuration", () => {
       }),
     });
     await PUT(restoreReq);
+  });
+
+  it("publishes uploaded sponsor logos and preserves an explicitly empty carousel", async () => {
+    const url = "http://localhost:3000/api/admin/homepage-modules";
+    const original = (await (await GET(new NextRequest(url))).json()).modules as HomepageLayoutConfig["modules"];
+    const logo = {
+      id: "fixture-sponsor",
+      name: "Fixture Sponsor",
+      imageUrl: "/api/uploads/00000000-0000-4000-8000-000000000001.webp",
+      href: "/components",
+    };
+    const save = (modules: HomepageLayoutConfig["modules"]) => PUT(staffRequest(url, {
+      method: "PUT",
+      headers: { cookie: fixtureCookie() },
+      body: JSON.stringify({ modules }),
+    }));
+    const withLogos = (brandLogos: typeof logo[]) => original.map(module =>
+      module.id === "brand_marquee" ? { ...module, brandLogos } : module);
+    const published = async () => {
+      const result = await (await GET(new NextRequest(url))).json();
+      return result.modules.find((module: HomepageLayoutConfig["modules"][number]) => module.id === "brand_marquee").brandLogos;
+    };
+    try {
+      expect((await save(withLogos([logo]))).ok).toBe(true);
+      expect(await published()).toEqual([logo]);
+      expect((await save(withLogos([{ ...logo, imageUrl: "https://example.com/logo.png" }]))).status).toBe(400);
+      expect(await published()).toEqual([logo]);
+      expect((await save(withLogos([]))).ok).toBe(true);
+      expect(await published()).toEqual([]);
+    } finally {
+      await save(original);
+    }
   });
 
   it("ensures homepageConfig.ts contains zero em dashes", () => {

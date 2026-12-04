@@ -1,4 +1,5 @@
 import { ProductVariation } from "../db/types";
+import type { HardwareSpecs } from "./hardwareSpecs";
 export type { ProductVariation };
 
 export interface ComponentItem {
@@ -24,24 +25,7 @@ export interface ComponentItem {
   variationName?: string;
   parentProductId?: string;
   selectedAttributes?: Record<string, string>;
-  specs: {
-    socket?: string;
-    ramType?: "DDR4" | "DDR5";
-    formFactor?: "ATX" | "Micro-ATX" | "Mini-ITX" | string;
-    tdpWatts?: number;
-    lengthMm?: number;
-    maxGpuLengthMm?: number;
-    radiatorSizeMm?: number;
-    wattage?: number;
-    capacity?: string;
-    speed?: string;
-    gpuManufacturer?: "NVIDIA" | "AMD" | string;
-    coolingType?: "Water Cooling" | "Air Cooling" | "Cooling Fans" | string;
-    memoryType?: "Desktop Memory" | "Laptop Memory" | string;
-    storageType?: "SSD" | "HDD" | string;
-    efficiencyRating?: "Bronze" | "Gold" | "Platinum" | string;
-    [key: string]: any;
-  };
+  specs: HardwareSpecs & Record<string, any>;
 }
 
 export const MOCK_COMPONENTS: ComponentItem[] = [
@@ -2126,8 +2110,9 @@ export function getExpandedCatalogItems(items: ComponentItem[]): ComponentItem[]
           sku: variation.sku || item.sku,
           name: tileName,
           price: variation.price,
-          originalPrice: variation.originalPrice || item.originalPrice,
+          originalPrice: variation.originalPrice,
           sale_price: variation.salePrice ?? (variation.originalPrice ? variation.price : undefined),
+          salePrice: undefined,
           stockCount: variation.stockCount,
           inStock: variation.stockCount > 0,
           variationId: variation.id,

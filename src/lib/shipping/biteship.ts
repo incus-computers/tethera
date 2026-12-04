@@ -1,4 +1,5 @@
 import { shippingRequest, ShippingError, shippingConfig } from "./gateway";
+import { estimateShippingInsurance } from "./insurance";
 import { isDemoMode } from "@/lib/runtime/environment";
 /**
  * ==============================================================================
@@ -367,7 +368,7 @@ export class BiteshipService {
       return data.pricing.map((p:any)=>{
         const rate=this.mapBiteshipRateToOption(p,destination);
         if(params.insuranceValue!==undefined && params.insuranceValue>0){
-          if(p.available_for_insurance!==true || !Number.isSafeInteger(p.insurance_fee) || p.insurance_fee<0)return {...rate,isAvailable:false,ineligibilityReason:"Full goods-value insurance is unavailable."};
+          if(p.available_for_insurance!==true || !Number.isSafeInteger(p.insurance_fee) || p.insurance_fee<0 || p.insurance_fee>rate.price)return {...rate,isAvailable:false,ineligibilityReason:"Full goods-value insurance is unavailable."};
           rate.insuranceValue=params.insuranceValue;rate.insuranceFee=p.insurance_fee;
         }
         if(["gojek","grab"].includes(rate.courierId))return {...rate,isAvailable:false,ineligibilityReason:"Verified coordinates are required for instant delivery."};
@@ -378,7 +379,7 @@ export class BiteshipService {
 
     // Explicit demo fixtures only.
     const simulated=this.generateSimulatedRates(destination,Math.max(totalWeight,items.reduce((sum,item)=>sum+Math.ceil((item.dimensionsCm?.length||0)*(item.dimensionsCm?.width||0)*(item.dimensionsCm?.height||0)/6000*1000)*(item.quantity||1),0)),requestedCouriers.split(","));
-    return simulated.map(rate=>{const fee=params.insuranceValue?Math.ceil(params.insuranceValue*0.005):0;return {...rate,...(params.insuranceValue!==undefined?{insuranceValue:params.insuranceValue,insuranceFee:fee}:{}),price:rate.price+fee,priceFormatted:formatRupiah(rate.price+fee)};});
+    return simulated.map(rate=>{const fee=estimateShippingInsurance(params.insuranceValue??0);return {...rate,...(params.insuranceValue!==undefined?{insuranceValue:params.insuranceValue,insuranceFee:fee}:{}),price:rate.price+fee,priceFormatted:formatRupiah(rate.price+fee)};});
   }
 
   /**

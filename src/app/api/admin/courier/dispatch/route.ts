@@ -1,9 +1,12 @@
 import { withApiProtection } from "@/lib/operations/apiProtection";
+import { staffAuditActor } from "@/lib/admin/audit";
 import { NextRequest,NextResponse } from "next/server";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { requireAdminPermission } from "@/lib/auth/rbac";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { isDemoMode } from "@/lib/runtime/environment";
+import { OrderSerialError } from "@/lib/orders/serials";
+import { db } from "@/lib/db";
 import { dispatchOrder,shippingOperations,applyShipment,reconcileShipment } from "@/lib/shipping/dispatch";
 import { ShippingError,shipmentEvidence } from "@/lib/shipping/gateway";
 export const dynamic="force-dynamic";
@@ -22,8 +25,17 @@ export const POST=withApiProtection(withAccess(async(req:NextRequest)=>{
    const operation=await operationForOrder();if(!operation)throw new ShippingError("Dispatch operation not found.",404);result=await reconcileShipment(operation,body.biteshipOrderId);
   }else{
    if(body.action && body.action!=="dispatch")throw new ShippingError("Unsupported dispatch action.",400);
-   result=await dispatchOrder(body.orderId,body,access.user?.id||"staff");
+   result=await dispatchOrder(body.orderId,body,staffAuditActor(req,access.user!));
   }
-  return NextResponse.json({success:true,message:result.operation?.state==="review"?"Shipment needs review; no new booking was created.":"Shipment booking is recorded. Tracking reflects actual courier progress.",order:result.order,operationId:result.operation?.id,waybillId:result.operation?.evidence?.waybill_id||null,trackingUrl:result.operation?.evidence?.tracking_url||null,pickupTime:null});
- }catch(error){return databaseFailureResponse(error)||NextResponse.json({success:false,error:error instanceof ShippingError?error.message:"Dispatch could not complete. Retry the existing operation."},{status:error instanceof ShippingError?error.status:503});}
+  const operation = result.operation;
+  const needsReview = operation?.state === "review";
+  const fulfillment = needsReview ? await db.fulfillments.findById(operation.fulfillment_id) : null;
+  const insuredValue = operation?.request?.courier_insurance;
+  const insuranceReview = Boolean(operation && (!Number.isSafeInteger(insuredValue) || insuredValue <= 0 ||
+    fulfillment?.package_snapshot?.insurance_status === "review"));
+  const message = insuranceReview
+   ? "Full-value insurance is unconfirmed. Hold the parcel and check the booking in Biteship before handing it over."
+   : needsReview ? "Shipment needs review in Biteship." : "Shipment booking recorded.";
+  return NextResponse.json({success:true,message,insuranceReview,order:result.order,operationId:operation?.id,waybillId:operation?.evidence?.waybill_id||null,trackingUrl:operation?.evidence?.tracking_url||null,pickupTime:null});
+ }catch(error){const expected=error instanceof ShippingError||error instanceof OrderSerialError;return databaseFailureResponse(error)||NextResponse.json({success:false,error:expected?error.message:"Dispatch could not complete. Retry the existing operation."},{status:expected?error.status:503});}
 }));

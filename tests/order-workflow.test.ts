@@ -4,9 +4,17 @@ import {
   WORKFLOW_STAGES,
   getWorkflowStageIndex,
   getNextWorkflowStep,
+  getOrderWorkflowStages,
 } from "@/lib/utils/orderWorkflow";
 
 describe("Order Workflow Utilities", () => {
+  it("shows pickup stages for Click and Collect", () => {
+    expect(getOrderWorkflowStages("click_and_collect").map(stage => stage.label)).toEqual([
+      "Order Received", "Order Accepted", "Finding Stock", "Ready for Pickup", "Collected",
+    ]);
+    expect(getWorkflowStageIndex("ready_for_pickup", "click_and_collect")).toBe(3);
+    expect(getWorkflowStageIndex("collected", "click_and_collect")).toBe(4);
+  });
   it("defines the 6-stage fulfillment workflow correctly", () => {
     const keys = WORKFLOW_STAGES.map((s) => s.key);
     expect(keys).toEqual([

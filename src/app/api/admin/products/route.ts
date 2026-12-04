@@ -1,3 +1,8 @@
+import { preparePrebuiltListing } from "@/lib/admin/prebuiltListing";
+import { randomUUID } from "node:crypto";
+import { AdminInputError, inputObject, text } from "@/lib/admin/input";
+import { writeCatalog } from "@/lib/admin/catalogWrites";
+import { checkSalePrice, productSlot, readProductCreation, readProductFields } from "@/lib/admin/productInput";
 import { withApiProtection } from "@/lib/operations/apiProtection";
 import { safeFailure } from "@/lib/operations/telemetry";
 import { readAdminProductPage } from "@/lib/db/collectionQueries";
@@ -5,8 +10,9 @@ import { normalizeProduct } from "@/lib/db/repositories/products.repository";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { withAccess } from "@/lib/auth/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { requireAdminPermission } from "@/lib/auth/rbac";
+import { DatabaseError, db } from "@/lib/db";
+import { hasPermission, requireAdminPermission } from "@/lib/auth/rbac";
+import { adjustStock, stockAdjustmentFailure, stockQuantity, stockRequestKey } from "@/lib/inventory/adjustments";
 import { FLAGSHIP_STORE_ID } from "@/lib/db/repositories/stores.repository";
 import {
   badRequestProblem,
@@ -34,9 +40,27 @@ async function handleGET(req: NextRequest) {
     }
 
     const q=req.nextUrl.searchParams;
-    const result=await readAdminProductPage({search:q.get("search")||undefined,sort:q.get("sort")||undefined},q.get("page"),q.get("limit"));
-    return NextResponse.json({success:true,count:result.pagination.total,products:result.rows.map(normalizeProduct),pagination:result.pagination});
+    if (q.has("id")) {
+      const id = text(q.get("id"), "Product ID", 160);
+      const product = await db.products.findById(id);
+      if (!product) return notFoundProblem("Product not found.", { instance: req.nextUrl.pathname });
+      const [editable] = await db.products.withVariantAvailability([product], { includeUnlisted: true });
+      return NextResponse.json({
+        success: true,
+        product: editable,
+        canEdit: Boolean(perm.user && hasPermission(perm.user.role, "products:write")),
+        canReadStock: Boolean(perm.user && hasPermission(perm.user.role, "inventory:read")),
+        canAdjustStock: Boolean(perm.user && hasPermission(perm.user.role, "inventory:adjust")),
+      });
+    }
+    const result = await readAdminProductPage({
+      search: q.get("search") || undefined, sort: q.get("sort") || undefined, category: q.get("category") || undefined,
+      stock: q.get("stock") || undefined, stockView: q.get("view") === "stock",
+    }, q.get("page"), q.get("limit"));
+    const products = await db.products.withVariantAvailability(result.rows.map(normalizeProduct), { includeUnlisted: true });
+    return NextResponse.json({ success: true, count: result.pagination.total, products, pagination: result.pagination, stats: result.stats });
   } catch (error: any) {
+    if (error instanceof AdminInputError) return badRequestProblem(error.message, { instance: req.nextUrl.pathname });
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     safeFailure();
@@ -58,68 +82,30 @@ async function handlePOST(req: NextRequest) {
           });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const {
-      name,
-      brand,
-      sku,
-      category_slug,
-      retail_price,
-      description,
-      images,
-      specs,
-      warranty_months,
-      pc_builder_slot,
-      initial_stock,
-      variations,
-    } = body;
-
-    if (!name || !brand || !sku || !retail_price) {
-      return badRequestProblem(
-        "Product name, brand, SKU, and retail price are required.",
-        { instance: req.nextUrl.pathname }
-      );
+    const { fields, initialStock: stockCount } = readProductCreation(await req.json().catch(() => null));
+    if (!hasPermission(perm.user!.role, "inventory:adjust")) {
+      return forbiddenProblem("Inventory adjustment permission required.", { instance: req.nextUrl.pathname });
     }
-
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    const prodId = `prod-${Date.now()}`;
-
-    const createdProduct = await db.products.create({
-      id: prodId,
-      sku,
-      name,
-      slug,
-      brand,
-      description: description || `${brand} ${name} high performance hardware.`,
-      category_slug: category_slug || "components",
-      retail_price: Number(retail_price),
+    await preparePrebuiltListing(fields);
+    const { name, brand, retail_price, category_slug = "components" } = fields;
+    const prodId = "prod-" + randomUUID();
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || prodId;
+    const createdProduct = await writeCatalog("product", "create", prodId, {
+      description: `${brand} ${name} high performance hardware.`,
       sale_price: null,
-      cost_price: Math.round(Number(retail_price) * 0.8),
-      images: Array.isArray(images) && images.length > 0 ? images : ["https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=500&auto=format&fit=crop&q=60"],
-      specs: specs || {},
-      warranty_months: Number(warranty_months) || 24,
+      cost_price: Math.round(retail_price * 0.8),
+      warranty_months: 24,
       is_active: true,
-      pc_builder_slot: pc_builder_slot || null,
-      variations: Array.isArray(variations) ? variations : [],
-    });
-
-    // Initialize store inventory
-    const stockCount = Number(initial_stock) || 10;
-    await db.inventory.updateOnHandStock(prodId, stockCount);
-
-    // Record immutable audit log
-    await db.auditLogs.log({
-      actor_id: perm.user?.id || "unknown",
-      actor_name: perm.user?.name || "Staff Admin",
-      role: perm.user?.role || "ADMIN",
-      action: "PRODUCT_CREATED",
-      entity_type: "product",
-      entity_id: prodId,
-      before_state: null,
-      after_state: { sku, name, retail_price: Number(retail_price), initial_stock: stockCount },
-      ip_address: req.headers.get("x-forwarded-for") || "127.0.0.1",
-      user_agent: req.headers.get("user-agent") || undefined,
-    });
+      specs: {},
+      ...fields,
+      slug,
+      category_slug,
+      pc_builder_slot: productSlot(fields) ?? null,
+      images: fields.images?.length ? fields.images : ["https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=500&auto=format&fit=crop&q=60"],
+      variations: fields.variations?.map(variant => ({ ...variant, productId: prodId })),
+    }, perm.user!, req, { initialStock: stockCount });
+    if (!createdProduct) throw new DatabaseError("writeCatalog", "products");
+    const [saved] = await db.products.withVariantAvailability([createdProduct], { includeUnlisted: true });
 
     // Invalidate ISR cache paths & tags
     safeRevalidate("product", {
@@ -132,13 +118,16 @@ async function handlePOST(req: NextRequest) {
       success: true,
       message: `Product '${createdProduct.name}' created successfully.`,
       product: {
-        ...createdProduct,
+        ...saved,
         stock_on_hand: stockCount,
         stock_reserved: 0,
         stock_available: stockCount,
       },
     });
   } catch (error: any) {
+    if (error instanceof AdminInputError) return badRequestProblem(error.message, { instance: req.nextUrl.pathname });
+    const adjustmentFailure = stockAdjustmentFailure(error, req);
+    if (adjustmentFailure) return adjustmentFailure;
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     safeFailure();
@@ -160,67 +149,59 @@ async function handlePUT(req: NextRequest) {
           });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const { id, stock_on_hand, ...updates } = body;
-
-    if (!id) {
-      return badRequestProblem("Product ID is required.", {
-        instance: req.nextUrl.pathname,
-      });
+    const { id: rawId, stock_on_hand, expected_stock_on_hand, variantPriceIds, removedVariantIds, ...raw } = inputObject(await req.json().catch(() => null), "Product");
+    const id = text(rawId, "Product ID", 160);
+    const updates = readProductFields(raw);
+    if (variantPriceIds !== undefined) {
+      const variationIds = new Set(updates.variations?.map(variant => variant.id));
+      if (!updates.variations || !Array.isArray(variantPriceIds) || variantPriceIds.length > variationIds.size ||
+          variantPriceIds.some(variantId => typeof variantId !== "string" || !variationIds.has(variantId))) {
+        throw new AdminInputError("variantPriceIds", "Submit a price change only for a variation being saved.");
+      }
     }
-
-    // Capture before state for immutable audit log
+    if (removedVariantIds !== undefined && (!Array.isArray(removedVariantIds) || removedVariantIds.length > 100 ||
+      removedVariantIds.some(value => typeof value !== "string" || !value || value.length > 100 || updates.variations?.some(entry => entry.id === value)))) {
+      throw new AdminInputError("removedVariantIds", "Select valid variations to retire.");
+    }
+    if (stock_on_hand !== undefined && (Object.keys(updates).length || removedVariantIds?.length)) {
+      throw new AdminInputError("stock_on_hand", "Save stock adjustments separately from product details.");
+    }
+    if (expected_stock_on_hand !== undefined && stock_on_hand === undefined) {
+      throw new AdminInputError("expected_stock_on_hand", "Supply a stock count to use a stock snapshot.");
+    }
     const existingProduct = await db.products.findById(id);
-    if (!existingProduct) {
-      return notFoundProblem(`Product with ID '${id}' was not found.`, {
-        instance: req.nextUrl.pathname,
-      });
-    }
+    if (!existingProduct) return notFoundProblem("Product not found.", { instance: req.nextUrl.pathname });
 
-    // Map category to pc_builder_slot if category_slug is updated
-    if (updates.category_slug && !updates.pc_builder_slot) {
-      const slotMap: Record<string, any> = {
-        cpu: "cpu",
-        gpu: "gpu",
-        motherboards: "motherboard",
-        cooling: "cooler",
-        ram: "ram",
-        storage: "storage",
-        psu: "psu",
-        cases: "case",
-      };
-      if (slotMap[updates.category_slug]) {
-        updates.pc_builder_slot = slotMap[updates.category_slug];
-      }
+    if (updates.retail_price !== undefined || updates.sale_price !== undefined) {
+      const retail = updates.retail_price ?? existingProduct.retail_price;
+      const sale = updates.sale_price !== undefined ? updates.sale_price : existingProduct.sale_price;
+      checkSalePrice(retail, sale);
     }
-
-    if(updates.specs && typeof updates.specs==="object") {
-      for(const key of ["shipping","assembled_shipping"]){
-        if(existingProduct.specs?.[key]!==undefined)updates.specs[key]=existingProduct.specs[key];else delete updates.specs[key];
-      }
+    await preparePrebuiltListing(updates, existingProduct);
+    const slot = productSlot(updates);
+    if (slot !== undefined) updates.pc_builder_slot = slot;
+    if (updates.variations) {
+      const previous = new Map(existingProduct.variations?.map(variant => [variant.id, variant.stockCount]));
+      updates.variations = updates.variations.map(variant => ({
+        ...variant, productId: id, stockCount: previous.get(variant.id) ?? 0,
+      }));
     }
-    const updatedProduct = await db.products.update(id, updates);
-
-    // Update stock if explicitly passed
     if (stock_on_hand !== undefined) {
-      await db.inventory.updateOnHandStock(id, Number(stock_on_hand));
+      if (!hasPermission(perm.user!.role, "inventory:adjust")) {
+        return forbiddenProblem("Inventory adjustment permission required.", { instance: req.nextUrl.pathname });
+      }
+      await adjustStock({
+        productId: id, newStockOnHand: stockQuantity(stock_on_hand, "stock_on_hand"),
+        expectedStock: expected_stock_on_hand === undefined ? undefined : stockQuantity(expected_stock_on_hand, "expected_stock_on_hand"),
+        requestKey: stockRequestKey(req), reasonCode: "MANUAL_AUDIT",
+      }, perm.user!, req);
     }
+    const updatedProduct = Object.keys(updates).length || removedVariantIds?.length
+      ? await writeCatalog("product", "update", id, updates, perm.user!, req, { variantPriceIds, removedVariantIds })
+      : existingProduct;
+    if (!updatedProduct) return notFoundProblem("Product not found.", { instance: req.nextUrl.pathname });
 
     const currentInv = await db.inventory.getByProductAndStore(id, FLAGSHIP_STORE_ID);
-
-    // Record immutable audit log
-    await db.auditLogs.log({
-      actor_id: perm.user?.id || "unknown",
-      actor_name: perm.user?.name || "Staff Admin",
-      role: perm.user?.role || "ADMIN",
-      action: "PRODUCT_UPDATED",
-      entity_type: "product",
-      entity_id: id,
-      before_state: existingProduct ? { ...existingProduct } : null,
-      after_state: { ...updatedProduct, stock_on_hand },
-      ip_address: req.headers.get("x-forwarded-for") || "127.0.0.1",
-      user_agent: req.headers.get("user-agent") || undefined,
-    });
 
     // Invalidate ISR cache paths & tags
     safeRevalidate("product", {
@@ -229,17 +210,21 @@ async function handlePUT(req: NextRequest) {
       categorySlug: updatedProduct?.category_slug,
     });
 
+    const [saved] = await db.products.withVariantAvailability([updatedProduct], { includeUnlisted: true });
     return NextResponse.json({
       success: true,
       message: "Product elements updated successfully.",
       product: {
-        ...updatedProduct,
-        stock_on_hand: currentInv ? currentInv.stock_on_hand : 10,
+        ...saved,
+        stock_on_hand: currentInv?.stock_on_hand ?? 0,
         stock_reserved: currentInv ? currentInv.stock_reserved : 0,
-        stock_available: currentInv ? currentInv.stock_on_hand - currentInv.stock_reserved : 10,
+        stock_available: currentInv ? Math.max(0, currentInv.stock_on_hand - currentInv.stock_reserved) : 0,
       },
     });
   } catch (error: any) {
+    if (error instanceof AdminInputError) return badRequestProblem(error.message, { instance: req.nextUrl.pathname });
+    const adjustmentFailure = stockAdjustmentFailure(error, req);
+    if (adjustmentFailure) return adjustmentFailure;
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     safeFailure();
@@ -270,28 +255,12 @@ async function handleDELETE(req: NextRequest) {
       });
     }
 
-    const existingProduct = await db.products.findById(id);
+    const existingProduct = await writeCatalog("product", "delete", id, {}, perm.user!, req);
     if (!existingProduct) {
       return notFoundProblem(`Product with ID '${id}' was not found.`, {
         instance: req.nextUrl.pathname,
       });
     }
-
-    const success = await db.products.delete(id);
-
-    // Record immutable audit log
-    await db.auditLogs.log({
-      actor_id: perm.user?.id || "unknown",
-      actor_name: perm.user?.name || "Staff Admin",
-      role: perm.user?.role || "ADMIN",
-      action: "PRODUCT_DELETED",
-      entity_type: "product",
-      entity_id: id,
-      before_state: existingProduct ? { name: existingProduct.name, sku: existingProduct.sku } : null,
-      after_state: null,
-      ip_address: req.headers.get("x-forwarded-for") || "127.0.0.1",
-      user_agent: req.headers.get("user-agent") || undefined,
-    });
 
     // Invalidate ISR cache paths & tags
     safeRevalidate("product", {
@@ -301,7 +270,7 @@ async function handleDELETE(req: NextRequest) {
     });
 
     return NextResponse.json({
-      success,
+      success: true,
       message: `Product '${id}' successfully removed.`,
     });
   } catch (error: any) {

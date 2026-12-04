@@ -415,5 +415,15 @@
   "Set Location": "Pilih Alamat",
   "Service temporarily unavailable. Please retry.": "Layanan sementara tidak tersedia. Silakan coba lagi.",
   "Too many requests. Try again later.": "Terlalu banyak permintaan. Silakan coba lagi nanti.",
-  "Request body is too large.": "Ukuran permintaan terlalu besar."
+  "Request body is too large.": "Ukuran permintaan terlalu besar.",
+  "Items and assembly": "Barang dan perakitan",
+  "Shipping insurance": "Asuransi pengiriman",
+  "Shipping insurance (estimate)": "Perkiraan asuransi pengiriman",
+  "Estimated subtotal for delivery": "Perkiraan subtotal untuk pengiriman",
+  "The courier fee and final insurance cost are calculated at checkout. Click & Collect has no insurance charge.": "Ongkos kirim dan premi akhir dihitung saat checkout. Ambil di toko tidak dikenakan biaya asuransi.",
+  "Enter your postcode to see delivery options.": "Masukkan kode pos untuk melihat pilihan pengiriman.",
+  "Checking available couriers…": "Memeriksa kurir yang tersedia…",
+  "Courier prices include shipping insurance.": "Tarif kurir sudah mencakup asuransi pengiriman.",
+  "Delivery quote pending": "Menunggu tarif pengiriman",
+  "Delivery quote required": "Tarif pengiriman diperlukan"
 }

@@ -35,11 +35,27 @@ export function receiptInput(params: any) {
   const rma_id = text(params.rmaId, "return ID", 150);
   if (!Array.isArray(params.items) || !params.items.length || params.items.length > 100) throw new RefundError("Select returned item quantities.", 400);
   const seen = new Set<string>();
-  const items = params.items.map((item: any) => {
+  const items = (params.items as unknown[]).map((item: any): {
+    order_item_id: string; quantity: number; disposition?: "restock" | "quarantine"; serial_numbers?: string[];
+  } => {
     const order_item_id = text(item?.orderItemId, "order item", 150);
-    if (seen.has(order_item_id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100 || !["restock", "quarantine"].includes(item.disposition))
-      throw new RefundError("Use one positive quantity and a disposition per order item.", 400);
-    seen.add(order_item_id); return {order_item_id, quantity: item.quantity, disposition: item.disposition};
-  }).sort((a: any, b: any) => a.order_item_id.localeCompare(b.order_item_id));
+    if (seen.has(order_item_id) || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100)
+      throw new RefundError("Use one positive quantity per order item.", 400);
+    seen.add(order_item_id);
+    const disposition = ["restock", "quarantine"].includes(item.disposition) ? item.disposition : undefined;
+    // Preserve the fingerprint of receipt drafts saved before the stock choice was removed.
+    const entry = { order_item_id, quantity: item.quantity, disposition };
+    if (item.serialNumbers === undefined || (Array.isArray(item.serialNumbers) && !item.serialNumbers.length)) return entry;
+    if (!Array.isArray(item.serialNumbers) || item.serialNumbers.length !== item.quantity) {
+      throw new RefundError("Enter one serial number per returned unit.", 400);
+    }
+    const numbers = item.serialNumbers.map((value: unknown) => {
+      const number = typeof value === "string" ? value.trim() : "";
+      if (!/^[\x20-\x7E]{1,128}$/.test(number)) throw new RefundError("Enter one valid serial number per returned unit.", 400);
+      return number.toUpperCase();
+    });
+    if (new Set(numbers).size !== numbers.length) throw new RefundError("Enter a distinct serial number for each returned unit.", 400);
+    return { ...entry, serial_numbers: numbers.sort() };
+  }).sort((a, b) => a.order_item_id.localeCompare(b.order_item_id));
   return {rma_id, items};
 }

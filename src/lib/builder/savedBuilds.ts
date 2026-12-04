@@ -6,6 +6,7 @@ import type { CustomBuild } from "../db/types";
 import { SERVICE_TIERS } from "../data/mockHardware";
 import { prebuiltModelName } from "../data/prebuiltNames";
 import { BUILDER_SLOTS, resolveBuilderParts } from "./configuration";
+import { readBuilderSelections } from "./catalog";
 import { type BuildSnapshot, normalizeBuildCode, snapshotParts } from "./snapshots";
 
 export class BuildInputError extends Error {}
@@ -30,7 +31,7 @@ export function parseBuildSnapshot(input: unknown): BuildSnapshot {
   if (!entries.length || entries.length > BUILDER_SLOTS.length) throw new BuildInputError("Choose at least one component before saving.");
   const parts: BuildSnapshot["parts"] = {};
   for (const [slot, id] of entries) {
-    if (!BUILDER_SLOTS.includes(slot as typeof BUILDER_SLOTS[number]) || typeof id !== "string" || !id || id.length > 100 || /[:,]/.test(id))
+    if (!BUILDER_SLOTS.includes(slot as typeof BUILDER_SLOTS[number]) || typeof id !== "string" || !id || id.length > 240 || /[:,]/.test(id))
       throw new BuildInputError("Invalid component selection.");
     parts[slot as typeof BUILDER_SLOTS[number]] = id;
   }
@@ -39,13 +40,14 @@ export function parseBuildSnapshot(input: unknown): BuildSnapshot {
   const name = optionalText(body.name, "build name", 160);
   const snapshot: BuildSnapshot = { parts, name: name ? prebuiltModelName(name) : null,
     sourceProductId: optionalText(body.sourceProductId, "source product", 100), serviceId: service.id };
-  if (resolveBuilderParts(snapshotParts(snapshot)).rejected.length) throw new BuildInputError("A selected component is unavailable or belongs in another slot.");
   return snapshot;
 }
 
 export async function saveBuildSnapshot(input: unknown): Promise<string> {
   const snapshot = parseBuildSnapshot(input);
-  const { slots } = resolveBuilderParts(snapshotParts(snapshot));
+  const catalog = await readBuilderSelections(Object.values(snapshot.parts));
+  const { slots, rejected } = resolveBuilderParts(snapshotParts(snapshot), catalog);
+  if (rejected.length) throw new BuildInputError("A selected component is unavailable or belongs in another slot.");
   const service = SERVICE_TIERS.find(tier => tier.id === snapshot.serviceId)!;
   const estimated = (slots.cpu?.specs.tdpWatts || 65) + (slots.gpu?.specs.tdpWatts || 0) + 100;
   const configuration: Record<string, string> = { ...snapshot.parts, _builder_version: "1", _source_product_id: snapshot.sourceProductId || "" };

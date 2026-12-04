@@ -2,7 +2,7 @@
 
 Run an isolated demo with `npm run dev:demo`, or configure Supabase Auth for staging/production.
 
-See [authentication and demo setup](docs/authentication-and-demo.md) for demo accounts, OTP testing, migrations, staff MFA and session configuration.
+See [authentication and demo setup](docs/authentication-and-demo.md) for demo accounts, OTP testing, migrations, staff account setup and session configuration.
 
 Run `npm test` for the isolated regression suite and `npm run test:auth` for the authentication boundary tests.
 

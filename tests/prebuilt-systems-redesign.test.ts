@@ -1,4 +1,4 @@
-import { fixtureCookie } from "./support/session";
+import { fixtureCookie, staffRequest } from "./support/session";
 import React from "react";
 // @ts-ignore
 import { describe, it, expect, vi } from "vitest";
@@ -222,7 +222,7 @@ describe("Comprehensive Verification & Quality Audit: Prebuilt Rigs Redesign", (
       expect(adminContent).toContain("handleResetFeaturedPrebuilts");
       expect(adminContent).toContain("handleSaveFeaturedPrebuilts");
       expect(adminContent).toContain("handleMoveFeaturedPrebuilt");
-      expect(adminContent).toContain("handleToggleFeaturedPrebuilt");
+      expect(adminContent).toContain("handleReplaceFeaturedPrebuilt");
 
       const minH44Count = (adminContent.match(/min-h-\[44px\]/g) || []).length;
       expect(minH44Count).toBeGreaterThanOrEqual(5);
@@ -369,7 +369,7 @@ describe("Comprehensive Verification & Quality Audit: Prebuilt Rigs Redesign", (
 
       // Test PUT update
       const newIds = ["pb-2", "pb-3", "pb-1", "pb-4"];
-      const putReq = new NextRequest("http://localhost:3000/api/admin/homepage-modules", {
+      const putReq = staffRequest("http://localhost:3000/api/admin/homepage-modules", {
         method: "PUT",
       headers: { cookie: fixtureCookie(), "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -383,7 +383,7 @@ describe("Comprehensive Verification & Quality Audit: Prebuilt Rigs Redesign", (
       expect(putJson.featuredPrebuiltIds).toEqual(newIds);
 
       // Restore to default
-      const restoreReq = new NextRequest("http://localhost:3000/api/admin/homepage-modules", {
+      const restoreReq = staffRequest("http://localhost:3000/api/admin/homepage-modules", {
         method: "PUT",
       headers: { cookie: fixtureCookie(), "Content-Type": "application/json" },
         body: JSON.stringify({

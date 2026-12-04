@@ -63,7 +63,7 @@ The database stores a daily rotated HMAC of the endpoint group and network addre
 
 ### Body and execution limits
 
-The API wrapper reads and counts actual bytes before downstream parsing, including requests without honest `Content-Length`. Authentication is limited to 16 KiB, normal APIs to 200,000 bytes, CSV import to 6 MiB and image upload to 12 MiB of multipart/request data. The existing image processor independently enforces its stricter 5 MiB source-image limit and decode/pixel limits. CSV and checkout retain their own semantic limits. Other methods and unsigned webhooks are not exemptions.
+The API wrapper reads and counts actual bytes before downstream parsing, including requests without a reliable `Content-Length`. Authentication is limited to 16 KiB, normal APIs to 200,000 bytes and CSV import to 6 MiB. The image upload route authorizes staff before reading or parsing the body. It enforces a 30-second deadline and a 5 MiB plus 64 KiB limit on the full multipart request from the first read. The image itself is limited to 5 MiB and must pass the decoder and pixel checks. CSV and checkout retain their own semantic limits. See [catalog media upload limits](media-uploads.md#what-changed).
 
 Configure smaller/equal host body limits where appropriate, plus header/connection/read/execute timeouts. The application byte limit does not prove resistance to slow connections or establish hosted execution limits. The shared limiter itself consumes database capacity; edge/WAF limits are still required before origin traffic.
 
