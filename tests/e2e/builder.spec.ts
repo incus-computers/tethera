@@ -21,6 +21,44 @@ test.beforeEach(async ({ page, context, request }) => {
   });
 });
 
+test("a boxed CPU can use its included cooler, and switching to tray requires a cooler", async ({ page }) => {
+  test.setTimeout(120_000);
+  const login = await page.request.post("/api/admin/auth", {
+    headers: { origin }, data: { email: "super_admin@demo.example", password: "DemoOnly-2026!" },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  for (const [id, packaging] of [["cpu-1", "Tray"], ["cpu-2", "Boxed (cooler included)"]]) {
+    const response = await page.request.put("/api/admin/products", {
+      headers: { origin }, data: { id, specs: { cpuPackaging: packaging } },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+
+  await page.goto(apexUrl);
+  const cooler = page.locator("#builder-part-cooler");
+  await cooler.getByRole("button", { name: /^Remove/ }).click();
+  const review = page.getByRole("button", { name: "Review build", exact: true }).filter({ visible: true }).first();
+  const addToCart = page.getByRole("button", { name: "Add configured PC to cart" });
+  await review.click();
+  await expect(addToCart).toBeDisabled();
+  await page.getByRole("button", { name: "Close build review" }).click();
+
+  const changeCpu = page.getByRole("button", { name: "Change cpu", exact: true });
+  const cpuOptions = page.getByRole("region", { name: "CPU options" });
+  await changeCpu.click();
+  await cpuOptions.getByRole("button", { name: /Swap to AMD Ryzen 9 7950X/ }).click();
+  await expect(cooler.getByText("Included with boxed CPU", { exact: true })).toBeVisible();
+  await review.click();
+  await expect(addToCart).toBeEnabled();
+  await expect(page.getByText("CPU cooler included with the boxed CPU.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close build review" }).click();
+
+  if (!await cpuOptions.isVisible()) await changeCpu.click();
+  await cpuOptions.getByRole("button", { name: /Swap to AMD Ryzen 7 7800X3D/ }).click();
+  await review.click();
+  await expect(addToCart).toBeDisabled();
+});
+
 test("prebuilt editing loads original parts, supports inline swaps and reset, and adds the actual variation to cart", async ({ page }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

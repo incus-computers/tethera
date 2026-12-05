@@ -62,6 +62,24 @@ describe("shipping operation and callback protection",()=>{
   const response=await dispatchRoute(staffRequest("http://localhost/api/admin/courier/dispatch",{method:"POST",headers:{cookie:fixtureCookie("FULFILLMENT_OPERATOR")},body:JSON.stringify({orderId:order.id,action:"reconcile"})}));
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({insuranceReview:true,message:expect.stringMatching(/hold the parcel/i)});
+  const picked = { ...evidence, status: "picked", insured_value: null, waybill_id: "FIXTURE-AWB" };
+  expect(await applyShipment(op, picked)).toMatchObject({
+   operation: { state: "review", shipment_status: "picked" },
+   order: { status: "finding_courier", courier_info: { status: "picked", insurance_handoff: "pickup_review" } },
+  });
+  expect((await db.fulfillments.findById(op.fulfillment_id))).toMatchObject({
+   status: "shipped", waybill_id: "FIXTURE-AWB", package_snapshot: { insurance_incident_at: expect.any(String) },
+  });
+  const review = await dispatchRoute(staffRequest("http://localhost/api/admin/courier/dispatch", {
+   method: "POST", headers: { cookie: fixtureCookie("FULFILLMENT_OPERATOR") },
+   body: JSON.stringify({ orderId: order.id, action: "reconcile" }),
+  }));
+  expect(await review.json()).toMatchObject({ insuranceReview: true, message: expect.stringMatching(/immediately/i) });
+  expect(await applyShipment(op, { ...picked, insured_value: 1000 })).toMatchObject({
+   operation: { state: "booked" },
+   order: { status: "on_delivery", courier_info: { insurance_handoff: null } },
+  });
+  expect((await applyShipment(op, picked)).order?.status).toBe("on_delivery");
  });
  it("keeps the agreed customer total unchanged on courier cost changes and cancellation",async()=>{
   const initial=await dispatchOrder(order.id,options,"staff"),op=initial.operation;

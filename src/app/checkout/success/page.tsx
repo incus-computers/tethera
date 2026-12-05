@@ -1,4 +1,5 @@
 "use client";
+import { pickupStatusMessage } from "@/lib/storefront/pickup";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 import { Suspense,useEffect,useState } from "react";
 import Link from "next/link";
@@ -6,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { downloadInvoiceFile,fetchInvoiceDocument,type InvoiceDownloadData } from "@/lib/utils/invoiceDownload";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import { formatRupiah } from "@/lib/utils/currency";
+import { useAuthStore } from "@/lib/store/useAuthStore";
 function OrderSuccessContent(){
   const {t}=useTranslation();
  const params=useSearchParams(),number=params?.get("orderNumber")||"";
@@ -25,6 +27,7 @@ function OrderSuccessContent(){
  {order.paymentId&&<p>{t("Payment reference:")}{order.paymentId}</p>}
  <p>{order.customer?.name}<br/>{order.customer?.email}</p>
  <p>{order.fulfillmentMethod==="click_and_collect"?t("Click & collect"):`${order.shippingAddress?.street||""}, ${order.shippingAddress?.city||""}`}</p>
+ {order.fulfillmentMethod === "click_and_collect" && <p>{t(pickupStatusMessage(order.status ?? ""))}</p>}
  {order.pickupCode && <p className="rounded-xl border border-emerald-600/30 p-3">{t("Show this pickup code at the store.")} <strong className="font-mono">{order.pickupCode}</strong></p>}
  <div className="flex flex-wrap gap-3 print:hidden">
  <button onClick={download} disabled={busy} className="rounded-lg bg-emerald-700 text-white px-4 py-3 disabled:opacity-50">{t("Download invoice")}</button>
@@ -43,4 +46,7 @@ function OrderSuccessContent(){
  </div></main>;
 }
 export default function OrderSuccessPage(){
-  const {t}=useTranslation();return <Suspense fallback={<p>{t("Loading order...")}</p>}><OrderSuccessContent/></Suspense>;}
+  const {t}=useTranslation();
+  const signOutVersion = useAuthStore(state => state.signOutVersion);
+  return <Suspense fallback={<p>{t("Loading order...")}</p>}><OrderSuccessContent key={signOutVersion}/></Suspense>;
+}

@@ -13,7 +13,7 @@ const specificationFields = [
   "coolingType", "cooling_type", "storageType", "storage_type", "efficiencyRating", "efficiency_rating", "connectivity",
   "memory", "vram", "interface", "resolution", "refreshRate", "refresh_rate", "size", "color", "colour",
   "widthMm", "width_mm", "heightMm", "height_mm", "weight", "prebuilt", "systemType", "system_type",
-  "switchType", "switch_type",
+  "switchType", "switch_type", "cpuPackaging", "cpu_packaging",
   "Processor (CPU)", "Graphics (GPU)", "Motherboard", "Memory (RAM)", "Primary SSD", "Liquid Cooler",
   "Cooling", "Case", "Power Supply", "Operating System", "Burn-in Testing",
 ] as const;
@@ -23,7 +23,7 @@ const specificationLabels = new Set([...specificationFields, ...PREBUILT_COMPONE
 const variantAttributes = new Set([
   "capacity", "colour", "color", "configuration", "size", "speed", "frequency", "memorytype",
   "ramtype", "storage", "storagetype", "memory", "finish", "model", "layout", "switch", "sku",
-  "kit", "wattage", "interface", "edition", "version", "formfactor", "connectivity",
+  "kit", "wattage", "interface", "edition", "version", "formfactor", "connectivity", "packaging",
 ]);
 
 export function publicBuilderParts(value: unknown): Record<string, string> {

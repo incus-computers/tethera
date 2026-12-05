@@ -3,6 +3,7 @@ import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FluxOverviewTab } from "../src/components/admin/FluxOverviewTab";
+import { summarizeSalesReport } from "../src/lib/admin/salesReport";
 
 // Mock next/image
 vi.mock("next/image", () => ({
@@ -48,18 +49,29 @@ describe("FluxOverviewTab Enhancements", () => {
     onNavigateTab: vi.fn(),
     onInspectOrder: vi.fn(),
     onOpenNewProductModal: vi.fn(),
+    analyticsData: summarizeSalesReport({ asOf: "2026-12-04T12:00:00Z", buckets: [], recentLines: [] }),
   };
 
-  it("renders Weekly Revenue card instead of Total Revenue", () => {
+  it("keeps the weekly net sales at zero when the order list has unrelated orders", () => {
     const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, defaultProps));
-    expect(html).toContain("Weekly Revenue");
-    expect(html).toContain("Trailing 7 Days");
+    expect(html).toContain("Weekly Net Sales");
+    expect(html).toContain("Last 7 Jakarta Days");
+    expect(html).toContain("0 paid orders");
+    expect(html).not.toContain("Rp 21.400.000");
   });
 
   it("renders circular containers (rounded-full) for the logos and icons", () => {
     const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, defaultProps));
     // Verify rounded-full icon wrappers exist
     expect(html).toContain("w-10 h-10 rounded-full");
+  });
+
+  it("flags a carrier pickup while insurance is unconfirmed in recent orders", () => {
+    const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, {
+      ...defaultProps,
+      orders: [{ ...mockOrders[0], status: "finding_courier", courier_info: { insurance_handoff: "pickup_review" } }],
+    }));
+    expect(html).toContain("Pickup needs insurance review");
   });
 
   it("does not render the welcome back box", () => {
@@ -82,8 +94,8 @@ describe("FluxOverviewTab Enhancements", () => {
   it("renders pure line graph without bar graph elements", () => {
     const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, defaultProps));
     expect(html).toContain("Weekly Sales Trajectory");
-    expect(html).toContain("7D Sales:");
-    expect(html).toContain("Daily Avg:");
+    expect(html).toContain("Net Sales");
+    expect(html).toContain("Daily Average");
     expect(html).toContain("<svg");
     // Verify line stroke path exists
     expect(html).toContain('stroke="var(--admin-chart-line, #37baf2)"');
@@ -95,8 +107,8 @@ describe("FluxOverviewTab Enhancements", () => {
     const html = renderToStaticMarkup(React.createElement(FluxOverviewTab, defaultProps));
     // Verify no pill containers around 7D sales
     expect(html).not.toContain("px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300 flex items-center gap-2");
-    expect(html).toContain("7D Sales:</span>");
-    expect(html).toContain("Daily Avg:</span>");
+    expect(html).toContain("Net Sales</span>");
+    expect(html).toContain("Daily Average</span>");
   });
 
   it("uses unified font with no font-mono in overview", () => {

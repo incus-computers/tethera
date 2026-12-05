@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Check, Search, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { PrebuiltSystem } from "@/lib/data/mockHardware";
 import { usePrebuiltCatalog } from "@/lib/data/usePrebuiltCatalog";
+import { CatalogLoadNotice } from "@/components/products/CatalogLoadNotice";
 import { formatRupiah } from "@/lib/utils/currency";
 import styles from "./PromotionsWorkspace.module.css";
 
@@ -18,12 +19,14 @@ interface FeaturedPrebuiltEditorProps {
   onReplace: (index: number, id: string) => void;
 }
 
-function FeaturedPcPicker({ items, selectedId, otherIds, loading, error, onSelect, onClose }: {
+function FeaturedPcPicker({ items, selectedId, otherIds, loading, loadingMore, error, retry, onSelect, onClose }: {
   items: PrebuiltSystem[];
   selectedId?: string;
   otherIds: string[];
   loading: boolean;
+  loadingMore: boolean;
   error: boolean;
+  retry: () => void;
   onSelect: (id: string) => void;
   onClose: () => void;
 }) {
@@ -44,8 +47,8 @@ function FeaturedPcPicker({ items, selectedId, otherIds, loading, error, onSelec
           aria-label="Search prebuilt PCs" placeholder="Search by model, processor, GPU or SKU" />
       </label>
       {loading && <p role="status">Loading prebuilt PCs…</p>}
-      {error && <p role="alert">Could not load prebuilt PCs. Refresh the page to try again.</p>}
-      {!loading && !error && (visible.length ? (
+      <CatalogLoadNotice loadingMore={loadingMore} error={error} retry={retry} />
+      {visible.length > 0 ? (
         <div className={styles.pcGrid}>
           {visible.map(pc => {
             const selected = selectedId === pc.id;
@@ -61,13 +64,13 @@ function FeaturedPcPicker({ items, selectedId, otherIds, loading, error, onSelec
             );
           })}
         </div>
-      ) : <p role="status">{term ? "No prebuilt PCs match that search." : "No prebuilt PCs are available for this slot."}</p>)}
+      ) : !loading && !loadingMore && !error && <p role="status">{term ? "No prebuilt PCs match that search." : "No prebuilt PCs are available for this slot."}</p>}
     </section>
   );
 }
 
 export function FeaturedPrebuiltEditor({ ids, sectionName, canSaveLayout, saving, onReset, onSave, onMove, onReplace }: FeaturedPrebuiltEditorProps) {
-  const { items, loading, error } = usePrebuiltCatalog();
+  const { items, loading, loadingMore, error, retry } = usePrebuiltCatalog();
   const [slot, setSlot] = useState<number | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const pickerTrigger = useRef<HTMLButtonElement | null>(null);
@@ -108,7 +111,7 @@ export function FeaturedPrebuiltEditor({ ids, sectionName, canSaveLayout, saving
         {Array.from({ length: 4 }, (_, index) => {
           const id = ids[index];
           const pc = items.find(item => item.id === id);
-          const name = pc?.name ?? (id ? (loading ? "Loading…" : `Unavailable PC (${id})`) : "Empty slot");
+          const name = pc?.name ?? (id ? (loading || loadingMore ? "Loading…" : error ? `PC not loaded (${id})` : `Unavailable PC (${id})`) : "Empty slot");
           return (
             <div key={index} className={styles.pcSlot}>
               <div className={styles.row}>
@@ -130,7 +133,7 @@ export function FeaturedPrebuiltEditor({ ids, sectionName, canSaveLayout, saving
               </div>
               {slot === index && (
                 <FeaturedPcPicker items={items} selectedId={id} otherIds={ids.filter((_, position) => position !== index)}
-                  loading={loading} error={error} onClose={closePicker}
+                  loading={loading} loadingMore={loadingMore} error={error} retry={retry} onClose={closePicker}
                   onSelect={productId => { if (!saving) { onReplace(index, productId); closePicker(); } }} />
               )}
             </div>

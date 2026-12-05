@@ -34,6 +34,7 @@ export type OrderStatus =
   | "refunded";
 
 export interface CourierDispatchInfo {
+  insurance_handoff?: import("@/lib/shipping/insuranceHandoff").InsuranceHandoff | null;
   provider: "biteship" | "jne" | "jnt" | "sicepat" | "anteraja" | "gojek" | "grab" | "custom";
   courier_company?: string; // "jne" | "jnt" | "sicepat" | "anteraja" | "gojek" | "grab"
   service_code: string;
@@ -216,6 +217,7 @@ export interface Order {
   fulfillment_type: FulfillmentType;
   pickup_store_id?: string | null;
   pickup_code?: string | null;
+  pickup_ready_event_id?: string | null;
   id_verified_at_pickup?: boolean;
   shipping_address?: {
     street: string;

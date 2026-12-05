@@ -309,9 +309,11 @@ export function FluxBulkCsvModal({ onClose, onSuccess }: { onClose: () => void; 
             ) : (
               <section className={styles.review} aria-label="Import preview">
                 <h3>Review products</h3>
+                <p className={styles.muted}>New products stay in draft unless the CSV specifies ACTIVE, stock and warranty months. Blank stock starts at zero. Enter 0 to confirm no warranty.</p>
+                <p className={styles.muted}>For existing products, a blank stock, status, warranty, sale price or cost keeps the current value. Enter CLEAR to remove a sale price or cost.</p>
                 <div className={styles.tableScroll} role="region" aria-label="CSV product rows" tabIndex={0}>
                   <table className={styles.table}>
-                    <thead><tr><th scope="col">Row</th><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Retail price</th><th scope="col">Stock in CSV</th></tr></thead>
+                    <thead><tr><th scope="col">Row</th><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Retail price</th><th scope="col">Stock in CSV</th><th scope="col">Status in CSV</th><th scope="col">Warranty months</th></tr></thead>
                     <tbody>
                       {review.preview.slice(offset, offset + PAGE_SIZE).map(row => (
                         <tr key={row.rowNumber}>
@@ -320,6 +322,8 @@ export function FluxBulkCsvModal({ onClose, onSuccess }: { onClose: () => void; 
                           <td>{row.categoryName}</td>
                           <td>{formatRupiah(row.retailPrice)}</td>
                           <td>{stockLabel(row)}</td>
+                          <td>{row.status ?? "Unspecified"}</td>
+                          <td>{row.warrantyMonths ?? "Unspecified"}</td>
                         </tr>
                       ))}
                     </tbody>

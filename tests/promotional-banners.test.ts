@@ -23,7 +23,10 @@ describe("Promotional Banners Consistency", () => {
       (b) => b.title === "RTX 4070 Ti SUPER & 4080 SUPER Drop"
     );
     expect(rtxDrop).toBeDefined();
-    expect(rtxDrop!.description).toContain("assembled same-day");
+    expect(rtxDrop!.description).toContain("once the store confirms readiness");
+    for (const { title, highlight, description } of CANONICAL_PROMO_BANNERS) {
+      expect(`${title} ${highlight} ${description}`).not.toMatch(/60[- ]minute|assembled same-day/i);
+    }
   });
 
   it("mapBannerToPromoSlide produces correct client slide format without data loss", () => {

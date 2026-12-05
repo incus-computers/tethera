@@ -625,9 +625,10 @@ function TransactionsContent() {
 }
 
 export default function TransactionsPage() {
+  const signOutVersion = useAuthStore(state => state.signOutVersion);
   return (
     <Suspense fallback={<div className="p-12 text-center text-xs text-slate-400">Loading Transactions...</div>}>
-      <TransactionsContent />
+      <TransactionsContent key={signOutVersion} />
     </Suspense>
   );
 }

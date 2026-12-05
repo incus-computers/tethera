@@ -33,6 +33,7 @@ import {
 } from "@/lib/utils/orderWorkflow";
 import { getStatusBadge } from "./FluxOverviewTab";
 import { OrderShipmentHistory } from "./OrderShipmentHistory";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_LABELS, type InsuranceHandoff } from "@/lib/shipping/insuranceHandoff";
 import { OrderReturnsPanel } from "./OrderReturnsPanel";
 import { OrderSerialsPanel } from "./OrderSerialsPanel";
 import { RevertOrderButton } from "./RevertOrderButton";
@@ -49,7 +50,7 @@ interface FluxOrderDrawerProps {
   canInspectReturns?: boolean;
   canReadReturns?: boolean;
   canDispatch?: boolean;
-  onRefundStatus?: (orderId: string, status: string) => void;
+  onRefundStatus?: (orderId: string, status: string, handoff?: InsuranceHandoff | null) => void;
 }
 
 export function FluxOrderDrawer({
@@ -75,6 +76,7 @@ export function FluxOrderDrawer({
   const customerName =
     order.customer_name || address.full_name || order.user?.name || "Customer";
   const badgeInfo = getStatusBadge(order.status);
+  const handoff = getInsuranceHandoff(order.courier_info);
   const currentStageIndex = getWorkflowStageIndex(order.status, order.fulfillment_type);
   const workflowStages = getOrderWorkflowStages(order.fulfillment_type);
   const nextStep = getStaffOrderStep(order);
@@ -317,7 +319,7 @@ export function FluxOrderDrawer({
           </div>
 
           <OrderSerialsPanel key={"serials-"+order.id} orderId={order.id} orderStatus={order.status} canEdit={Boolean(canDispatch)} />
-          {order.fulfillment_type==="delivery" && <OrderShipmentHistory key={order.id} orderId={order.id} orderStatus={order.status} canDispatch={Boolean(canDispatch)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
+          {order.fulfillment_type==="delivery" && <OrderShipmentHistory key={order.id} orderId={order.id} orderStatus={order.status} canDispatch={Boolean(canDispatch)} onChanged={(status, handoff) => onRefundStatus?.(order.id, status, handoff)} />}
           {canReadReturns && <OrderReturnsPanel key={order.id} order={order} canWrite={Boolean(canManageReturns)}
             canInspect={Boolean(canInspectReturns)} onChanged={status=>onRefundStatus?.(order.id,status)} />}
           <div className="p-4 rounded-xl bg-white/5 border border-white/5 text-slate-300"><FinancialSummary order={order}/></div>
@@ -325,7 +327,7 @@ export function FluxOrderDrawer({
 
         {/* Footer Actions */}
         <div className="p-4 border-t border-white/10 bg-[#0E1015] flex flex-wrap items-center justify-between gap-2.5">
-          <span className="text-xs text-slate-400">{badgeInfo.label}</span>
+          <span className="text-xs text-slate-400">{handoff ? INSURANCE_HANDOFF_LABELS[handoff] : badgeInfo.label}</span>
 
           <div className="flex items-center gap-2 flex-wrap">
             {canRevert && onReverted && <RevertOrderButton order={order} onReverted={onReverted} />}
@@ -341,7 +343,7 @@ export function FluxOrderDrawer({
               </button>
             )}
 
-            {(order.paid_at && order.fulfillment_type==="delivery" && canDispatchOrder(order.status)) && (
+            {(order.paid_at && order.fulfillment_type==="delivery" && !handoff && canDispatchOrder(order.status)) && (
               <button
                 type="button"
                 onClick={() => {

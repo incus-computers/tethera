@@ -29,7 +29,7 @@ import {
   RefreshCw,
   Edit2,
 } from "lucide-react";
-import { cartAssemblyFee, useCartStore } from "@/lib/store/useCartStore";
+import { cartAssemblyFee, useCartStore, type CartPromotionLine } from "@/lib/store/useCartStore";
 import { useLocationStore } from "@/lib/store/useLocationStore";
 import { useAuthStore } from "@/lib/store/useAuthStore";
 import { formatRupiah } from "@/lib/utils/currency";
@@ -50,16 +50,45 @@ import { estimateShippingInsurance } from "@/lib/shipping/insurance";
 import { IncusLogo } from "@/components/navigation/IncusLogo";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import type { FinancialSnapshot } from "@/lib/checkout/financials";
+import { pendingCheckoutKey, readPendingCheckout, removePendingCheckout } from "@/lib/checkout/pendingCheckout";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 
 type FulfillmentTier = "click_and_collect" | "standard" | "express";
 
+function CheckoutLinePrice({ price, quantity = 1, each, promotionLine }: {
+  price: number;
+  quantity?: number;
+  each?: string;
+  promotionLine?: CartPromotionLine;
+}) {
+  const discounted = promotionLine && promotionLine.discount > 0;
+  return <>
+    {discounted && <s className="block text-[10px] text-slate-500 dark:text-zinc-400">{formatRupiah(promotionLine.beforeDiscount)}</s>}
+    <span className="block font-bold text-zinc-900 dark:text-zinc-100">
+      {formatRupiah(promotionLine?.gross ?? price * quantity)}
+    </span>
+    {!discounted && quantity > 1 && (
+      <span className="block text-[10px] text-slate-500 dark:text-zinc-400">{formatRupiah(price)} {each}</span>
+    )}
+  </>;
+}
+
 export default function CheckoutPage() {
+  const signOutVersion = useAuthStore(state => state.signOutVersion);
+  return <CheckoutForm key={signOutVersion} signOutVersion={signOutVersion} />;
+}
+
+function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
   const {t,locale,profile,refreshProfile}=useTranslation();
   const [policyAcknowledgement,setPolicyAcknowledgement]=useState<{accepted:true;version:string;hash:string;locale:"id"|"en"}|null>(null);
   const acceptedPolicies=Boolean(profile&&policyAcknowledgement&&policyAcknowledgement.version===profile.policyVersion&&policyAcknowledgement.hash===profile.policyHash&&policyAcknowledgement.locale===locale);
   const router = useRouter();
-  const { user, isAuthenticated, logout } = useAuthStore();
+  const { user, isAuthenticated, logout, isSigningOut, signOutError } = useAuthStore();
+  const checkoutOwner = user?.id || "guest";
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
+  useEffect(() => {
+    setPendingOrderId(readPendingCheckout(checkoutOwner)?.orderId || null);
+  }, [checkoutOwner]);
   const {
     items,
     customPCs,
@@ -67,6 +96,8 @@ export default function CheckoutPage() {
     fulfillmentMethod,
     setFulfillmentMethod,
     clearCart,
+    cartPromotion,
+    setCartPromotion,
   } = useCartStore();
   const { userLocation, setSelectedRate } = useLocationStore();
 
@@ -107,12 +138,15 @@ export default function CheckoutPage() {
 
   // Discount Code State
   const [discountCodeInput, setDiscountCodeInput] = useState("");
-  const [appliedDiscount, setAppliedDiscount] = useState<{
+  const [checkoutDiscount, setCheckoutDiscount] = useState<{
     code: string;
     amount: number;
     description: string;
     discountType?: string;
   } | null>(null);
+  const appliedDiscount = checkoutDiscount ?? (cartPromotion && {
+    ...cartPromotion, description: cartPromotion.description || cartPromotion.code,
+  });
   const [isApplyingDiscount, setIsApplyingDiscount] = useState(false);
   const [discountError, setDiscountError] = useState<string | null>(null);
 
@@ -232,13 +266,14 @@ export default function CheckoutPage() {
   }, [selectedFulfillment, selectedStandardRate, selectedExpressRate, setFulfillmentMethod, setSelectedRate]);
 
   // Order Calculation Values
-  const rawSubtotal = getSubtotal();
+  const activeCartPromotion = appliedDiscount?.code === cartPromotion?.code ? cartPromotion : null;
+  const rawSubtotal = activeCartPromotion ? activeCartPromotion.subtotal + activeCartPromotion.assemblyFee : getSubtotal();
   const selectedCourier = isDelivery && serverRates
     ? (selectedFulfillment === "standard" ? selectedStandardRate : selectedExpressRate)
     : null;
   const deliveryFee = selectedCourier ? selectedCourier.price - (selectedCourier.insuranceFee ?? 0) : 0;
   const insuranceFee = isDelivery
-    ? selectedCourier?.insuranceFee ?? estimateShippingInsurance(rawSubtotal - cartAssemblyFee(customPCs))
+    ? selectedCourier?.insuranceFee ?? estimateShippingInsurance(activeCartPromotion?.subtotal ?? rawSubtotal - cartAssemblyFee(customPCs))
     : 0;
   const subtotalWithInsurance = rawSubtotal + insuranceFee;
   const shippingFee = deliveryFee + insuranceFee;
@@ -255,6 +290,8 @@ export default function CheckoutPage() {
   const [verifiedQuote,setVerifiedQuote]=useState<{signature:string;financial:FinancialSnapshot}|null>(null);
   const [reviewingTotal,setReviewingTotal]=useState(false),[quoteError,setQuoteError]=useState("");
   const currentQuote=verifiedQuote?.signature===quoteSignature?verifiedQuote.financial:null;
+  const pricedLines = currentQuote?.lines ?? activeCartPromotion?.lines;
+  const prebuilts = customPCs.filter((pc) => pc.isPrebuilt);
   const grandTotal = currentQuote?.total??Math.max(0, subtotalWithInsurance + deliveryFee - discountAmount);
   async function requestQuote(code:string|null){
     if (isDelivery && !selectedCourier) throw new Error("Delivery rates must be available before reviewing the total.");
@@ -335,7 +372,8 @@ export default function CheckoutPage() {
       if (!data.success) {
         setDiscountError(data.detail || data.message || "Invalid or ineligible discount code.");
       } else {
-        setAppliedDiscount({
+        if (cartPromotion?.code !== code) setCartPromotion(null);
+        setCheckoutDiscount({
           code: data.code || code,
           amount: data.discountAmount,
           description: data.message || `Discount code ${data.code || code} applied`,
@@ -351,7 +389,9 @@ export default function CheckoutPage() {
   };
 
   const handleRemoveDiscount = () => {
-    setAppliedDiscount(null);
+    setCheckoutDiscount(null);
+    setCartPromotion(null);
+    setQuoteError("");
     setDiscountError(null);
   };
 
@@ -363,12 +403,12 @@ export default function CheckoutPage() {
   };
 
   const submittingCheckout = useRef(false);
-  const pendingCheckout = useRef<any>(null);
 
   // Final Payment Submission & Order Creation
   const handleCompleteOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submittingCheckout.current) return;
+    if (submittingCheckout.current || useAuthStore.getState().isSigningOut) return;
+    const signedOut = () => useAuthStore.getState().signOutVersion !== signOutVersion;
     setPaymentError(null);
     if(!profile||!["published","demo"].includes(profile.status)){setPaymentError(t("Store contact details and policies are not yet published. Real ordering is unavailable."));return;}
     if(!acceptedPolicies){setPaymentError(t("Please read and accept the purchase terms and warranty policy."));return;}
@@ -411,6 +451,7 @@ export default function CheckoutPage() {
 
     try {
       const sessionResponse = await fetch("/api/checkout/session");
+      if (signedOut()) return;
       if (!sessionResponse.ok) throw new Error("Could not initialize checkout. Please retry.");
       const draft = {
           policyAcceptance:policyAcknowledgement,
@@ -441,14 +482,16 @@ export default function CheckoutPage() {
           total: grandTotal,
           notes: deliveryNotes,
         };
-      const signature = JSON.stringify({ owner: user?.id || "guest", draft });
-      let attempt = pendingCheckout.current;
-      if (!attempt) {
-        try { attempt = JSON.parse(sessionStorage.getItem("tethera_pending_checkout") || "null"); } catch { /* start a new attempt */ }
+      const signature = JSON.stringify({ owner: checkoutOwner, draft });
+      let attempt = readPendingCheckout(checkoutOwner);
+      if (attempt?.orderId && attempt.signature !== signature) {
+        router.push(`/checkout/payment?orderId=${encodeURIComponent(attempt.orderId)}`);
+        return;
       }
       if (!attempt || attempt.signature !== signature) {
         const quoteResponse = await fetch("/api/checkout/quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
         const quote = await quoteResponse.json();
+        if (signedOut()) return;
         if (!quoteResponse.ok || !quote.success) throw new Error(quote.error || quote.detail || "Could not verify checkout.");
         const shownInsuranceFee = currentQuote?.shipping.insuranceFee ?? insuranceFee;
         const shownDeliveryFee = currentQuote ? currentQuote.shippingFee - shownInsuranceFee : deliveryFee;
@@ -456,9 +499,8 @@ export default function CheckoutPage() {
           !window.confirm(`The verified total is ${formatRupiah(quote.total)}. Delivery is ${formatRupiah(quote.deliveryFee)} and shipping insurance is ${formatRupiah(quote.insuranceFee)}. Continue with this total?`)) return;
         attempt = { signature, key: crypto.randomUUID(), payload: { ...draft, expectedTotal: quote.total, expectedInsuranceFee: quote.insuranceFee } };
         // Persist before the first create request so a lost response can be retried safely.
-        try { sessionStorage.setItem("tethera_pending_checkout", JSON.stringify(attempt)); }
+        try { sessionStorage.setItem(pendingCheckoutKey, JSON.stringify(attempt)); }
         catch { throw new Error("Enable session storage so checkout can be retried safely."); }
-        pendingCheckout.current = attempt;
       }
       const createOrderRes = await fetch("/api/checkout/create-order", {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.key },
@@ -466,16 +508,14 @@ export default function CheckoutPage() {
       });
 
       const orderData = await createOrderRes.json();
+      if (signedOut()) return;
       if (!createOrderRes.ok || !orderData.success) {
-        if (createOrderRes.status === 409) {
-          pendingCheckout.current = null;
-          sessionStorage.removeItem("tethera_pending_checkout");
-        }
+        if (createOrderRes.status === 409 && !attempt.orderId) removePendingCheckout(attempt.key);
         throw new Error(orderData.error || orderData.detail || "Failed to create order record.");
       }
 
       attempt.orderId = orderData.orderId;
-      sessionStorage.setItem("tethera_pending_checkout",JSON.stringify(attempt));
+      sessionStorage.setItem(pendingCheckoutKey, JSON.stringify(attempt));
 
       // 2. Initiate a hosted payment; demo keeps its local simulation.
       const chargeRes = await fetch("/api/checkout/midtrans/charge", {
@@ -490,6 +530,14 @@ export default function CheckoutPage() {
       });
 
       const chargeData = await chargeRes.json();
+      if (signedOut()) return;
+      if (chargeRes.status === 409 && chargeData.state === "cancelled") {
+        removePendingCheckout(attempt.key);
+        throw new Error("Your previous payment expired or was cancelled. Select Pay now again to get a fresh quote.");
+      }
+      if (chargeRes.status === 409 && chargeData.state === "review") {
+        throw new Error("Your payment needs review. Please contact support before trying another payment.");
+      }
       if (!chargeRes.ok || !chargeData.success) {
         throw new Error(chargeData.error || "Midtrans payment verification failed.");
       }
@@ -546,13 +594,14 @@ export default function CheckoutPage() {
       }
 
       // 4. Clear cart and redirect to Order Success confirmation
-      sessionStorage.removeItem("tethera_pending_checkout");
-      pendingCheckout.current = null;
+      removePendingCheckout(attempt.key);
       clearCart();
       router.push(
         `/checkout/success?orderNumber=${encodeURIComponent(chargeData.orderNumber)}&paymentId=${encodeURIComponent(chargeData.paymentId)}`
       );
     } catch (err: any) {
+      if (signedOut()) return;
+      setPendingOrderId(readPendingCheckout(checkoutOwner)?.orderId || null);
       setPaymentError(err.message || "Midtrans payment verification failed. Please try another channel or review your details.");
       setIsProcessingPayment(false);
       window.scrollTo({ top: 120, behavior: "smooth" });
@@ -616,7 +665,7 @@ export default function CheckoutPage() {
           <div className="px-4 py-5 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/95 dark:bg-zinc-900/95 space-y-4 animate-in slide-in-from-top-2 duration-200">
             {/* Items List */}
             <div className="space-y-3.5 divide-y divide-slate-200/60 dark:divide-zinc-800/60">
-              {items.map((it) => (
+              {items.map((it, index) => (
                 <div key={it.id} className="pt-3 first:pt-0 flex items-center justify-between gap-3 text-xs">
                   <div className="w-14 h-14 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 shrink-0 flex items-center justify-center p-1 overflow-hidden">
                     <div className="relative w-11 h-11">
@@ -645,14 +694,7 @@ export default function CheckoutPage() {
                     </span>
                   </div>
                   <div className="text-right shrink-0 min-w-[76px]">
-                    <span className="font-bold text-zinc-900 dark:text-zinc-100 block">
-                      {formatRupiah(it.item.price * it.quantity)}
-                    </span>
-                    {it.quantity > 1 && (
-                      <span className="text-[10px] text-slate-400 dark:text-zinc-500 block">
-                        {formatRupiah(it.item.price)} ea
-                      </span>
-                    )}
+                    <CheckoutLinePrice price={it.item.price} quantity={it.quantity} each={t("each")} promotionLine={pricedLines?.[index]} />
                   </div>
                 </div>
               ))}
@@ -684,9 +726,7 @@ export default function CheckoutPage() {
                     </span>
                   </div>
                   <div className="text-right shrink-0 min-w-[76px]">
-                    <span className="font-bold text-zinc-900 dark:text-zinc-100 block">
-                      {formatRupiah(pc.totalPrice)}
-                    </span>
+                    <CheckoutLinePrice price={pc.totalPrice} promotionLine={pc.isPrebuilt ? pricedLines?.[items.length + prebuilts.indexOf(pc)] : undefined} />
                   </div>
                 </div>
               ))}
@@ -770,6 +810,7 @@ export default function CheckoutPage() {
             {paymentError && (
               <div
                 id="checkout-error-banner"
+                role="alert"
                 className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-900 dark:text-red-300 rounded-xl text-xs flex items-start justify-between gap-3 animate-in fade-in"
               >
                 <div className="flex items-start gap-2.5">
@@ -788,6 +829,12 @@ export default function CheckoutPage() {
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            )}
+
+            {pendingOrderId && (
+              <Link className="inline-block text-sm font-medium underline" href={`/checkout/payment?orderId=${encodeURIComponent(pendingOrderId)}`}>
+                {t("Check existing payment")}
+              </Link>
             )}
 
             <form onSubmit={handleCompleteOrder} className="space-y-8">
@@ -809,13 +856,15 @@ export default function CheckoutPage() {
                       <span className="text-slate-500 dark:text-zinc-400">{t("Logged in as")}{user?.email}</span>
                       <button
                         type="button"
-                        onClick={logout}
-                        className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold min-h-[44px] flex items-center cursor-pointer"
+                        disabled={isSigningOut || isProcessingPayment}
+                        onClick={() => void logout()}
+                        className="text-emerald-700 dark:text-emerald-400 hover:underline font-semibold min-h-[44px] flex items-center cursor-pointer disabled:opacity-60"
                       >
-                        {t("Log out")}</button>
+                        {t(isSigningOut ? "Signing out…" : "Log out")}</button>
                     </div>
                   )}
                 </div>
+                {signOutError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(signOutError)}</p>}
 
                 <div>
                   <label htmlFor="contact-email-phone" className="sr-only">
@@ -1047,7 +1096,7 @@ export default function CheckoutPage() {
                             <input
                               id="province"
                               type="text"
-                              required
+                              required={selectedFulfillment !== "click_and_collect"}
                               placeholder={t("Province")}
                               value={province}
                               onChange={(e) => setProvince(e.target.value)}
@@ -1658,7 +1707,7 @@ export default function CheckoutPage() {
                 <div className="pt-4">
                   <button
                     type="submit"
-                    disabled={isProcessingPayment || (isDelivery && !selectedCourier) || !profile || !["published","demo"].includes(profile.status)}
+                    disabled={isSigningOut || isProcessingPayment || (isDelivery && !selectedCourier) || !profile || !["published","demo"].includes(profile.status)}
                     className="w-full min-h-[48px] py-4 px-6 bg-[#52E394] hover:brightness-105 active:brightness-95 text-[#0A0B0E] font-semibold text-sm sm:text-base rounded-md transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isProcessingPayment ? (
@@ -1713,7 +1762,7 @@ export default function CheckoutPage() {
               {/* Items List */}
               <div className="space-y-4 max-h-[320px] overflow-y-auto pr-1 scrollbar-thin">
                 {/* Standard Cart Items */}
-                {items.map((it) => (
+                {items.map((it, index) => (
                   <div key={it.id} className="flex items-center justify-between gap-3 text-xs py-1">
                     <div className="w-14 h-14 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 shrink-0 flex items-center justify-center p-1 overflow-hidden">
                       <div className="relative w-11 h-11">
@@ -1746,13 +1795,7 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="text-right shrink-0 min-w-[80px]">
-                      <span className="font-bold text-zinc-900 dark:text-zinc-100 block">
-                        {formatRupiah(it.item.price * it.quantity)}
-                      </span>
-                      {it.quantity > 1 && (
-                        <span className="text-[10px] text-slate-400 dark:text-zinc-500 block">
-                          {formatRupiah(it.item.price)} {t("each")}</span>
-                      )}
+                      <CheckoutLinePrice price={it.item.price} quantity={it.quantity} each={t("each")} promotionLine={pricedLines?.[index]} />
                     </div>
                   </div>
                 ))}
@@ -1789,9 +1832,7 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="text-right shrink-0 min-w-[80px]">
-                      <span className="font-bold text-zinc-900 dark:text-zinc-100 block">
-                        {formatRupiah(pc.totalPrice)}
-                      </span>
+                      <CheckoutLinePrice price={pc.totalPrice} promotionLine={pc.isPrebuilt ? pricedLines?.[items.length + prebuilts.indexOf(pc)] : undefined} />
                     </div>
                   </div>
                 ))}

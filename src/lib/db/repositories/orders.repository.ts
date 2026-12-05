@@ -1,5 +1,6 @@
 import "server-only";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { isReadyForPickup } from "@/lib/utils/orderWorkflow";
 import { DatabaseError, databaseError } from "../errors";
 import { BaseRepository } from "./base.repository";
 import { Order, OrderItem, CourierDispatchInfo, InventoryReservationRow, ProductVariantRow } from "../types";
@@ -322,11 +323,17 @@ export class OrdersRepository extends BaseRepository<Order> {
       const {demoTransaction}=await import("@/lib/inventory/demoTransaction");
       return demoTransaction(async () => {
         const old = await this.findById(id);
-        const preview = { ...old, ...patch };
-        if ((patch.status !== undefined || patch.paid_at !== undefined) &&
-            preview.fulfillment_type === "click_and_collect" && preview.paid_at &&
-            preview.status === "ready_for_pickup" && !/^\d{4}$/.test(preview.pickup_code ?? "")) {
-          patch = { ...patch, pickup_code: String(randomInt(1000, 10000)) };
+        if (old) {
+          const preview = { ...old, ...patch };
+          const ready = isReadyForPickup(preview);
+          const wasReady = isReadyForPickup(old);
+          if (ready !== wasReady || patch.pickup_ready_event_id !== undefined) {
+            patch = { ...patch, pickup_ready_event_id: ready ? (wasReady ? old.pickup_ready_event_id ?? null : randomUUID()) : null };
+          }
+          if ((patch.status !== undefined || patch.paid_at !== undefined || patch.fulfillment_type !== undefined) &&
+              ready && !/^\d{4}$/.test(preview.pickup_code ?? "")) {
+            patch = { ...patch, pickup_code: String(randomInt(1000, 10000)) };
+          }
         }
         const next = await super.update(id, patch);
         if (old && next) {

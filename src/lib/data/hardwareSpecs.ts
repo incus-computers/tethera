@@ -7,8 +7,12 @@ type SpecField = {
 };
 
 export const RAM_TYPES = ["DDR3", "DDR4", "DDR5"] as const;
+export const CPU_PACKAGING_ATTRIBUTE = "Packaging";
+export const BOXED_WITH_COOLER = "Boxed (cooler included)";
+export const CPU_PACKAGING_OPTIONS = ["Tray", BOXED_WITH_COOLER] as const;
 const FORM_FACTORS = ["Mini-ITX", "Micro-ATX", "ATX", "E-ATX"] as const;
 export interface HardwareSpecs {
+  cpuPackaging?: typeof CPU_PACKAGING_OPTIONS[number];
   socket?: string;
   ramType?: typeof RAM_TYPES[number];
   formFactor?: string;
@@ -29,6 +33,7 @@ export interface HardwareSpecs {
 }
 const fields = {
   socket: { key: "socket", label: "CPU socket" },
+  cpuPackaging: { key: "cpuPackaging", label: "CPU packaging", choices: CPU_PACKAGING_OPTIONS, aliases: ["cpu_packaging"] },
   memory: { key: "ramType", label: "RAM generation", choices: RAM_TYPES, aliases: ["ram_type"] },
   form: { key: "formFactor", label: "Form factor", choices: FORM_FACTORS, aliases: ["form_factor"] },
   power: { key: "tdpWatts", label: "Power draw", unit: "W", aliases: ["tdp_watts"] },
@@ -49,7 +54,7 @@ const fields = {
 export const HARDWARE_SPEC_FIELDS: readonly SpecField[] = Object.values(fields);
 
 const templates: Record<string, readonly SpecField[]> = {
-  cpu: [fields.socket, fields.power],
+  cpu: [fields.socket, fields.power, fields.cpuPackaging],
   motherboard: [fields.socket, fields.memory, fields.form],
   ram: [fields.memory, fields.memoryType, fields.capacity, fields.speed],
   gpu: [fields.gpu, fields.gpuLength, fields.power],
@@ -86,6 +91,7 @@ export function hardwareSpecValue(field: SpecField, value: unknown): string | nu
   }
   if (!field.choices) return trimmed;
   const key = token(trimmed);
+  if (field.key === "cpuPackaging" && key === "boxed") return BOXED_WITH_COOLER;
   if (field.key === "formFactor") {
     if (key === "matx") return "Micro-ATX";
     if (key === "itx") return "Mini-ITX";
@@ -95,6 +101,16 @@ export function hardwareSpecValue(field: SpecField, value: unknown): string | nu
     if (key === "dimm" || key === "udimm") return "Desktop Memory";
   }
   return field.choices.find(choice => token(choice) === key);
+}
+
+export function includesCpuCooler(
+  specs?: HardwareSpecs | Record<string, unknown>,
+  variationAttributes?: Record<string, string>,
+): boolean {
+  const packaging = variationAttributes
+    ? variationAttributes[CPU_PACKAGING_ATTRIBUTE] ?? variationAttributes.packaging
+    : specs?.cpuPackaging;
+  return hardwareSpecValue(fields.cpuPackaging, packaging) === BOXED_WITH_COOLER;
 }
 
 /** Normalize known fields while preserving legacy labels and unrelated catalog metadata. */

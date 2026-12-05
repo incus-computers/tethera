@@ -8,7 +8,8 @@ import { CheckoutError } from "./errors";
 import { catalogParcel } from "@/lib/shipping/packages";
 import { normalizeIndonesianPhone } from "@/lib/i18n/indonesia";
 import type { PolicyAcceptance } from "@/lib/storefront/types";
-import { formFactorRank, normalizeHardwareSpecs } from "@/lib/data/hardwareSpecs";
+import { formFactorRank, includesCpuCooler, normalizeHardwareSpecs } from "@/lib/data/hardwareSpecs";
+import { requiredBuildSlots } from "@/lib/builder/buildRequirements";
 
 export const MAX_QUANTITY = 100;
 export function integer(value: unknown, label: string, min = 0, max = 9_999_999_999): number {
@@ -50,7 +51,8 @@ function selection(item: any): Selection {
   return { productId:text(productId,"product identifier",100), variantId,
     quantity: integer(item.quantity === undefined ? 1 : item.quantity, "quantity", 1, MAX_QUANTITY) };
 }
-function normalizeBasket(body: any): Pick<CheckoutInput, "items" | "builds"> {
+export function normalizeBasket(body: any): Pick<CheckoutInput, "items" | "builds"> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new CheckoutError("Invalid basket.");
   if ((body.items !== undefined && !Array.isArray(body.items)) || (body.customPCs !== undefined && !Array.isArray(body.customPCs))) throw new CheckoutError("Invalid basket.");
   const items = (body.items || []).map(selection);
   const builds = (body.customPCs || []).filter((pc: any) => !pc?.isPrebuilt).map((pc: any) => {
@@ -68,6 +70,10 @@ function normalizeBasket(body: any): Pick<CheckoutInput, "items" | "builds"> {
   if (!items.length && !builds.length) throw new CheckoutError("Your basket is empty.");
   if (items.length > 100 || builds.length > 10 || items.length + builds.reduce((n: number, b: any) => n + Object.keys(b.parts).length, 0) > 100) throw new CheckoutError("Basket is too large.");
   return { items, builds };
+}
+
+export function normalizePromoCode(code: unknown) {
+  return text(code, "promotion code", 80).toUpperCase();
 }
 
 function deliveryPostcode(address: any): string {
@@ -113,13 +119,19 @@ export function normalizeCheckout(body: any): CheckoutInput {
     policy={accepted:true,version:a.version,hash:a.hash,locale:a.locale};
   }
   return { customer: { name: text(c.name, "customer name", 120), email, phone, customerId: text(c.customerId, "verified owner", 150) }, fulfillmentType: body.fulfillmentType,
-    items, builds, address, rate, promoCode: body.promoCode ? text(body.promoCode, "promotion code", 80).toUpperCase() : null,
+    items, builds, address, rate, promoCode: body.promoCode ? normalizePromoCode(body.promoCode) : null,
     notes: body.notes ? text(body.notes, "notes", 2000) : "", expectedTotal: body.expectedTotal === undefined ? null : integer(body.expectedTotal, "expected total"),
     ...(body.expectedInsuranceFee !== undefined ? { expectedInsuranceFee: integer(body.expectedInsuranceFee, "expected shipping insurance") } : {}), ...(policy?{policyAcceptance:policy}:{}) };
 }
 export function checkoutFingerprint(input: CheckoutInput) { return createHash("sha256").update(JSON.stringify(input)).digest("hex"); }
 export function catalogSnapshot(p: Product) { return { id: p.id, is_active: p.is_active, retail_price: p.retail_price, sale_price: p.sale_price ?? null, specs: p.specs || {}, sku: p.sku, name: p.name, category_id: p.category_id ?? null, category_slug: p.category_slug ?? null, pc_builder_slot: p.pc_builder_slot ?? null, warranty_months: p.warranty_months ?? null }; }
-export function variantSnapshot(v: ProductVariantRow) { return { id: v.id, product_id: v.product_id, is_active: v.is_active, price: v.price, sale_price: v.sale_price ?? null, sku: v.sku, name: v.name, weight_grams: v.weight_grams ?? null, shipping:v.shipping??null }; }
+export function variantSnapshot(v: ProductVariantRow) {
+  return {
+    id: v.id, product_id: v.product_id, is_active: v.is_active, price: v.price, sale_price: v.sale_price ?? null,
+    sku: v.sku, name: v.name, weight_grams: v.weight_grams ?? null, shipping: v.shipping ?? null,
+    attribute_type: v.attribute_type, attribute_value: v.attribute_value, attributes: v.attributes ?? null,
+  };
+}
 
 export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" | "address">) {
   const lines: Partial<OrderItem>[] = [], catalog = new Map<string, any>(), variants = new Map<string, any>();
@@ -145,6 +157,7 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
       if (!p.pc_builder_slot || (p.pc_builder_slot !== expectedSlot && p.pc_builder_slot !== slot)) throw new CheckoutError(`Invalid product for build slot ${slot}.`);
     }
     const unit = money(v ? v.sale_price ?? v.price : p.sale_price ?? p.retail_price);
+    if (unit === 0) throw new CheckoutError(`${v?.name ?? p.name} is unavailable until its selling price is set.`, 409);
     subtotal = integer(subtotal + unit * s.quantity, "basket total");
     const key = JSON.stringify([p.id, v?.id || null]);
     const existing = stock.get(key);
@@ -160,10 +173,25 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
   }
   for (const s of input.items) { const r = await resolve(s); if (input.address) packages.push(parcel(r.p, r.v, r.unit, s.quantity)); }
   for (const [index, build] of Array.from(input.builds.entries())) {
-    const products: Record<string, Product> = {};
-    for (const [slot, s] of Object.entries(build.parts)) { const r = await resolve(s, `build-${index + 1}`, slot); products[slot] = r.p; }
-    for (const slot of ["cpu", "motherboard", "ram", "storage_primary", "case", "psu"]) if (!products[slot]) throw new CheckoutError(`Build requires ${slot}.`);
-    const specs = Object.fromEntries(Object.entries(products).map(([slot, p]) => [slot, normalizeHardwareSpecs(p.specs || {})]));
+    const buildId = `build-${index + 1}`;
+    const parts: Record<string, Awaited<ReturnType<typeof resolve>> & { quantity: number }> = {};
+    for (const [slot, selection] of Object.entries(build.parts)) {
+      parts[slot] = { ...await resolve(selection, buildId, slot), quantity: selection.quantity };
+    }
+    const specs = Object.fromEntries(Object.entries(parts).map(([slot, part]) => [slot, normalizeHardwareSpecs(part.p.specs || {})]));
+    const cpu = parts.cpu;
+    const cpuVariant = cpu?.v;
+    const savedVariations = cpu?.p.variations ?? cpu?.p.specs?.variations;
+    const savedVariant = cpuVariant?.attributes == null && cpuVariant && Array.isArray(savedVariations)
+      ? savedVariations.find((variant) => variant.id === cpuVariant.id) ?? savedVariations.find((variant) => variant.sku === cpuVariant.sku)
+      : undefined;
+    const variantAttributes = cpuVariant
+      ? cpuVariant.attributes ?? savedVariant?.attributes ?? { [cpuVariant.attribute_type]: cpuVariant.attribute_value }
+      : undefined;
+    const bundledCooler = includesCpuCooler(specs.cpu, variantAttributes);
+    for (const slot of requiredBuildSlots(bundledCooler)) {
+      if (!parts[slot]) throw new CheckoutError(slot === "cooler" ? "Select a CPU cooler for this build." : `Build requires ${slot}.`);
+    }
     if (!specs.cpu.socket || specs.cpu.socket !== specs.motherboard.socket) throw new CheckoutError("CPU and motherboard sockets must match.");
     const ram = specs.ram.ramType, boardRam = specs.motherboard.ramType;
     if (!ram || !boardRam || ram !== boardRam) throw new CheckoutError("Memory and motherboard types must match.");
@@ -176,15 +204,21 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
       throw new CheckoutError("The case does not support the selected radiator size.");
     }
     const gpuLength = specs.gpu?.lengthMm, clearance = specs.case.maxGpuLengthMm;
-    if (products.gpu && (typeof gpuLength !== "number" || gpuLength <= 0 || typeof clearance !== "number" || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
+    if (parts.gpu && (typeof gpuLength !== "number" || gpuLength <= 0 || typeof clearance !== "number" || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
     const power = Object.values(specs).reduce((n, part) => n + Number(part.tdpWatts ?? 0), 100);
     if (!Number.isFinite(power) || typeof specs.psu.wattage !== "number" || specs.psu.wattage < Math.ceil(power * 1.3)) throw new CheckoutError("Power supply capacity is insufficient or missing.");
     const tier = SERVICE_TIERS.find(t => t.id === build.serviceId)!;
     assemblyFee += money(tier.price, "assembly fee");
-    if (tier.price) lines.push({ quantity: 1, unit_price: tier.price, is_custom_build: true, product_title_snapshot: tier.name, sku_snapshot: tier.id, checkout_metadata: { build: `build-${index + 1}`, serviceId: tier.id } } as any);
-    if (input.address) {
-      const caseVariant=build.parts.case.variantId?await checkoutVariants.findById(build.parts.case.variantId):null;
-      packages.push(parcel(products.case,caseVariant,lines.filter((l:any)=>l.product_id && l.checkout_metadata?.build===`build-${index+1}`).reduce((n,l)=>n+l.unit_price!*l.quantity!,0),1,true));
+    if (tier.price) lines.push({ quantity: 1, unit_price: tier.price, is_custom_build: true, product_title_snapshot: tier.name, sku_snapshot: tier.id, checkout_metadata: { build: buildId, serviceId: tier.id } });
+    if (!input.address) continue;
+
+    if (tier.id === "srv-self") {
+      for (const { p, v, unit, quantity } of Object.values(parts)) {
+        packages.push(parcel(p, v, unit, quantity));
+      }
+    } else {
+      const goodsValue = Object.values(parts).reduce((sum, part) => sum + part.unit * part.quantity, 0);
+      packages.push(parcel(parts.case.p, parts.case.v, goodsValue, 1, true));
     }
   }
   integer(assemblyFee, "assembly total");

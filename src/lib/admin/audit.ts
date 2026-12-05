@@ -37,6 +37,7 @@ const stateFields: Record<string, readonly string[]> = {
   banner: ["type", "is_active", "display_order", "hide_overlay"],
   inventory: ["store_id", "variant_id", "stock_on_hand", "stock_reserved", "low_stock_threshold", "reason_code", "delta"],
   order: ["status", "notes_changed", "serials_recorded"],
+  order_history_export: ["period", "from", "to", "start_at", "end_before", "scope", "batch", "row_count"],
   fulfillment: ["orderStatus", "fulfillmentNumber", "carrier", "itemsCount", "nextOrderStatus"],
   shipping_operation: ["order_id", "orderId", "status", "insured_value", "items_count"],
   refund: ["order_id", "amount", "order_status", "status"],
@@ -61,6 +62,10 @@ export function auditState(entity: string, state: unknown): Record<string, unkno
     const summary = source.summary as Record<string, unknown>;
     result.summary = Object.fromEntries(["created", "updated", "stockAdjusted"]
       .filter(key => typeof summary[key] === "number").map(key => [key, summary[key]]));
+  }
+  if (entity === "order_history_export" && Array.isArray(source.order_ids) && source.order_ids.length <= 500 &&
+      source.order_ids.every(id => typeof id === "string" && id.length > 0)) {
+    result.order_ids = source.order_ids;
   }
   return result;
 }

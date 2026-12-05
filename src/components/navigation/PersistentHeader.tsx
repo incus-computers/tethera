@@ -95,7 +95,7 @@ export function PersistentHeader() {
   const measureHeaderRef = React.useRef<(() => void) | null>(null);
 
   const { userLocation, openLocationModal, selectedRate, initLocation } = useLocationStore();
-  const { user, isAuthenticated, initSession, logout } = useAuthStore();
+  const { user, isAuthenticated, initSession, logout, isSigningOut, signOutError } = useAuthStore();
   const { openCart, getTotalItemsCount, getSubtotal, initCart } = useCartStore();
   const { setIsCategoryBarVisible } = useHeaderStore();
   const [isMounted, setIsMounted] = useState(false);
@@ -737,17 +737,18 @@ export function PersistentHeader() {
                           {t("My Account")}</Link>
                         <button
                           type="button"
-                          onClick={() => {
-                            logout();
-                            setIsMobileMenuOpen(false);
+                          disabled={isSigningOut}
+                          onClick={async () => {
+                            if (await logout()) setIsMobileMenuOpen(false);
                           }}
-                          className="min-h-[44px] py-2 px-3.5 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-btn"
-                          title={t("Sign Out")}
+                          className="min-h-[44px] py-2 px-3.5 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors tactile-btn disabled:opacity-60"
+                          aria-label={t(isSigningOut ? "Signing out…" : "Sign out")}
                         >
                           <LogOut className="w-3.5 h-3.5" />
-                          <span>Out</span>
+                          <span>{isSigningOut ? "…" : "Out"}</span>
                         </button>
                       </div>
+                      {signOutError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(signOutError)}</p>}
                     </div>
                   ) : (
                     <div className="flex items-center justify-between gap-3">

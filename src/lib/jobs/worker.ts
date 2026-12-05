@@ -14,6 +14,8 @@ import { BackgroundJob,JobError,JobKind } from "./types";
 import { deliverEmail,deliverWhatsapp,emailConfig } from "./providers";
 import { operationalHygiene } from "@/lib/operations/monitor";
 import { getStorefrontProfile } from "@/lib/storefront/profile";
+import { getInsuranceHandoff } from "@/lib/shipping/insuranceHandoff";
+import { assertCurrentPickupNotice } from "./pickupNotice";
 const runs=new BaseRepository<any>("worker_runs");
 const maintenance:JobKind[]=["inventory_expiry","payment_reconcile","shipping_reconcile","refund_reconcile","stock_scan"];
 export async function scheduleMaintenance(){
@@ -29,7 +31,7 @@ async function emailRequest(job:BackgroundJob){
  }else if(job.kind==="order_notice"){
   const order=await db.orders.findById(job.payload.orderId);if(!order)throw new JobError("order_missing","dead");to=order.customer_email;subject=`Order ${order.order_number}: ${job.payload.status.replaceAll("_"," ")}`;html=`<p>Order ${escapeHtml(order.order_number)}: ${escapeHtml(job.payload.status.replaceAll("_"," "))}.</p><p>Check your account for the latest status. This message records a previous order event.</p>`;
   if(job.payload.status==="ready_for_pickup"){
-   if(order.status!=="ready_for_pickup"||!order.paid_at||order.fulfillment_type!=="click_and_collect")throw new JobError("pickup_no_longer_ready","cancelled");
+   assertCurrentPickupNotice(job,order);
    if(!/^\d{4}$/.test(order.pickup_code||""))throw new JobError("pickup_code_unavailable","blocked");
    subject=`Your Incus Computers order ${order.order_number} is ready for pickup`;
    const address=getStorefrontProfile().pickupAddress;
@@ -46,7 +48,7 @@ async function emailRequest(job:BackgroundJob){
 async function whatsappRequest(job:BackgroundJob){
  const order=await db.orders.findById(job.payload.orderId);if(!order)throw new JobError("order_missing","dead");
  const pickup=job.payload.status==="ready_for_pickup";
- if(pickup&&(order.status!=="ready_for_pickup"||!order.paid_at||order.fulfillment_type!=="click_and_collect"))throw new JobError("pickup_no_longer_ready","cancelled");
+ if(pickup)assertCurrentPickupNotice(job,order);
  if(pickup&&!/^\d{4}$/.test(order.pickup_code||""))throw new JobError("pickup_code_unavailable","blocked");
  const profile=await db.customers.findById(order.customer_id||"");
  if(!profile?.whatsapp_updates)throw new JobError("whatsapp_not_opted_in","cancelled");
@@ -71,6 +73,14 @@ async function handle(job:BackgroundJob){
   const mapping=await new BaseRepository<any>("marketplace_product_mappings").findById(job.payload.mappingId);if(!mapping)throw new JobError("mapping_missing","blocked");
   const available=await availableStock(mapping.product_id,mapping.variant_id||null);const buffer=mapping.buffer_stock||0;
   await startRemote(job,{provider:"demo_marketplace",mappingId:mapping.id,availableStock:Math.max(0,available-buffer),mode:"absolute"});return {id:"DEMO-STOCK-"+job.id,simulated:true};
+ }
+ if ((job.kind === "order_notice" || job.kind === "whatsapp_notice") &&
+   ["on_delivery", "partially_fulfilled", "delivery_arrived"].includes(job.payload.status)) {
+  const order = await db.orders.findById(job.payload.orderId);
+  if (!order) throw new JobError("order_missing", "dead");
+  if (getInsuranceHandoff(order.courier_info)) {
+   throw new JobError("shipment_insurance_hold", job.remote_started_at ? "review" : "retry");
+  }
  }
  if(job.kind==="whatsapp_notice"){
   if(job.remote_started_at)throw new JobError("whatsapp_outcome_unknown","review");

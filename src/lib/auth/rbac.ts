@@ -15,6 +15,7 @@ export type AdminPermission =
   | "orders:read"
   | "orders:write"
   | "orders:dispatch"
+  | "orders:export"
   // Inventory
   | "inventory:read"
   | "inventory:adjust"
@@ -49,6 +50,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "orders:read",
     "orders:write",
     "orders:dispatch",
+    "orders:export",
     "inventory:read",
     "inventory:adjust",
     "purchasing:manage",

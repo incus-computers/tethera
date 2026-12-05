@@ -1,6 +1,7 @@
 "use client";
 import { validCustomerLocation } from "@/lib/shipping/locationValidation";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
+import { pickupStatusMessage } from "@/lib/storefront/pickup";
 import { usePagedCollection, CollectionControls } from "@/components/ui/CollectionPager";
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
@@ -118,7 +119,7 @@ const accountInputClass = "w-full rounded-lg border border-slate-300 bg-slate-50
 export default function AccountPage() {
   const {t,formatDate}=useTranslation();
   const router = useRouter();
-  const { user, isAuthenticated, logout, updateProfile, initSession } = useAuthStore();
+  const { user, isAuthenticated, logout, isSigningOut, signOutError, updateProfile, initSession } = useAuthStore();
   const { setLocation } = useLocationStore();
 
   const [activeTab, setActiveTab] = useState<"current_orders" | "order_history" | "warranty" | "wishlist" | "personal_data" | "address" | "preferences">("current_orders");
@@ -453,17 +454,19 @@ export default function AccountPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col items-end gap-2">
             <button
-              onClick={() => {
-                logout();
-                router.push("/auth");
+              type="button"
+              disabled={isSigningOut}
+              onClick={async () => {
+                if (await logout()) router.replace("/auth");
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-300 dark:border-zinc-700/80 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-300 dark:border-zinc-700/80 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:opacity-60"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>{t("Sign out")}</span>
+              <span>{t(isSigningOut ? "Signing out…" : "Sign out")}</span>
             </button>
+            {signOutError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(signOutError)}</p>}
           </div>
         </div>
 
@@ -805,13 +808,13 @@ export default function AccountPage() {
                         <Store className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                         <div>
                           <div className="font-medium text-slate-800 dark:text-zinc-200">
-                            Flagship Experience Center
+                            Incus Store
                           </div>
                           <div className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                             Mangga Dua Mall Lt. 3 No. 36, Jakarta Pusat
                           </div>
                           <div className="text-[11px] text-slate-600 dark:text-zinc-500 mt-0.5">
-                            Ready in 60 minutes for collected pickup
+                            {t(pickupStatusMessage(order.status))}
                           </div>
                         </div>
                       </div>

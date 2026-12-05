@@ -22,33 +22,11 @@ import {
 import { Product } from "../../lib/db/types";
 import { encodeCsvRow } from "@/lib/csv/spreadsheetCsv";
 
-interface DailyBreakdownItem {
-  dateStr: string;
-  label: string;
-  revenue: number;
-  profit: number;
-  orders: number;
-  units: number;
-}
-
-interface AnalyticsData {
-  weeklyGrossProfit: number;
-  weeklyMarginPct: number;
-  profitGrowthPct: number;
-  weeklySales: number;
-  weeklyOrdersCount: number;
-  weeklyAov: number;
-  weeklyUnits: number;
-  lifetimeGrossProfit: number;
-  lifetimeSales: number;
-  lifetimeOrdersCount: number;
-  dailyBreakdown: DailyBreakdownItem[];
-  enrichedProducts: any[];
-}
+import { formatReportAmount, type SalesSummary } from "@/lib/admin/salesReport";
 
 interface FluxAnalyticsTabProps {
   products: Product[];
-  analyticsData: AnalyticsData;
+  analyticsData: SalesSummary;
   sortedAndFilteredProducts: any[];
   colWidths: Record<string, number>;
   handleColResizeStart: (colKey: string, e: React.MouseEvent) => void;
@@ -92,11 +70,11 @@ export function FluxAnalyticsTab({
       "SKU",
       "Category",
       "Retail Price",
-      "Cost Price",
+      "7D Average Unit Cost",
       "7D Units",
       "Lifetime Units",
-      "7D Revenue",
-      "7D Profit",
+      "7D Merchandise Sales",
+      "7D Merchandise Gross Profit",
       "Margin %",
       "Stock on Hand",
     ];
@@ -106,12 +84,12 @@ export function FluxAnalyticsTab({
       p.sku,
       p.category_slug,
       p.retail_price,
-      p.cost_price,
+      p.unitCost,
       p.weeklyUnits || 0,
       p.lifetimeUnits || 0,
-      p.weeklyRevenue || 0,
-      p.weeklyGrossProfit || 0,
-      p.marginPct || 0,
+      p.weeklyRevenue,
+      p.weeklyGrossProfit,
+      p.marginPct,
       p.stock_on_hand || 0,
     ]);
 
@@ -138,14 +116,11 @@ export function FluxAnalyticsTab({
             <div>
               <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
                 Sales & Profit Analytics
-                <span className="text-[11px] font-semibold text-[#52E394] bg-[#52E394]/10 border border-[#52E394]/20 px-2 py-0.5 rounded-full">
-                  Live Telemetry
-                </span>
               </h2>
             </div>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Storewide sales velocity, unit economics, gross margins, and resizable data grid.
+            Net sales deduct completed refunds. Storewide merchandise profit is unavailable for periods with missing cost or tax records or refunds without a line-level breakdown.
           </p>
         </div>
 
@@ -184,20 +159,20 @@ export function FluxAnalyticsTab({
         <div className="bg-[#12141A] border border-white/5 rounded-2xl p-5 relative overflow-hidden group hover:border-[#52E394]/30 transition-all flux-card-hover flux-animate-slide-up flux-delay-1">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Weekly Gross Profit (7D)
+              Weekly Merchandise Gross Profit
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#52E394]/10 border border-[#52E394]/20 flex items-center justify-center text-[#52E394]">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
           <div className="text-2xl font-black text-[#52E394] tracking-tight">
-            {formatRupiah(analyticsData.weeklyGrossProfit)}
+            {formatReportAmount(analyticsData.weeklyGrossProfit)}
           </div>
           <div className="mt-3 flex items-center justify-between text-xs pt-3 border-t border-white/5">
             <span className="text-slate-400">
-              Margin: <strong className="text-[#52E394] font-semibold">{analyticsData.weeklyMarginPct}%</strong>
+              Margin: <strong className="text-[#52E394] font-semibold">{analyticsData.weeklyMarginPct == null ? "Unavailable" : `${analyticsData.weeklyMarginPct}%`}</strong>
             </span>
-            {analyticsData.profitGrowthPct !== 0 && (
+            {analyticsData.profitGrowthPct != null && analyticsData.profitGrowthPct !== 0 && (
               <span
                 className={`inline-flex items-center gap-0.5 font-medium ${
                   analyticsData.profitGrowthPct >= 0 ? "text-[#52E394]" : "text-rose-400"
@@ -214,7 +189,7 @@ export function FluxAnalyticsTab({
         <div className="bg-[#12141A] border border-white/5 rounded-2xl p-5 relative overflow-hidden group hover:border-[#37baf2]/30 transition-all flux-card-hover flux-animate-slide-up flux-delay-2">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Sales in a Week (7D)
+              Weekly Net Sales
             </span>
             <div className="w-9 h-9 rounded-xl bg-[#37baf2]/10 border border-[#37baf2]/20 flex items-center justify-center text-[#37baf2]">
               <DollarSign className="w-4 h-4" />
@@ -225,12 +200,13 @@ export function FluxAnalyticsTab({
           </div>
           <div className="mt-3 flex items-center justify-between text-xs pt-3 border-t border-white/5">
             <span className="text-slate-400">
-              Orders: <strong className="text-white font-medium">{analyticsData.weeklyOrdersCount}</strong>
+              Paid orders <strong className="text-white font-medium">{analyticsData.weeklyOrdersCount}</strong>
             </span>
             <span className="text-slate-400">
-              AOV: <strong className="text-cyan-300">{formatRupiah(analyticsData.weeklyAov)}</strong>
+              Average paid <strong className="text-cyan-300">{formatReportAmount(analyticsData.weeklyAov)}</strong>
             </span>
           </div>
+          <p className="mt-2 text-xs text-slate-400">Completed refunds {formatRupiah(analyticsData.weeklyRefunds)}</p>
         </div>
 
         {/* Card 3: Weekly Units Sold */}
@@ -266,11 +242,11 @@ export function FluxAnalyticsTab({
             </div>
           </div>
           <div className="text-2xl font-black text-indigo-300 tracking-tight">
-            {formatRupiah(analyticsData.lifetimeGrossProfit)}
+            {formatReportAmount(analyticsData.lifetimeGrossProfit)}
           </div>
           <div className="mt-3 flex items-center justify-between text-xs pt-3 border-t border-white/5">
             <span className="text-slate-400">
-              Revenue: <strong className="text-slate-300">{formatRupiah(analyticsData.lifetimeSales)}</strong>
+              Net sales: <strong className="text-slate-300">{formatRupiah(analyticsData.lifetimeSales)}</strong>
             </span>
             <span className="text-slate-400">
               <strong className="text-white font-medium">{analyticsData.lifetimeOrdersCount}</strong> orders
@@ -285,16 +261,16 @@ export function FluxAnalyticsTab({
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Calendar className="w-4 h-4 text-[#37baf2]" />
-              <span>7-Day Daily Revenue & Gross Profit Breakdown</span>
+              <span>Daily Net Sales & Merchandise Gross Profit</span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Day-by-day sales pacing and profit margins over the trailing 7 days.
+              Settled payments less completed refunds by Jakarta date.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs text-slate-400">
             <div className="flex items-center gap-1.5">
               <div className="w-3 h-3 rounded bg-[#37baf2]" />
-              <span>Revenue</span>
+              <span>Net sales</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="w-3 h-3 rounded bg-[#52E394]" />
@@ -304,12 +280,12 @@ export function FluxAnalyticsTab({
         </div>
 
         {(() => {
-          const maxDayRev = Math.max(...analyticsData.dailyBreakdown.map((d) => d.revenue), 1);
+          const maxDayRev = Math.max(...analyticsData.dailyBreakdown.flatMap(day => [Math.abs(day.revenue), Math.abs(day.profit ?? 0)]), 1);
           return (
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
               {analyticsData.dailyBreakdown.map((day) => {
-                const revPct = Math.round((day.revenue / maxDayRev) * 100);
-                const profitPct = Math.round((day.profit / maxDayRev) * 100);
+                const revPct = Math.round((Math.abs(day.revenue) / maxDayRev) * 100);
+                const profitPct = Math.round((Math.abs(day.profit ?? 0) / maxDayRev) * 100);
 
                 return (
                   <div
@@ -325,13 +301,13 @@ export function FluxAnalyticsTab({
                       {/* Revenue Bar */}
                       <div>
                         <div className="flex justify-between text-[11px] text-[#37baf2] mb-0.5">
-                          <span>Rev</span>
+                          <span>Net</span>
                           <span>{formatRupiah(day.revenue)}</span>
                         </div>
                         <div className="w-full bg-[#1A1D24] h-1.5 rounded-full overflow-hidden">
                           <div
-                            className="bg-[#37baf2] h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(revPct, day.revenue > 0 ? 6 : 0)}%` }}
+                            className={`${day.revenue < 0 ? "bg-rose-400" : "bg-[#37baf2]"} h-full rounded-full transition-all duration-500`}
+                            style={{ width: `${Math.max(revPct, day.revenue !== 0 ? 6 : 0)}%` }}
                           />
                         </div>
                       </div>
@@ -340,12 +316,12 @@ export function FluxAnalyticsTab({
                       <div>
                         <div className="flex justify-between text-[11px] text-[#52E394] mb-0.5">
                           <span>Profit</span>
-                          <span>{formatRupiah(day.profit)}</span>
+                          <span>{formatReportAmount(day.profit)}</span>
                         </div>
                         <div className="w-full bg-[#1A1D24] h-1.5 rounded-full overflow-hidden">
                           <div
-                            className="bg-[#52E394] h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(profitPct, day.profit > 0 ? 6 : 0)}%` }}
+                            className={`${(day.profit ?? 0) < 0 ? "bg-rose-400" : "bg-[#52E394]"} h-full rounded-full transition-all duration-500`}
+                            style={{ width: `${Math.max(profitPct, (day.profit ?? 0) !== 0 ? 6 : 0)}%` }}
                           />
                         </div>
                       </div>
@@ -365,6 +341,7 @@ export function FluxAnalyticsTab({
 
       {/* Draggable Table Toolbar & Filter Controls */}
       <div className="bg-[#12141A] border border-white/5 rounded-2xl p-5 space-y-4">
+        <p className="text-xs text-slate-400">Product figures include paid merchandise lines after discounts. Order-level refunds are reflected in storewide totals.</p>
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           {/* Search Bar */}
           <div className="relative flex-1 min-w-[240px]">
@@ -409,7 +386,7 @@ export function FluxAnalyticsTab({
               className="min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#37baf2] transition"
             >
               <option value="weeklyGrossProfit">Sort by 7D Gross Profit</option>
-              <option value="weeklyRevenue">Sort by 7D Revenue</option>
+              <option value="weeklyRevenue">Sort by 7D Merchandise Sales</option>
               <option value="weeklyUnits">Sort by 7D Units Sold</option>
               <option value="lifetimeGrossProfit">Sort by Lifetime Profit</option>
               <option value="lifetimeRevenue">Sort by Lifetime Revenue</option>
@@ -551,7 +528,7 @@ export function FluxAnalyticsTab({
                   className="py-3.5 px-3 relative group"
                 >
                   <div className="flex items-center justify-between">
-                    <span>Est. Cost (COGS)</span>
+                    <span>7D Avg Unit Cost</span>
                   </div>
                   <div
                     onMouseDown={(e) => handleColResizeStart("cost", e)}
@@ -610,7 +587,7 @@ export function FluxAnalyticsTab({
                   </div>
                 </th>
 
-                {/* 8. 7D Revenue */}
+                {/* 8. 7D Merchandise Sales */}
                 <th
                   style={{ width: `${colWidths.revWeek}px`, minWidth: `${colWidths.revWeek}px` }}
                   className="py-3.5 px-3 relative group"
@@ -622,7 +599,7 @@ export function FluxAnalyticsTab({
                     }}
                     className="flex items-center justify-between cursor-pointer hover:text-white"
                   >
-                    <span>7D Revenue</span>
+                    <span>7D Merchandise Sales</span>
                     <ArrowUpDown className="w-3 h-3 text-slate-500 group-hover:text-[#37baf2]" />
                   </div>
                   <div
@@ -646,7 +623,7 @@ export function FluxAnalyticsTab({
                     }}
                     className="flex items-center justify-between cursor-pointer hover:text-white"
                   >
-                    <span>7D Profit</span>
+                    <span>7D Merchandise Gross Profit</span>
                     <ArrowUpDown className="w-3 h-3 text-slate-500 group-hover:text-[#37baf2]" />
                   </div>
                   <div
@@ -782,7 +759,7 @@ export function FluxAnalyticsTab({
 
                       {/* Cost (COGS) */}
                       <td className="py-3 px-3 text-xs text-slate-400">
-                        {formatRupiah(p.cost_price)}
+                        {formatReportAmount(p.unitCost)}
                       </td>
 
                       {/* 7D Units */}
@@ -801,14 +778,14 @@ export function FluxAnalyticsTab({
                         {p.lifetimeUnits}
                       </td>
 
-                      {/* 7D Revenue */}
+                      {/* 7D Merchandise Sales */}
                       <td className="py-3 px-3 text-xs text-[#37baf2] font-medium">
-                        {formatRupiah(p.weeklyRevenue)}
+                        {formatReportAmount(p.weeklyRevenue)}
                       </td>
 
                       {/* 7D Gross Profit */}
                       <td className="py-3 px-3 text-xs text-[#52E394] font-bold">
-                        {formatRupiah(p.weeklyGrossProfit)}
+                        {formatReportAmount(p.weeklyGrossProfit)}
                       </td>
 
                       {/* Margin % */}
@@ -822,7 +799,7 @@ export function FluxAnalyticsTab({
                               : "text-amber-400"
                           }`}
                         >
-                          {p.marginPct}%
+                          {p.marginPct == null ? "Unavailable" : `${p.marginPct}%`}
                         </span>
                       </td>
 
@@ -833,7 +810,7 @@ export function FluxAnalyticsTab({
                           <span className="text-[10px] text-slate-400">left</span>
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          {p.daysOfSupply === 999 ? "Ample supply" : `${p.daysOfSupply}d supply`}
+                          {p.daysOfSupply == null ? "No recent sales" : `${p.daysOfSupply}d supply`}
                         </div>
                       </td>
 

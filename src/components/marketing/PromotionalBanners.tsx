@@ -36,7 +36,7 @@ export function PromotionalBanners() {
     // 1. Check cached banners in localStorage for instant zero-flicker rehydration
     if (typeof window !== "undefined") {
       try {
-        const cached = localStorage.getItem("tethera_promotional_banners");
+        const cached = localStorage.getItem("incus_promotional_banners");
         if (cached) {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed)) {
@@ -61,7 +61,7 @@ export function PromotionalBanners() {
             }
             if (typeof window !== "undefined") {
               try {
-                localStorage.setItem("tethera_promotional_banners", JSON.stringify(mapped));
+                localStorage.setItem("incus_promotional_banners", JSON.stringify(mapped));
               } catch {
                 // Ignore localStorage errors
               }

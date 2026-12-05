@@ -83,6 +83,9 @@ describe("P2.1 Bulk Catalog CSV Engine", () => {
       expect(template).toContain("sku,parent_sku,name,variant_name,brand,category,retail_price,sale_price,cost_price,stock_on_hand,stock_delta,status,description");
       expect(template).toContain("spec_socket");
       expect(template).toContain("spec_cores");
+      const validation = validateBulkCsvRows(parseProductCsv(template).rows, new Set());
+      expect(validation.errors).toEqual([]);
+      expect(validation.preview.every(row => !row.parentSku && row.warrantyMonths === 24)).toBe(true);
     });
 
     it("parses CSV rows handling quoted text and whitespace", () => {
@@ -408,6 +411,58 @@ ${testSkuExisting},Stale count,AMD,CPU,7199000,${initialStock + 5},${initialStoc
       expect((await db.products.findById("cpu-1"))?.name).not.toBe("Stale count");
     });
 
+    it("imports blank fields safely and accepts explicit zero and CLEAR", async () => {
+      const { POST, DELETE } = await import("@/app/api/admin/products/bulk/import/route");
+      const { db } = await import("@/lib/db");
+      const header = "sku,name,category,retail_price,sale_price,cost_price,stock_on_hand,status,warranty_months";
+      const url = "http://localhost:3000/api/admin/products/bulk/import";
+      const cookie = fixtureCookie("CATALOG_MANAGER");
+      const submit = (key: string, rows: string) => POST(staffRequest(url, {
+        method: "POST",
+        headers: { cookie, "Idempotency-Key": key },
+        body: JSON.stringify({ csvContent: header + "\n" + rows }),
+      }));
+      const imported = await submit("fixture-safe-defaults", [
+        "SAFE-BLANK,Missing fields,cpu,100000,,,,,",
+        "SAFE-INCOMPLETE,Missing warranty,cpu,100000,,,4,ACTIVE,",
+        "SAFE-EXPLICIT,Explicit zero,cpu,100000,90000,60000,0,ACTIVE,0",
+        "SAFE-PRESERVE,Start in draft,cpu,100000,80000,50000,5,DRAFT,12",
+      ].join("\n"));
+      expect(imported.status).toBe(200);
+      expect((await imported.json()).summary.stockAdjusted).toBe(3);
+
+      const blank = (await db.products.findOne({ sku: "SAFE-BLANK" }))!;
+      const incomplete = (await db.products.findOne({ sku: "SAFE-INCOMPLETE" }))!;
+      const explicit = (await db.products.findOne({ sku: "SAFE-EXPLICIT" }))!;
+      const existing = (await db.products.findOne({ sku: "SAFE-PRESERVE" }))!;
+      expect(blank).toMatchObject({ is_active: false, warranty_months: 0, cost_price: null });
+      expect(await db.inventory.getByProductAndStore(blank.id)).toBeNull();
+      expect(incomplete).toMatchObject({ is_active: false, warranty_months: 0 });
+      expect(explicit).toMatchObject({ is_active: true, warranty_months: 0 });
+      expect((await db.inventory.getByProductAndStore(explicit.id))?.stock_on_hand).toBe(0);
+
+      const preserve = await submit("fixture-preserve", "SAFE-PRESERVE,Rename,cpu,100000,,,,,");
+      expect(preserve.status).toBe(200);
+      expect((await preserve.json()).summary.stockAdjusted).toBe(0);
+      expect(await db.products.findById(existing.id)).toMatchObject({
+        name: "Rename", is_active: false, warranty_months: 12, sale_price: 80000, cost_price: 50000,
+      });
+      expect((await db.inventory.getByProductAndStore(existing.id))?.stock_on_hand).toBe(5);
+
+      const tooLow = await submit("fixture-conflicting-price", "SAFE-PRESERVE,Rename,cpu,70000,,,,,");
+      expect(tooLow.status).toBe(400);
+      const cleared = await submit("fixture-clear", "SAFE-PRESERVE,Rename,cpu,70000,CLEAR,CLEAR,0,,0");
+      expect(cleared.status).toBe(200);
+      const { importId } = await cleared.json();
+      expect(await db.products.findById(existing.id)).toMatchObject({ warranty_months: 0, sale_price: null, cost_price: null });
+      expect((await db.inventory.getByProductAndStore(existing.id))?.stock_on_hand).toBe(0);
+
+      const undone = await DELETE(staffRequest(`${url}?id=${importId}`, { method: "DELETE", headers: { cookie } }));
+      expect(undone.status).toBe(200);
+      expect(await db.products.findById(existing.id)).toMatchObject({ warranty_months: 12, sale_price: 80000, cost_price: 50000 });
+      expect((await db.inventory.getByProductAndStore(existing.id))?.stock_on_hand).toBe(5);
+    });
+
     it("restores the demo to its prior state if a later stock write fails", async () => {
       const { POST } = await import("@/app/api/admin/products/bulk/import/route");
       const { db } = await import("@/lib/db");
@@ -418,7 +473,7 @@ ${testSkuExisting},Stale count,AMD,CPU,7199000,${initialStock + 5},${initialStoc
       const originalLedger = await db.inventoryLedger.getMovementsByProduct("cpu-1");
       const csvContent = `sku,name,category,retail_price,stock_on_hand,stock_expected
 ${newSku},Atomic demo new part,cpu,120000,12,
-${before?.sku},Atomic demo late error,cpu,100000,90,${(balance?.stock_on_hand ?? 0) + 1}
+${before?.sku},Atomic demo late error,cpu,${before?.retail_price},90,${(balance?.stock_on_hand ?? 0) + 1}
 `;
       const response = await POST(staffRequest("http://localhost:3000/api/admin/products/bulk/import", {
         method: "POST", headers: { cookie: fixtureCookie("CATALOG_MANAGER"), "Idempotency-Key": "fixture-atomic-failure" },

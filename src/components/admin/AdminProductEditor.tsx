@@ -138,6 +138,7 @@ export function AdminProductEditor({
         const { id, slug, created_at, ...draft } = editingProduct;
         const payload = {
           ...draft,
+          retail_price: Number.isNaN(draft.retail_price) ? undefined : draft.retail_price,
           specs: {
             ...hardwareSpecEdits,
             ...(isPrebuilt ? { prebuilt: true } : {}),
@@ -449,6 +450,7 @@ export function AdminProductEditor({
                       </span>
                       <ProductVariationsManager
                         productId={editingProduct.id}
+                        isCpu={editingProduct.pc_builder_slot === "cpu"}
                         inventoryManagedSeparately={!creating}
                         variations={editingProduct.variations}
                         parentImages={editingProduct.images}
@@ -608,11 +610,12 @@ export function AdminProductEditor({
                             if (!/^\d*$/.test(raw)) return;
                             setEditingProduct((previous) => ({
                               ...previous,
-                              retail_price: raw === "" ? NaN : Number(raw),
+                              retail_price: raw === "" ? (creating ? NaN : 0) : Number(raw),
                             }));
                           }}
                           className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
                         />
+                        <p className="mt-2 text-xs text-zinc-400">Save as Hidden to keep an unpriced draft.</p>
                       </div>
                     </div>
 

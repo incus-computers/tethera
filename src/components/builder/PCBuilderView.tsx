@@ -7,7 +7,9 @@ import { AlertTriangle, AppWindow, ArrowRight, ChevronDown, CircuitBoard, Cpu, F
 import { useBuilderStore, type BuilderSlotKey } from "../../lib/store/useBuilderStore";
 import { ComponentItem, SERVICE_TIERS } from "../../lib/data/mockHardware";
 import { builderDisplayName, prebuiltModelName } from "../../lib/data/prebuiltNames";
-import { BUILDER_SLOTS, REQUIRED_SLOTS, replacementIssues, resolveBuilderParts } from "../../lib/builder/configuration";
+import { BUILDER_SLOTS, replacementIssues, resolveBuilderParts } from "../../lib/builder/configuration";
+import { requiredBuildSlots } from "@/lib/builder/buildRequirements";
+import { includesCpuCooler } from "@/lib/data/hardwareSpecs";
 import { useCartStore } from "../../lib/store/useCartStore";
 import { formatRupiah } from "../../lib/utils/currency";
 import { WhatsAppInquiryButton } from "../whatsapp/WhatsAppInquiryButton";
@@ -101,7 +103,9 @@ export function PCBuilderView({ catalog }: { catalog: ComponentItem[] }) {
   const serviceChanged = selectedService.id !== originalService.id;
   const hasChanges = !!changed.length || serviceChanged;
   const hasOriginal = Object.values(originalSlots).some(Boolean);
-  const missing = REQUIRED_SLOTS.filter(key => !slots[key]);
+  const bundledCooler = includesCpuCooler(slots.cpu?.specs, slots.cpu?.selectedAttributes);
+  const usingBundledCooler = bundledCooler && !slots.cooler;
+  const missing = requiredBuildSlots(bundledCooler).filter(key => !slots[key]);
   const outOfStock = BUILDER_SLOTS.filter(key => slots[key] && (!slots[key]!.inStock || slots[key]!.stockCount <= 0));
   const canAdd = !missing.length && compatibility.isCompatible && !compatibility.warnings.length && !outOfStock.length;
   const fitIssues = [...compatibility.issues, ...compatibility.warnings];
@@ -150,11 +154,12 @@ export function PCBuilderView({ catalog }: { catalog: ComponentItem[] }) {
   function renderPart(key: BuilderSlotKey) {
     const def = definitions[key], Icon = def.icon, item = slots[key], original = originalSlots[key], expanded = activeSlot === key;
     const isChanged = item?.id !== original?.id;
+    const included = key === "cooler" && usingBundledCooler;
     return <article key={key} id={`builder-part-${key}`} className={`${styles.part} ${expanded ? styles.openPart : ""}`}>
       <div className={styles.partHeader}>
         <button className={styles.partToggle} disabled={!interactive} aria-expanded={expanded} aria-controls={`builder-options-${key}`} aria-label={`${item ? "Change" : "Select"} ${def.name.toLowerCase()}`} aria-describedby={isChanged ? `builder-change-${key}` : undefined} onClick={() => setActiveSlot(expanded ? null : key)}>
-          <span className={styles.partIcon}><Icon size={22} /></span><span className={styles.partName}><small>{def.name}{isChanged && <><span className={styles.changedDot} aria-hidden="true" /><span id={`builder-change-${key}`} className={styles.srOnly}>Changed component</span></>}</small><strong>{item?.name || "Choose a component"}</strong></span>
-          <span className={styles.partPricing}>{sourceProductId && isChanged && <span className={styles.originalComponent}>(Original component: {original?.name || "None"})</span>}<span className={styles.partPrice}>{item ? formatRupiah(item.price) : "Not selected"}</span></span><span className={styles.partAction}>{expanded ? "Close" : item ? "Change" : "Select"}{expanded ? <X size={14} /> : <Plus size={14} />}</span>
+          <span className={styles.partIcon}><Icon size={22} /></span><span className={styles.partName}><small>{def.name}{isChanged && <><span className={styles.changedDot} aria-hidden="true" /><span id={`builder-change-${key}`} className={styles.srOnly}>Changed component</span></>}</small><strong>{item?.name || (included ? "Included with boxed CPU" : "Choose a component")}</strong></span>
+          <span className={styles.partPricing}>{sourceProductId && isChanged && <span className={styles.originalComponent}>(Original component: {original?.name || "None"})</span>}<span className={styles.partPrice}>{item ? formatRupiah(item.price) : included ? "Included" : "Not selected"}</span></span><span className={styles.partAction}>{expanded ? "Close" : item ? "Change" : "Select"}{expanded ? <X size={14} /> : <Plus size={14} />}</span>
         </button>
         {item && <button className={styles.removePart} aria-label={`Remove ${def.name.toLowerCase()}`} onClick={() => { removeSlotItem(key); setNotice(`${def.name} removed.`); }}><Trash2 size={14} /></button>}
       </div>
@@ -220,6 +225,7 @@ export function PCBuilderView({ catalog }: { catalog: ComponentItem[] }) {
       <div className={styles.reviewHeading}><div><span className={styles.eyebrow}>YOUR CONFIGURATION</span><h2 id="builder-review-title">Review your build</h2></div><button className={styles.iconButton} aria-label="Close build review" onClick={() => reviewDialog.current?.close()}><X size={20} /></button></div>
       {displayBuildName && <p className={styles.reviewName}>{displayBuildName}</p>}
       <div className={styles.reviewParts}>{orderedSlots.filter(key => slots[key]).map(key => { const item = slots[key]!, Icon = definitions[key].icon; return <div key={key}><Icon size={18} /><span><small>{definitions[key].name}</small><strong>{item.name}</strong></span><b>{formatRupiah(item.price)}</b></div>; })}</div>
+      {usingBundledCooler && <p className={styles.totalNote}>CPU cooler included with the boxed CPU.</p>}
       <dl className={styles.reviewTotals}><div><dt>Components</dt><dd>{formatRupiah(partsTotal)}</dd></div><div><dt>{selectedService.name}</dt><dd>{formatRupiah(selectedService.price)}</dd></div><div><dt>Estimated total</dt><dd>{formatRupiah(total)}</dd></div></dl>
       <p className={styles.totalNote}>Shipping calculated at checkout. Final prices and availability are verified at checkout.</p>
       <div className={styles.reviewReadiness}>{renderReadiness(true)}</div>

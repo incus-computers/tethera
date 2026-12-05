@@ -130,7 +130,7 @@ export async function sendWelcomeEmail(customer: CustomerProfile): Promise<boole
           </div>
           <h1 class="headline">Welcome to Tethera PC Studio, ${customer.fullName}!</h1>
           <p style="font-size: 14px; color: #cbd5e1; line-height: 1.6;">
-            Your e-commerce and hardware profile has been successfully created. You are now equipped for fast 60-minute Flagship Store Click & Collect, instant Gojek/Grab courier delivery, and custom PC matrix build tracking.
+            Your account is ready. Track your orders and custom PC builds, or use Click &amp; Collect and visit Incus Store after your pickup is confirmed.
           </p>
 
           <div class="voucher-box">

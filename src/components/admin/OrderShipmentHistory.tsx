@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FulfillmentRow } from "@/lib/db/types";
 import { formatRupiah } from "@/lib/utils/currency";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_MESSAGES, shipmentInsuranceHandoff, type InsuranceHandoff } from "@/lib/shipping/insuranceHandoff";
 
 type ShipmentOperation = { id: string; fulfillment_id: string; provider_id?: string | null; state: string };
 type ShipmentHistory = { fulfillments: { fulfillment: FulfillmentRow }[]; operations: ShipmentOperation[] };
@@ -11,7 +12,7 @@ export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, onChan
   orderId: string;
   orderStatus: string;
   canDispatch: boolean;
-  onChanged?: (status: string) => void;
+  onChanged?: (status: string, handoff: InsuranceHandoff | null) => void;
 }) {
   const [history, setHistory] = useState<ShipmentHistory | null>(null);
   const [error, setError] = useState("");
@@ -44,7 +45,7 @@ export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, onChan
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not check the booking.");
       await load();
-      if (result.order?.status) onChanged?.(result.order.status);
+      if (result.order?.status) onChanged?.(result.order.status, getInsuranceHandoff(result.order.courier_info));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not check the booking.");
     } finally {
@@ -59,17 +60,32 @@ export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, onChan
       {error && <p role="alert" className="text-rose-300">{error}</p>}
       {history?.fulfillments.map(({ fulfillment }) => {
         const shipment = fulfillment.package_snapshot;
-        const confirmed = shipment?.insurance_status === "confirmed" && shipment.insurance_confirmed > 0;
+        const requested = shipment?.insurance_requested;
+        const confirmedAmount = shipment?.insurance_confirmed;
+        const confirmed = requested > 0 && requested === confirmedAmount && shipment?.insurance_status === "confirmed";
         const operation = history.operations.find(entry => entry.fulfillment_id === fulfillment.id);
+        const handoff = getInsuranceHandoff(shipment) ?? (operation && !confirmed
+          ? shipmentInsuranceHandoff(fulfillment.status, Boolean(fulfillment.shipped_at) || ["shipped", "in_transit", "delivered"].includes(fulfillment.status), requested, confirmedAmount)
+          : null);
         return (
           <div key={fulfillment.id} className="space-y-2 border-t border-white/10 pt-3">
             <p className="text-slate-300">{fulfillment.carrier.toUpperCase()} · {fulfillment.waybill_id || fulfillment.fulfillment_number}</p>
-            {confirmed ? <p>Coverage confirmed for {formatRupiah(shipment.insurance_confirmed)}</p> : (
+            <p className="text-slate-300">
+              Carrier status <span className="capitalize">{fulfillment.status.replaceAll("_", " ")}</span>
+              {fulfillment.tracking_url?.startsWith("https://") && (
+                <a className="ml-3 underline" href={fulfillment.tracking_url} target="_blank" rel="noopener noreferrer">Track shipment</a>
+              )}
+            </p>
+            {confirmed ? <p>Coverage confirmed for {formatRupiah(confirmedAmount)}</p> : (
               <div className="admin-delivery-instructions rounded-lg border border-amber-500/20 bg-amber-500/10 p-2.5 text-amber-300">
-                <p>Full-value insurance is unconfirmed.</p>
-                {operation && fulfillment.status === "processing" && <p>Hold this parcel until Biteship confirms coverage.</p>}
+                <p role={handoff === "pickup_review" ? "alert" : undefined} className={handoff ? "font-semibold" : undefined}>
+                  {handoff ? INSURANCE_HANDOFF_MESSAGES[handoff] : "Full-value insurance is unconfirmed."}
+                </p>
+                {requested > 0 && <p>Required coverage {formatRupiah(requested)}</p>}
+                {confirmedAmount != null && <p>Carrier confirmed {formatRupiah(confirmedAmount)}</p>}
               </div>
             )}
+            {confirmed && shipment?.insurance_incident_at && <p className="text-slate-300">Pickup was reported before full coverage was confirmed.</p>}
             {canDispatch && operation && (!confirmed || operation.state === "review") && (
               <form className="flex flex-wrap gap-2" onSubmit={event => {
                 event.preventDefault();

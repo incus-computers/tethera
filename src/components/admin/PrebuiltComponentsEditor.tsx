@@ -1,10 +1,12 @@
 "use client";
 
 import { useComponentCatalog } from "@/lib/data/useComponentCatalog";
+import { CatalogLoadNotice } from "@/components/products/CatalogLoadNotice";
 import { PREBUILT_COMPONENTS } from "@/lib/data/prebuiltComponents";
+import { includesCpuCooler } from "@/lib/data/hardwareSpecs";
+import { requiredBuildSlots } from "@/lib/builder/buildRequirements";
 import {
   builderCatalogSlot,
-  REQUIRED_SLOTS,
   resolveBuilderParts,
   replacementIssues,
 } from "@/lib/builder/configuration";
@@ -18,7 +20,7 @@ export function PrebuiltComponentsEditor({
   specs: ProductSpecs;
   onChange: (specs: ProductSpecs) => void;
 }) {
-  const { items, loading, error } = useComponentCatalog();
+  const { items, loading, loadingMore, error, retry } = useComponentCatalog();
   const parts: Record<string, string> = specs.builderParts ?? {};
   const { slots } = resolveBuilderParts(
     Object.entries(parts)
@@ -26,6 +28,8 @@ export function PrebuiltComponentsEditor({
       .join(","),
     items,
   );
+  const bundledCooler = includesCpuCooler(slots.cpu?.specs, slots.cpu?.selectedAttributes);
+  const requiredSlots = requiredBuildSlots(bundledCooler);
   const issues = Array.from(
     new Set(
       PREBUILT_COMPONENTS.flatMap(([slot]) =>
@@ -55,22 +59,18 @@ export function PrebuiltComponentsEditor({
           Loading components…
         </p>
       )}
-      {error && (
-        <p role="alert" className="text-sm text-rose-300">
-          Could not load components. Refresh the page to try again.
-        </p>
-      )}
+      <CatalogLoadNotice loadingMore={loadingMore} error={error} retry={retry} />
       <div className="grid gap-5 md:grid-cols-2">
         {PREBUILT_COMPONENTS.map(([slot, label]) => (
           <label key={slot} className="block space-y-2 text-sm text-zinc-300">
             <span>
               {label}
-              {REQUIRED_SLOTS.includes(slot) ? " *" : ""}
+              {requiredSlots.includes(slot) ? " *" : ""}
             </span>
             <select
               aria-label={label}
               value={slots[slot]?.id ?? parts[slot] ?? ""}
-              disabled={loading || error}
+              disabled={loading || (error && items.length === 0)}
               onChange={(event) => {
                 const next = { ...parts };
                 if (event.target.value) next[slot] = event.target.value;
@@ -80,11 +80,12 @@ export function PrebuiltComponentsEditor({
               className="block min-h-[44px] w-full rounded-xl border border-white/10 bg-[#0A0B0E] px-4 text-white"
             >
               <option value="">
-                {REQUIRED_SLOTS.includes(slot) ? "Select a component" : "None"}
+                {requiredSlots.includes(slot) ? "Select a component" : slot === "cooler" && bundledCooler ? "Use included CPU cooler" : "None"}
               </option>
               {parts[slot] && !slots[slot] && (
                 <option value={parts[slot]}>
-                  Unavailable component ({parts[slot]})
+                  {loading || loadingMore ? "Loading selected component…" :
+                    error ? `Component not loaded (${parts[slot]})` : `Unavailable component (${parts[slot]})`}
                 </option>
               )}
               {items

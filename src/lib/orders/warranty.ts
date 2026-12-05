@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { db, DatabaseError, getServerSupabase, type Order, type OrderItem, type Product, type ReturnRequestRow } from "@/lib/db";
+import { db, DatabaseError, getServerSupabase, type OrderItem, type Product, type ReturnRequestRow } from "@/lib/db";
 import { pageInput, pagination } from "@/lib/db/pagination";
 import { demoTransaction } from "@/lib/inventory/demoTransaction";
 
@@ -21,9 +21,12 @@ export function warrantyExpiry(paidAt: string, months: number): string {
   return new Date(local.getTime() - jakartaOffset).toISOString();
 }
 
-function coverage(item: OrderItem, product: Product | null, paidAt: string) {
+function recordedWarrantyMonths(item: OrderItem, product: Product | null) {
   const metadata = item.checkout_metadata;
-  const months = metadata && Object.hasOwn(metadata, "warrantyMonths") ? metadata.warrantyMonths : product?.warranty_months;
+  return metadata && Object.hasOwn(metadata, "warrantyMonths") ? metadata.warrantyMonths : product?.warranty_months;
+}
+
+function coverage(months: unknown, paidAt: string) {
   if (typeof months !== "number" || !Number.isInteger(months) || months < 1 || months > 10000 || !Number.isFinite(Date.parse(paidAt))) {
     return { months: null, expiresAt: null };
   }
@@ -38,64 +41,68 @@ function customerClaim(claim: ReturnRequestRow) {
   return { reference: claim.rma_number, status: claim.status, requestedAt: claim.requested_at ?? null, quantity: claim.warranty_quantity ?? 1 };
 }
 
-type WarrantyPurchase = Pick<Order, "id" | "order_number" | "paid_at">;
+type WarrantyPurchaseItem = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  paidAt: string;
+  name: string;
+  variant: string | null;
+  quantity: number;
+  warrantyMonths: unknown;
+  claims: ReturnType<typeof customerClaim>[];
+};
+
+async function demoWarrantyItems(customerId: string, page: number, limit: number) {
+  const purchases = (await db.orders.findMany({ customer_id: customerId }))
+    .filter(order => order.paid_at && !excludedStatuses.includes(order.status))
+    .sort((a, b) => Date.parse(b.paid_at!) - Date.parse(a.paid_at!) || a.id.localeCompare(b.id));
+  const lines = (await Promise.all(purchases.map(async order => {
+    const { items } = await db.orders.getOrderWithItems(order.id);
+    return items.filter(hasPurchasedProduct).sort((a, b) => a.id.localeCompare(b.id)).map(item => ({ item, order }));
+  }))).flat();
+  const offset = (page - 1) * limit;
+  const products = new Map<string, Promise<Product | null>>();
+  const claims = new Map<string, Promise<ReturnRequestRow[]>>();
+  const items = await Promise.all(lines.slice(offset, offset + limit).map(async ({ item, order }): Promise<WarrantyPurchaseItem> => {
+    const productId = item.product_id;
+    let product: Product | null = null;
+    if (productId && (!item.product_title_snapshot || !Object.hasOwn(item.checkout_metadata ?? {}, "warrantyMonths"))) {
+      if (!products.has(productId)) products.set(productId, db.products.findById(productId));
+      product = await products.get(productId)!;
+    }
+    if (!claims.has(order.id)) claims.set(order.id, db.rma.getReturnRequests({ orderId: order.id }));
+    const cases = await claims.get(order.id)!;
+    return {
+      id: item.id, orderId: order.id, orderNumber: order.order_number, paidAt: order.paid_at!,
+      name: item.product_title_snapshot || product?.name || item.sku_snapshot || "Order item",
+      variant: item.variant_title_snapshot ?? null, quantity: item.quantity, warrantyMonths: recordedWarrantyMonths(item, product),
+      claims: cases.filter(claim => claim.warranty_order_item_id === item.id && claim.customer_id === customerId).map(customerClaim),
+    };
+  }));
+  return { items, total: lines.length };
+}
 
 export async function listCustomerWarranties(customerId: string, rawPage?: string | null) {
   const { page, limit } = pageInput(rawPage, 10);
-  const offset = (page - 1) * limit;
   const client = getServerSupabase();
-  let purchases: WarrantyPurchase[];
-  let total: number;
+  let result: { items: WarrantyPurchaseItem[]; total: number };
   if (client) {
-    const { data, count, error } = await client.from("orders").select("id,order_number,paid_at", { count: "exact" })
-      .eq("customer_id", customerId).not("paid_at", "is", null)
-      .not("status", "in", `(${excludedStatuses.join(",")})`)
-      .order("paid_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
-    if (error || !data) throw new DatabaseError("listCustomerWarranties", "orders", error?.code);
-    purchases = data;
-    total = count ?? 0;
-  } else {
-    const orders = (await db.orders.findMany({ customer_id: customerId }, { orderBy: "paid_at", orderDirection: "desc" }))
-      .filter(order => order.paid_at && !excludedStatuses.includes(order.status));
-    purchases = orders.slice(offset, offset + limit);
-    total = orders.length;
-  }
-
-  const products = new Map<string, Promise<Product | null>>();
-  const orders = await Promise.all(purchases.map(async purchase => {
-    const [{ items }, cases] = await Promise.all([
-      db.orders.getOrderWithItems(purchase.id),
-      db.rma.getReturnRequests({ orderId: purchase.id }),
-    ]);
-    const claimsByItem = new Map<string, ReturnType<typeof customerClaim>[]>();
-    for (const claim of cases) {
-      if (!claim.warranty_order_item_id) continue;
-      const related = claimsByItem.get(claim.warranty_order_item_id) ?? [];
-      related.push(customerClaim(claim));
-      claimsByItem.set(claim.warranty_order_item_id, related);
+    const { data, error } = await client.rpc("read_customer_warranty_items", { p_customer_id: customerId, p_page: page, p_limit: limit });
+    if (error || !Array.isArray(data?.items) || !Number.isSafeInteger(data.total)) {
+      throw new DatabaseError("listCustomerWarranties", "order_items", error?.code);
     }
-    const lines = await Promise.all(items.flatMap(item => {
-      const productId = item.product_id;
-      if (!hasPurchasedProduct(item)) return [];
-      return [(async () => {
-        let product: Product | null = null;
-        if (productId && (!item.product_title_snapshot || !Object.hasOwn(item.checkout_metadata ?? {}, "warrantyMonths"))) {
-          if (!products.has(productId)) products.set(productId, db.products.findById(productId));
-          product = await products.get(productId)!;
-        }
-        return {
-          id: item.id, name: item.product_title_snapshot || product?.name || item.sku_snapshot || "Order item",
-          variant: item.variant_title_snapshot ?? null, quantity: item.quantity,
-          ...coverage(item, product, purchase.paid_at!), claims: claimsByItem.get(item.id) ?? [],
-        };
-      })()];
-    }));
-    return { id: purchase.id, number: purchase.order_number, paidAt: purchase.paid_at!, items: lines };
-  }));
-  return { orders, pagination: pagination(total, page, limit) };
+    result = data;
+  } else {
+    result = await demoWarrantyItems(customerId, page, limit);
+  }
+  return {
+    items: result.items.map(({ warrantyMonths, ...item }) => ({ ...item, ...coverage(warrantyMonths, item.paidAt) })),
+    pagination: pagination(result.total, page, limit),
+  };
 }
 
-export type WarrantyOrder = Awaited<ReturnType<typeof listCustomerWarranties>>["orders"][number];
+export type WarrantyItem = Awaited<ReturnType<typeof listCustomerWarranties>>["items"][number];
 
 export async function submitCustomerWarranty(customerId: string, body: unknown) {
   const { orderId, itemId, quantity, description, serial } = (body ?? {}) as Record<string, unknown>;
@@ -127,7 +134,7 @@ export async function submitCustomerWarranty(customerId: string, body: unknown) 
     const product = item.product_id && !Object.hasOwn(item.checkout_metadata ?? {}, "warrantyMonths")
       ? await db.products.findById(item.product_id)
       : null;
-    const { expiresAt } = coverage(item, product, order.paid_at);
+    const { expiresAt } = coverage(recordedWarrantyMonths(item, product), order.paid_at);
     const now = new Date();
     if (!expiresAt) throw new WarrantyError("This item has no recorded warranty coverage.", 409);
     if (now.getTime() >= Date.parse(expiresAt)) throw new WarrantyError("The warranty for this item has expired.", 409);

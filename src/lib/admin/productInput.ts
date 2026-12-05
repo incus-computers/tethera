@@ -18,6 +18,12 @@ export function checkSalePrice(retail: number, sale: number | null | undefined, 
   if (sale != null && sale > retail) throw new AdminInputError(field, `${field} cannot exceed the regular price.`);
 }
 
+export function checkPublishedPrice(active: boolean, retail: number, sale: number | null | undefined, item: "product" | "variation") {
+  if (active && (sale ?? retail) <= 0) {
+    throw new AdminInputError("price", `Set a selling price above Rp 0 before publishing this ${item}.`);
+  }
+}
+
 function quantity(value: unknown, field: string) {
   return wholeNumber(value, field, MAX_QUANTITY);
 }
@@ -142,13 +148,15 @@ export function readProductFields(value: unknown) {
 export function readProductCreation(input: unknown) {
   const { initial_stock, ...raw } = inputObject(input, "Product");
   const fields = readProductFields(raw);
-  const { name, brand, sku, retail_price } = fields;
+  const { name, brand, sku } = fields;
+  const retail_price = fields.retail_price ?? (fields.is_active === false ? 0 : undefined);
   if (!name || !brand || !sku || retail_price === undefined) {
     throw new AdminInputError("product", "Product name, brand, SKU, and retail price are required.");
   }
   checkSalePrice(retail_price, fields.sale_price);
+  checkPublishedPrice(fields.is_active !== false, retail_price, fields.sale_price, "product");
   return { fields: { ...fields, name, brand, sku, retail_price },
-    initialStock: initial_stock === undefined ? (fields.variations?.length ? 0 : 10) : quantity(initial_stock, "initial_stock") };
+    initialStock: initial_stock === undefined ? (fields.is_active === false || fields.variations?.length ? 0 : 10) : quantity(initial_stock, "initial_stock") };
 }
 
 export function productSlot(fields: Partial<Product>) {

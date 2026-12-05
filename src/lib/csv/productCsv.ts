@@ -33,7 +33,8 @@ export interface CsvImportPreviewItem {
   stockOnHand?: number | null;
   stockDelta?: number | null;
   expectedStock?: number;
-  status: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED";
+  warrantyMonths?: number;
   description?: string | null;
   specs: Record<string, string>;
   isExistingProduct: boolean;
@@ -220,6 +221,7 @@ export function generateSampleCsvTemplate(): string {
     "stock_delta",
     "status",
     "description",
+    "warranty_months",
     "spec_socket",
     "spec_cores",
     "spec_boost_clock",
@@ -244,6 +246,7 @@ export function generateSampleCsvTemplate(): string {
       "",
       "ACTIVE",
       "High-performance 8-core gaming processor with 3D V-Cache.",
+      24,
       "AM5",
       "8 Cores / 16 Threads",
       "5.2 GHz",
@@ -254,9 +257,9 @@ export function generateSampleCsvTemplate(): string {
     ],
     [
       "RAM-VEN-BLK-32",
-      "RAM-COR-VEN",
-      "Corsair Vengeance DDR5",
-      "Black 32GB",
+      "",
+      "Corsair Vengeance DDR5 Black 32GB",
+      "",
       "Corsair",
       "RAM",
       2199000,
@@ -266,6 +269,7 @@ export function generateSampleCsvTemplate(): string {
       "",
       "ACTIVE",
       "Low profile DDR5 desktop memory module.",
+      24,
       "",
       "",
       "",
@@ -276,9 +280,9 @@ export function generateSampleCsvTemplate(): string {
     ],
     [
       "RAM-VEN-WHT-32",
-      "RAM-COR-VEN",
-      "Corsair Vengeance DDR5",
-      "White 32GB",
+      "",
+      "Corsair Vengeance DDR5 White 32GB",
+      "",
       "Corsair",
       "RAM",
       2299000,
@@ -288,6 +292,7 @@ export function generateSampleCsvTemplate(): string {
       "",
       "ACTIVE",
       "Low profile DDR5 desktop memory module in pure white.",
+      24,
       "",
       "",
       "",
@@ -337,7 +342,7 @@ export function generateCatalogCsv(
     "description",
   ];
 
-  const allHeaders = [...baseHeaders, "stock_expected", ...specHeaders];
+  const allHeaders = [...baseHeaders, "stock_expected", "warranty_months", ...specHeaders];
   const dataLines: string[] = [];
   let hasEscapedText = false;
 
@@ -360,6 +365,7 @@ export function generateCatalogCsv(
       prod.is_active ? "ACTIVE" : "DRAFT",
       prod.description ?? "",
       stockOnHand,
+      prod.warranty_months ?? "",
     ];
 
     const specValues = sortedSpecKeys.map((k): CsvCell => {
@@ -486,8 +492,7 @@ export function validateBulkCsvRows(
     }
 
     // 4. Retail Price Validation
-    const readPrice = (raw: string, field: string, optional = false) => {
-      if (optional && !raw) return null;
+    const readPrice = (raw: string, field: string) => {
       try {
         return csvRupiah(raw, field);
       } catch (error) {
@@ -497,8 +502,13 @@ export function validateBulkCsvRows(
       }
     };
     const retailPrice = readPrice(retailPriceRaw, "retail_price");
-    const salePrice = readPrice((row.sale_price || "").trim(), "sale_price", true);
-    const costPrice = readPrice((row.cost_price || "").trim(), "cost_price", true);
+    const readOptionalPrice = (field: "sale_price" | "cost_price") => {
+      const raw = (row[field] || "").trim();
+      if (!raw) return undefined;
+      return raw.toUpperCase() === "CLEAR" ? null : readPrice(raw, field);
+    };
+    const salePrice = readOptionalPrice("sale_price");
+    const costPrice = readOptionalPrice("cost_price");
     if (retailPrice !== null) {
       try {
         checkSalePrice(retailPrice, salePrice);
@@ -590,8 +600,12 @@ export function validateBulkCsvRows(
     if (statusRaw && !["ACTIVE", "DRAFT", "ARCHIVED"].includes(statusRaw)) {
       errors.push({ rowNumber, sku, field: "status", message: `Row ${rowNumber}: Use ACTIVE, DRAFT, or ARCHIVED.` });
     }
-    const status: "ACTIVE" | "DRAFT" | "ARCHIVED" =
-      statusRaw === "DRAFT" || statusRaw === "ARCHIVED" ? statusRaw : "ACTIVE";
+    const status = statusRaw === "ACTIVE" || statusRaw === "DRAFT" || statusRaw === "ARCHIVED" ? statusRaw : undefined;
+    const warrantyRaw = (row.warranty_months || "").trim();
+    const warrantyMonths = warrantyRaw ? csvStockQuantity(warrantyRaw) : undefined;
+    if (warrantyMonths === null) {
+      errors.push({ rowNumber, sku, field: "warranty_months", message: `Row ${rowNumber}: Warranty months must be a non-negative whole number. Use 0 for no warranty.` });
+    }
 
     preview.push({
       rowNumber,
@@ -611,6 +625,7 @@ export function validateBulkCsvRows(
       stockDelta,
       expectedStock,
       status,
+      warrantyMonths: warrantyMonths ?? undefined,
       description: (row.description || "").trim() || null,
       specs,
       isExistingProduct: existingSkus.has(sku),

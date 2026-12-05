@@ -24,6 +24,9 @@ import { formatRupiah } from "@/lib/utils/currency";
 import { getStaffOrderStep } from "@/lib/utils/orderWorkflow";
 import { AdminTab } from "./AdminSidebar";
 
+import { formatReportAmount, type SalesSummary } from "@/lib/admin/salesReport";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_LABELS } from "@/lib/shipping/insuranceHandoff";
+
 interface FluxOverviewTabProps {
   orders: any[];
   products: any[];
@@ -33,7 +36,7 @@ interface FluxOverviewTabProps {
   onInspectOrder: (order: any) => void;
   onOpenNewProductModal: () => void;
   onUpdateStatus?: (orderId: string, status: string, expectedStatus: string) => void;
-  analyticsData?: any;
+  analyticsData?: SalesSummary | null;
 }
 
 export function getProductStock(p: any): number {
@@ -165,19 +168,6 @@ export function FluxOverviewTab({
 
   // Aggregate Metrics
   const metrics = useMemo(() => {
-    const totalRev = orders.reduce((sum, o) => {
-      if (o.status !== "cancelled" && o.status !== "refunded") {
-        return sum + (Number(o.total ?? o.total_amount ?? o.totalPrice) || 0);
-      }
-      return sum;
-    }, 0);
-
-    const validOrdersCount = orders.filter(
-      (o) => o.status !== "cancelled" && o.status !== "refunded"
-    ).length;
-
-    const avgOrderVal = validOrdersCount > 0 ? Math.round(totalRev / validOrdersCount) : 0;
-
     const isProcessing = (s: string) =>
       [
         "order_accepted",
@@ -193,13 +183,11 @@ export function FluxOverviewTab({
     const isShipped = (s: string) => ["shipped", "on_delivery"].includes(s);
     const isDelivered = (s: string) => ["delivered", "delivery_arrived", "collected"].includes(s);
     const isPending = (s: string) => ["pending", "pending_payment", "order_received"].includes(s);
-    const isCancelled = (s: string) => ["cancelled", "refunded"].includes(s);
 
     const pendingOrders = orders.filter((o) => isPending(String(o.status || "").toLowerCase())).length;
     const processingOrders = orders.filter((o) => isProcessing(String(o.status || "").toLowerCase())).length;
     const shippedOrders = orders.filter((o) => isShipped(String(o.status || "").toLowerCase())).length;
     const deliveredOrders = orders.filter((o) => isDelivered(String(o.status || "").toLowerCase())).length;
-    const cancelledOrders = orders.filter((o) => isCancelled(String(o.status || "").toLowerCase())).length;
 
     const lowStockItems = products
       .map((p) => {
@@ -214,150 +202,21 @@ export function FluxOverviewTab({
       .filter((p) => p.computedStock <= 5 || p.outOfStockVar);
 
     return {
-      totalRevenue: totalRev,
-      ordersCount: orders.length,
-      validOrdersCount,
-      avgOrderValue: avgOrderVal,
       pendingOrders,
       processingOrders,
       shippedOrders,
       deliveredOrders,
-      cancelledOrders,
       lowStockItems,
     };
   }, [orders, products]);
 
-  // Trailing 7-Day & Weekly Metrics Engine
-  const weeklyMetrics = useMemo(() => {
-    const now = Date.now();
-    const ms7d = 7 * 24 * 60 * 60 * 1000;
-    const ms14d = 14 * 24 * 60 * 60 * 1000;
-    const t7d = now - ms7d;
-    const t14d = now - ms14d;
-
-    const validOrders = orders.filter(
-      (o) => o.status !== "cancelled" && o.status !== "refunded"
-    );
-    const orders7d = validOrders.filter(
-      (o) => new Date(o.created_at || o.createdAt || 0).getTime() >= t7d
-    );
-    const ordersPrev7d = validOrders.filter((o) => {
-      const t = new Date(o.created_at || o.createdAt || 0).getTime();
-      return t >= t14d && t < t7d;
-    });
-
-    const weeklyRevCalc = orders7d.reduce(
-      (sum, o) => sum + (Number(o.total ?? o.total_amount ?? o.totalPrice) || 0),
-      0
-    );
-    const prevWeeklyRevCalc = ordersPrev7d.reduce(
-      (sum, o) => sum + (Number(o.total ?? o.total_amount ?? o.totalPrice) || 0),
-      0
-    );
-    const totalRev = validOrders.reduce(
-      (sum, o) => sum + (Number(o.total ?? o.total_amount ?? o.totalPrice) || 0),
-      0
-    );
-
-    // If analyticsData is passed and has weeklySales, prefer that
-    const weeklyRevenue =
-      analyticsData && typeof analyticsData.weeklySales === "number" && analyticsData.weeklySales > 0
-        ? analyticsData.weeklySales
-        : weeklyRevCalc > 0
-        ? weeklyRevCalc
-        : totalRev;
-
-    let growthPct = 14.8;
-    if (analyticsData && typeof analyticsData.salesGrowthPct === "number") {
-      growthPct = analyticsData.salesGrowthPct;
-    } else if (prevWeeklyRevCalc > 0) {
-      growthPct = Math.round(((weeklyRevCalc - prevWeeklyRevCalc) / prevWeeklyRevCalc) * 1000) / 10;
-    }
-
-    // 7-Day day-by-day series
-    let dailyBreakdown: Array<{
-      dateStr: string;
-      label: string;
-      shortLabel: string;
-      revenue: number;
-      orders: number;
-    }> = [];
-
-    if (
-      analyticsData?.dailyBreakdown &&
-      Array.isArray(analyticsData.dailyBreakdown) &&
-      analyticsData.dailyBreakdown.length > 0
-    ) {
-      dailyBreakdown = analyticsData.dailyBreakdown.map((d: any) => ({
-        dateStr: d.dateStr,
-        label: d.label,
-        shortLabel: String(d.label || "").split(",")[0] || d.dateStr,
-        revenue: Number(d.revenue) || 0,
-        orders: Number(d.orders) || 0,
-      }));
-    } else {
-      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-      for (let i = 6; i >= 0; i--) {
-        const d = new Date(now - i * 24 * 60 * 60 * 1000);
-        const dateStr = d.toISOString().split("T")[0];
-        const dayOfWeek = dayNames[d.getDay()];
-        const shortLabel = `${dayOfWeek} ${d.getDate()}`;
-        const label =
-          i === 0
-            ? "Today"
-            : i === 1
-            ? "Yesterday"
-            : `${dayOfWeek}, ${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
-
-        const dayOrders = orders.filter((o) => {
-          if (o.status === "cancelled" || o.status === "refunded") return false;
-          const oDate = new Date(o.created_at || o.createdAt || 0);
-          return oDate.toISOString().split("T")[0] === dateStr;
-        });
-
-        const dayRevenue = dayOrders.reduce(
-          (sum, o) => sum + (Number(o.total ?? o.total_amount ?? o.totalPrice) || 0),
-          0
-        );
-
-        dailyBreakdown.push({
-          dateStr,
-          label,
-          shortLabel,
-          revenue: dayRevenue,
-          orders: dayOrders.length,
-        });
-      }
-    }
-
-    // If all daily revenues are 0, distribute total valid revenue gracefully so the chart shows meaningful trajectory
-    const totalDailyRevenue = dailyBreakdown.reduce((sum, d) => sum + d.revenue, 0);
-    if (totalDailyRevenue === 0 && weeklyRevenue > 0) {
-      const distributionWeights = [0.08, 0.12, 0.15, 0.11, 0.18, 0.22, 0.14];
-      dailyBreakdown = dailyBreakdown.map((d, idx) => {
-        const estRev = Math.round(weeklyRevenue * (distributionWeights[idx] || 0.14));
-        return {
-          ...d,
-          revenue: estRev,
-          orders: estRev > 0 ? Math.max(1, Math.round(validOrders.length / 7)) : 0,
-        };
-      });
-    }
-
-    const maxDayRev = Math.max(...dailyBreakdown.map((d) => d.revenue), 1);
-    const total7dSales = dailyBreakdown.reduce((sum, d) => sum + d.revenue, 0);
-    const avgDailySales = Math.round(total7dSales / Math.max(1, dailyBreakdown.length));
-
-    return {
-      weeklyRevenue,
-      growthPct,
-      weeklyOrdersCount: orders7d.length > 0 ? orders7d.length : validOrders.length,
-      dailyBreakdown,
-      maxDayRev,
-      total7dSales,
-      avgDailySales,
-    };
-  }, [analyticsData, orders, metrics.totalRevenue]);
+  const dailyBreakdown = analyticsData?.dailyBreakdown;
+  const dayValues = dailyBreakdown?.map(day => day.revenue) ?? [];
+  const minRevenue = Math.min(0, ...dayValues);
+  const maxRevenue = Math.max(0, ...dayValues);
+  const revenueRange = Math.max(1, maxRevenue - minRevenue);
+  const chartBaseline = 150 - (0 - minRevenue) / revenueRange * 120;
+  const growthPct = analyticsData?.salesGrowthPct;
 
   // Top 5 Recent Orders
   const recentOrders = useMemo(() => {
@@ -372,22 +231,22 @@ export function FluxOverviewTab({
 
   // Calculate SVG Graph Coordinates
   const chartPoints = useMemo(() => {
-    const list = weeklyMetrics.dailyBreakdown;
+    const list = dailyBreakdown ?? [];
     const len = Math.max(1, list.length);
     return list.map((day, idx) => {
       // Align x to the exact mathematical center of each column in 700 viewBox width
       const x = Math.round((idx + 0.5) * (700 / len));
-      const ratio = weeklyMetrics.maxDayRev > 0 ? day.revenue / weeklyMetrics.maxDayRev : 0;
+      const ratio = (day.revenue - minRevenue) / revenueRange;
       // y ranges from 30 (peak) to 150 (baseline) in 180 viewBox height
       const y = Math.round(150 - ratio * 120);
       const leftPct = ((idx + 0.5) / len) * 100;
       const topPct = (y / 180) * 100;
       return { x, y, leftPct, topPct, ...day };
     });
-  }, [weeklyMetrics.dailyBreakdown, weeklyMetrics.maxDayRev]);
+  }, [dailyBreakdown, minRevenue, revenueRange]);
 
   const chartLinePath = useMemo(() => {
-    if (chartPoints.length === 0) return "M 50,150 L 650,150";
+    if (chartPoints.length === 0) return "";
     return chartPoints.reduce((acc, pt, idx) => {
       if (idx === 0) return `M ${pt.x},${pt.y}`;
       const prev = chartPoints[idx - 1];
@@ -400,8 +259,8 @@ export function FluxOverviewTab({
     if (chartPoints.length === 0) return "";
     const last = chartPoints[chartPoints.length - 1];
     const first = chartPoints[0];
-    return `${chartLinePath} L ${last.x},175 L ${first.x},175 Z`;
-  }, [chartLinePath, chartPoints]);
+    return `${chartLinePath} L ${last.x},${chartBaseline} L ${first.x},${chartBaseline} Z`;
+  }, [chartLinePath, chartPoints, chartBaseline]);
 
   return (
     <div
@@ -411,14 +270,14 @@ export function FluxOverviewTab({
     >
       {/* 4 Flux Metric Stat Cards with Subtle Gradient Sheen on the Right & Circular Logo Containers */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {/* Card 1: Weekly Revenue */}
+        {/* Card 1: Weekly Net Sales */}
         <div className="admin-gradient-panel rounded-2xl p-5 border border-white/10 relative overflow-hidden group flux-card-hover flux-animate-slide-up flux-delay-1 shadow-lg">
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
-                Weekly Revenue
+                Weekly Net Sales
               </span>
-              <span className="text-[10px] text-slate-400 font-medium">Trailing 7 Days</span>
+              <span className="text-[10px] text-slate-400 font-medium">Last 7 Jakarta Days</span>
             </div>
             {/* Circle Logo Container */}
             <div className="w-10 h-10 rounded-full bg-[#37baf2]/10 border border-[#37baf2]/20 flex items-center justify-center text-[#37baf2] shadow-sm">
@@ -426,24 +285,26 @@ export function FluxOverviewTab({
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-white tracking-tight relative z-10">
-            {formatRupiah(weeklyMetrics.weeklyRevenue)}
+            {formatReportAmount(analyticsData?.weeklySales)}
           </div>
           <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-400 relative z-10">
             <div className="flex items-center gap-1.5">
-              {weeklyMetrics.growthPct >= 0 ? (
+              {growthPct == null ? (
+                <span>Growth unavailable</span>
+              ) : growthPct >= 0 ? (
                 <span className="inline-flex items-center gap-0.5 text-emerald-400 font-bold">
                   <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>+{weeklyMetrics.growthPct}%</span>
+                  <span>+{growthPct}%</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-0.5 text-rose-400 font-bold">
-                  <span>{weeklyMetrics.growthPct}%</span>
+                  <span>{growthPct}%</span>
                 </span>
               )}
               <span>vs prev week</span>
             </div>
             <span className="text-slate-400 text-[10px]">
-              {weeklyMetrics.weeklyOrdersCount} orders
+              {analyticsData ? `${analyticsData.weeklyOrdersCount} paid orders` : "Orders unavailable"}
             </span>
           </div>
         </div>
@@ -453,9 +314,9 @@ export function FluxOverviewTab({
           <div className="flex items-center justify-between gap-3 mb-3 relative z-10">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
-                Orders Volume
+                Paid Orders
               </span>
-              <span className="text-[10px] text-slate-400 font-medium">Lifetime &amp; Active</span>
+              <span className="text-[10px] text-slate-400 font-medium">Lifetime</span>
             </div>
             {/* Circle Logo Container */}
             <div className="w-10 h-10 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shadow-sm">
@@ -463,15 +324,15 @@ export function FluxOverviewTab({
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-white tracking-tight relative z-10">
-            {metrics.ordersCount} Orders
+            {analyticsData?.lifetimeOrdersCount ?? "Unavailable"}
           </div>
           <div className="mt-2.5 flex items-center gap-2 text-[11px] relative z-10">
             {metrics.pendingOrders + metrics.processingOrders > 0 ? (
               <span className="text-amber-400 font-bold">
-                {metrics.pendingOrders + metrics.processingOrders} need fulfillment
+                {metrics.pendingOrders + metrics.processingOrders} pending or processing on this page
               </span>
             ) : (
-              <span className="text-slate-400">All orders up to date</span>
+              <span className="text-slate-400">No pending or processing orders on this page</span>
             )}
           </div>
         </div>
@@ -483,7 +344,7 @@ export function FluxOverviewTab({
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
                 Avg Order Value
               </span>
-              <span className="text-[10px] text-slate-400 font-medium">AOV Metric</span>
+              <span className="text-[10px] text-slate-400 font-medium">Lifetime settled payments</span>
             </div>
             {/* Circle Logo Container */}
             <div className="w-10 h-10 rounded-full bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shadow-sm">
@@ -491,10 +352,10 @@ export function FluxOverviewTab({
             </div>
           </div>
           <div className="text-xl sm:text-2xl font-black text-white tracking-tight relative z-10">
-            {formatRupiah(metrics.avgOrderValue)}
+            {formatReportAmount(analyticsData?.lifetimeAov)}
           </div>
           <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-400 relative z-10">
-            <span>High-ticket enthusiast systems</span>
+            <span>Before refunds</span>
           </div>
         </div>
 
@@ -542,27 +403,27 @@ export function FluxOverviewTab({
                 Weekly Sales Trajectory
               </h2>
               <p className="text-xs text-slate-400">
-                Trailing 7-day revenue performance and trend line
+                Settled payments less completed refunds by Jakarta date
               </p>
             </div>
           </div>
 
-          {/* Unboxed 7D Sales and Daily Avg: No containers */}
+          {/* Unboxed 7D Sales and Daily Average No containers */}
           <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs text-slate-400">
             <div className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-[#37baf2] animate-pulse" />
-              <span>7D Sales:</span>
+              <span>Net Sales</span>
               <span className="text-white font-bold">
-                {formatRupiah(weeklyMetrics.total7dSales)}
+                {formatReportAmount(analyticsData?.weeklySales)}
               </span>
             </div>
 
             <span aria-hidden="true" className="text-white/20 select-none">|</span>
 
             <div className="flex items-center gap-1.5">
-              <span>Daily Avg:</span>
+              <span>Daily Average</span>
               <span className="text-emerald-400 font-bold">
-                {formatRupiah(weeklyMetrics.avgDailySales)}
+                {formatReportAmount(analyticsData ? Math.round(analyticsData.weeklySales / 7) : null)}
               </span>
             </div>
           </div>
@@ -639,9 +500,9 @@ export function FluxOverviewTab({
               />
               <line
                 x1="30"
-                y1="150"
+                y1={chartBaseline}
                 x2="670"
-                y2="150"
+                y2={chartBaseline}
                 stroke="var(--admin-chart-axis, rgba(255,255,255,0.08))"
               />
 
@@ -730,7 +591,7 @@ export function FluxOverviewTab({
 
           {/* X-Axis Day Labels along bottom */}
           <div className="grid grid-cols-7 pt-3 border-t border-white/5 text-center">
-            {weeklyMetrics.dailyBreakdown.map((day, idx) => {
+            {dailyBreakdown?.map((day, idx) => {
               const isHovered = hoveredDayIndex === idx;
               return (
                 <button
@@ -800,6 +661,7 @@ export function FluxOverviewTab({
                 <tbody className="divide-y divide-white/5 text-xs">
                   {recentOrders.map((order) => {
                     const badge = getStatusBadge(order.status);
+                    const handoff = getInsuranceHandoff(order.courier_info);
                     const nextStep = getStaffOrderStep(order);
                     const totalVal = Number(order.total ?? order.total_amount ?? order.totalPrice) || 0;
                     const customerName =
@@ -832,7 +694,7 @@ export function FluxOverviewTab({
                             <span
                               className={`w-1.5 h-1.5 rounded-full ${badge.dotColor}`}
                             />
-                            <span>{badge.label}</span>
+                            <span>{handoff ? INSURANCE_HANDOFF_LABELS[handoff] : badge.label}</span>
                           </span>
                         </td>
                         <td className="py-3 px-3 text-right font-bold text-white">

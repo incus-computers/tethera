@@ -9,6 +9,7 @@ import { OrderSerialError } from "@/lib/orders/serials";
 import { db } from "@/lib/db";
 import { dispatchOrder,shippingOperations,applyShipment,reconcileShipment } from "@/lib/shipping/dispatch";
 import { ShippingError,shipmentEvidence } from "@/lib/shipping/gateway";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_MESSAGES } from "@/lib/shipping/insuranceHandoff";
 export const dynamic="force-dynamic";
 export const POST=withApiProtection(withAccess(async(req:NextRequest)=>{
  try{
@@ -33,9 +34,11 @@ export const POST=withApiProtection(withAccess(async(req:NextRequest)=>{
   const insuredValue = operation?.request?.courier_insurance;
   const insuranceReview = Boolean(operation && (!Number.isSafeInteger(insuredValue) || insuredValue <= 0 ||
     fulfillment?.package_snapshot?.insurance_status === "review"));
-  const message = insuranceReview
-   ? "Full-value insurance is unconfirmed. Hold the parcel and check the booking in Biteship before handing it over."
+  const handoff = getInsuranceHandoff(result.order?.courier_info);
+  const message = handoff
+   ? INSURANCE_HANDOFF_MESSAGES[handoff]
+   : insuranceReview ? "Full-value insurance is unconfirmed. Review the booking in Biteship."
    : needsReview ? "Shipment needs review in Biteship." : "Shipment booking recorded.";
-  return NextResponse.json({success:true,message,insuranceReview,order:result.order,operationId:operation?.id,waybillId:operation?.evidence?.waybill_id||null,trackingUrl:operation?.evidence?.tracking_url||null,pickupTime:null});
+  return NextResponse.json({success:true,message,insuranceReview:insuranceReview || Boolean(handoff),order:result.order,operationId:operation?.id,waybillId:operation?.evidence?.waybill_id||null,trackingUrl:operation?.evidence?.tracking_url||null,pickupTime:null});
  }catch(error){const expected=error instanceof ShippingError||error instanceof OrderSerialError;return databaseFailureResponse(error)||NextResponse.json({success:false,error:expected?error.message:"Dispatch could not complete. Retry the existing operation."},{status:expected?error.status:503});}
 }));

@@ -321,6 +321,19 @@ describe("durable gateway attempts and evidence",()=>{
   const id=await fixture(),o=(await call(payload(id))).order,first=await preparePayment(o.id),retry=await preparePayment(o.id);
   expect(first.may_create).toBe(true);expect(retry.may_create).toBe(false);expect(retry.attempt).toEqual(first.attempt);
  });
+ it("releases a verified expired payment and lets the same basket reserve stock on a new order", async () => {
+  const product = await fixture(1);
+  const firstRequest = payload(product);
+  const { order } = await call(firstRequest);
+  const { attempt } = await preparePayment(order.id);
+  expect((await applyPayment(attempt, paymentEvidence(attempt, "expire"))).state).toBe("cancelled");
+  expect(await reserved(product)).toBe(0);
+  expect((await call(firstRequest)).order.id).toBe(order.id);
+  const retry = await call(payload(product));
+  expect(retry.order.id).not.toBe(order.id);
+  expect(await reserved(product)).toBe(1);
+  expect((await preparePayment(retry.order.id)).attempt.provider_order_id).not.toBe(attempt.provider_order_id);
+ });
  it("commits settlement, event, sale movement and outbox once across notification replays",async()=>{
   const id=await fixture(),o=(await call(payload(id))).order,a=(await preparePayment(o.id)).attempt;
   expect((await applyPayment(a)).state).toBe("settled");expect((await applyPayment(a)).replayed).toBe(true);
@@ -362,9 +375,9 @@ describe("durable gateway attempts and evidence",()=>{
 });
 
 async function shippingFixture(){const id=await fixture(),p=payload(id);p.order.fulfillment_type="delivery";const o=(await call(p)).order;await transition(o.id,"settle","SHIP-PAYMENT");await pg.query("update public.orders set status='ready_for_dispatch' where id=$1",[o.id]);return o.id;}
-const shipRequest={courier_company:"jne",courier_type:"reg",destination_postal_code:10730,items:[{name:"Fixture",value:1000,quantity:1,weight:500,length:30,width:20,height:10}]};
+const shipRequest={courier_company:"jne",courier_type:"reg",destination_postal_code:10730,courier_insurance:1000,items:[{name:"Fixture",value:1000,quantity:1,weight:500,length:30,width:20,height:10}]};
 async function prepareShip(id:string,request:any=shipRequest,mode="demo"){return (await pg.query<{r:any}>("select public.prepare_shipping_dispatch($1,$2::jsonb,$3,'fixture-staff') r",[id,JSON.stringify(request),mode])).rows[0].r;}
-async function shipEvent(op:any,status="allocated",cost=20000,provider="provider-"+op.id){return (await pg.query<{r:any}>("select public.apply_shipping_evidence($1,$2::jsonb) r",[op.id,JSON.stringify({provider_id:provider,reference_id:op.reference_id,status,carrier_cost:cost})])).rows[0].r;}
+async function shipEvent(op:any,status="allocated",cost=20000,provider="provider-"+op.id){return (await pg.query<{r:any}>("select public.apply_shipping_evidence($1,$2::jsonb) r",[op.id,JSON.stringify({provider_id:provider,reference_id:op.reference_id,status,carrier_cost:cost,insured_value:1000})])).rows[0].r;}
 describe("atomic Biteship dispatch persistence",()=>{
  it("rejects unpaid and non-ready orders before booking or allocations",async()=>{
   const id=await fixture(),o=(await call(payload(id))).order;expect((await prepareShip(o.id)).success).toBe(false);
@@ -561,13 +574,28 @@ describe("measured insured split parcels in PostgreSQL",()=>{
   expect((await parcelEvent(first,"picking_up")).order.status).toBe("delivery_arrived");
   expect((await pg.query("select total,payment_reference from public.orders where id=$1",[f.order.id])).rows[0]).toEqual({total:"2000.00",payment_reference:"fixture-paid"});
  });
- it("keeps insurance in review until matching provider evidence, without regressing delivery",async()=>{
+ it("holds the order without announcing dispatch, records actual carrier movement and releases only after full confirmation",async()=>{
   const f=await parcelFixture(),op=(await prepareSqlParcel(f,2)).operation;
-  expect((await parcelEvent(op,"allocated",null)).operation.state).toBe("review");
-  expect((await parcelEvent(op,"delivered",1)).operation.state).toBe("review");
+  expect(await parcelEvent(op,"allocated",null)).toMatchObject({
+   operation:{state:"review"},order:{status:"finding_courier",courier_info:{insurance_handoff:"hold"}},
+  });
+  expect(await parcelEvent(op,"picked",1000)).toMatchObject({
+   operation:{state:"review",shipment_status:"picked"},
+   order:{status:"finding_courier",courier_info:{insurance_handoff:"pickup_review",status:"picked"}},
+  });
+  expect(await parcelEvent(op,"delivered",1)).toMatchObject({
+   operation:{state:"review",shipment_status:"delivered"},
+   order:{status:"finding_courier",courier_info:{insurance_handoff:"pickup_review",status:"delivered"}},
+  });
+  const parcel = (await pg.query<{status:string;package_snapshot:any}>("select status, package_snapshot from public.fulfillments where id=$1",[op.fulfillment_id])).rows[0];
+  expect(parcel).toMatchObject({status:"delivered",package_snapshot:{insurance_incident_at:expect.any(String)}});
+  expect((await pg.query("select id from public.background_jobs where payload->>'orderId' = $1 and payload->>'status' in ('on_delivery','partially_fulfilled','delivery_arrived')", [f.order.id])).rows).toEqual([]);
   const confirmed=await parcelEvent(op,"delivered",2000);expect(confirmed.operation.state).toBe("booked");expect(confirmed.order.status).toBe("delivery_arrived");
-  expect((await parcelEvent(op,"picking_up",null)).operation.state).toBe("booked");
-  expect((await pg.query<{p:any}>("select package_snapshot p from public.fulfillments where id=$1",[op.fulfillment_id])).rows[0].p.insurance_confirmed).toBe(2000);
+  expect(confirmed.order.courier_info.insurance_handoff).toBeUndefined();
+  expect((await parcelEvent(op,"delivered",1)).replayed).toBe(true);
+  expect((await parcelEvent(op,"picking_up",1)).order.status).toBe("delivery_arrived");
+  expect((await pg.query<{p:any}>("select package_snapshot p from public.fulfillments where id=$1",[op.fulfillment_id])).rows[0].p)
+   .toMatchObject({insurance_confirmed:2000,insurance_incident_at:parcel.package_snapshot.insurance_incident_at});
  });
  it("rejects missing packing, forged declared value, stale snapshots, unpaid and unreserved orders",async()=>{
   const f=await parcelFixture();

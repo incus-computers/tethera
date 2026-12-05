@@ -80,9 +80,12 @@ export async function recordReturnDecision(body: unknown, key: unknown, actor: S
     if ((current?.id ?? null) !== details.expected_decision_id) {
       throw new RefundError("The return decision has changed. Reload the case before recording a revision.");
     }
-    const tests = new Set((await readReturnBenchTests(rma.order_id)).filter(test => test.rma_id === rma.id).map(test => test.id));
+    const tests = new Map((await readReturnBenchTests(rma.order_id)).filter(test => test.rma_id === rma.id).map(test => [test.id, test]));
     if (details.bench_test_ids.some(test => !tests.has(test))) {
       throw new RefundError("Every supporting bench test must belong to this return case.");
+    }
+    if (rma.warranty_order_item_id && details.bench_test_ids.some(id => tests.get(id)?.order_item_id !== rma.warranty_order_item_id)) {
+      throw new RefundError("Select supporting bench tests for the item named in this warranty claim.");
     }
     const { expected_decision_id, ...decision } = details;
     const saved = await decisions.create({

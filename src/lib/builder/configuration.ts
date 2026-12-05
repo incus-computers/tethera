@@ -2,10 +2,10 @@ import { ComponentItem, getExpandedCatalogItems, MOCK_COMPONENTS, PrebuiltSystem
 import type { BuilderSlotKey } from "../store/useBuilderStore";
 import { prebuiltModelName } from "../data/prebuiltNames";
 import { formFactorRank } from "../data/hardwareSpecs";
+import { requiredBuildSlots } from "./buildRequirements";
 
 export type BuilderSlots = Record<BuilderSlotKey, ComponentItem | null>;
 export const BUILDER_SLOTS: BuilderSlotKey[] = ["cpu", "motherboard", "ram", "gpu", "cooler", "storage_primary", "storage_secondary", "storage_tertiary", "case", "psu", "os", "mouse", "keyboard", "headphones", "mousepad", "other_peripherals"];
-export const REQUIRED_SLOTS: BuilderSlotKey[] = ["cpu", "motherboard", "ram", "cooler", "storage_primary", "case", "psu"];
 export function emptySlots(): BuilderSlots {
   return Object.fromEntries(BUILDER_SLOTS.map(key => [key, null])) as BuilderSlots;
 }
@@ -36,7 +36,8 @@ export function resolveBuilderParts(parts: string, catalog = BUILDER_CATALOG) {
 export function prebuiltBuilderUrl(system: Pick<PrebuiltSystem, "id" | "name"> & { builderParts?: Record<string, string> }): string | null {
   if (!system.builderParts) return null;
   const parts = Object.entries(system.builderParts).map(([key, id]) => `${key}:${id}`).join(",");
-  if (REQUIRED_SLOTS.some(key => !system.builderParts?.[key])) return null;
+  // The builder checks the selected CPU's current packaging after loading the linked parts.
+  if (requiredBuildSlots(true).some(key => !system.builderParts?.[key])) return null;
   const params = new URLSearchParams({ parts, name: prebuiltModelName(system.name), source: system.id, service: SERVICE_TIERS[0].id });
   return `/builder?${params}`;
 }

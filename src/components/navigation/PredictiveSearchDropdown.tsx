@@ -1,4 +1,5 @@
 "use client";
+import { PREBUILT_SERVICE_TIER, PICKUP_CONFIRMATION } from "@/lib/storefront/pickup";
 
 import React, { useState, useEffect, useRef, useTransition } from "react";
 import Link from "next/link";
@@ -156,11 +157,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
         psu: { name: pb.psu } as any,
         os: { name: pb.os } as any,
       },
-      serviceTier: {
-        name: "Standard 24h Burn-In Verification",
-        price: 0,
-        leadTime: "Ready in 60 Mins",
-      },
+      serviceTier: PREBUILT_SERVICE_TIER,
       totalPrice: activePrice,
       originalPrice,
       wattage: 750,
@@ -453,7 +450,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
                             <span className="text-xs sm:text-sm font-black text-zinc-900 dark:text-zinc-100 block">
                               {formatRupiah(pb.price)}
                             </span>
-                            <span className="text-[10px] text-slate-400 dark:text-zinc-500 block">Ready in 60m</span>
+                            <span className="text-[10px] text-slate-500 dark:text-zinc-400 block">{PICKUP_CONFIRMATION}</span>
                           </div>
                         )}
                       </div>

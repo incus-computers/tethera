@@ -10,6 +10,37 @@ import { CheckoutInput, priceBasket, money, integer } from "./catalog";
 import { CheckoutError } from "./errors";
 import { scalarFields } from "@/lib/api/publicFields";
 
+type PricedBasket = Awaited<ReturnType<typeof priceBasket>>;
+
+export async function pricePromotion(basket: PricedBasket, code: string | null, customerId: string | null, deliveryFee: number) {
+  const weights = Array<number>(basket.lines.length + 1).fill(0);
+  if (!code) return { discount: 0, promotion: null, weights };
+
+  const result = await db.promotions.validatePromotion(code, { subtotal: basket.subtotal, shippingFee: deliveryFee, items: basket.eligibleItems });
+  const promotion = result.promotion;
+  if (!result.valid || !promotion) throw new CheckoutError(result.message || "Promotion is not valid.", 409);
+  if (promotion.max_uses_per_user != null) {
+    if (!customerId || customerId.startsWith("guest:")) throw new CheckoutError("Sign in to use this customer-limited promotion.", 409);
+    if (await promotionCustomerUsage(promotion, customerId) >= promotion.max_uses_per_user) {
+      throw new CheckoutError("Promotion usage limit reached for this customer.", 409);
+    }
+  }
+
+  const discount = integer(result.discountAmount, "promotion amount", 0, basket.subtotal + deliveryFee);
+  if (promotion.discount_type === "free_shipping") {
+    weights[weights.length - 1] = deliveryFee;
+  } else {
+    if (discount >= basket.subtotal) {
+      throw new CheckoutError("Your order must include a paid item. Add another item or use a different discount code.", 409);
+    }
+    basket.eligibleItems.forEach((item, i) => { weights[item.lineIndex] = result.eligibleLineAmounts?.[i] || 0; });
+  }
+  if (discount > weights.reduce((sum, weight) => sum + weight, 0)) {
+    throw new CheckoutError("Promotion exceeds its eligible amount.", 409);
+  }
+  return { discount, promotion, weights };
+}
+
 export async function priceCheckout(input: CheckoutInput) {
   const basket = await priceBasket(input);
   const store = await db.stores.getFlagshipStore();
@@ -27,24 +58,10 @@ export async function priceCheckout(input: CheckoutInput) {
     insuranceFee = money(rate.insuranceFee, "shipping insurance");
   }
   const deliveryFee = shippingFee - insuranceFee;
-  let discount = 0, promotion: any = null,eligibleLineAmounts:number[]=[];
-  if (input.promoCode) {
-    const result = await db.promotions.validatePromotion(input.promoCode, { subtotal: basket.subtotal, shippingFee: deliveryFee, items: basket.eligibleItems, customerEmail: input.customer.email, customerId: input.customer.customerId });
-    if (!result.valid) throw new CheckoutError(result.message || "Promotion is not valid.",409);
-    promotion = result.promotion;eligibleLineAmounts=result.eligibleLineAmounts||[];
-    if(promotion?.max_uses_per_user!=null && input.customer.customerId.startsWith("guest:"))throw new CheckoutError("Sign in to use this customer-limited promotion.",409);
-    if (promotion?.max_uses_per_user != null && await promotionCustomerUsage(promotion,input.customer.customerId) >= promotion.max_uses_per_user) throw new CheckoutError("Promotion usage limit reached for this customer.",409);
-    discount = integer(result.discountAmount, "promotion amount",0,basket.subtotal+deliveryFee);
-  }
+  const { discount, promotion, weights } = await pricePromotion(basket, input.promoCode, input.customer.customerId, deliveryFee);
   const gross = integer(basket.subtotal + basket.assemblyFee + shippingFee, "order total");
   const total = integer(gross - discount, "discounted total", 1);
   // Allocate integer-rupiah discounts across merchandise/service/shipping, preserving the exact total.
-  const amounts = basket.lines.map(l=>l.unit_price!*l.quantity!).concat(shippingFee);
-  const weights=amounts.map(()=>0);
-  if(promotion?.discount_type==="free_shipping")weights[weights.length-1]=deliveryFee;
-  else if(promotion)basket.eligibleItems.forEach((item,i)=>{weights[item.lineIndex]=eligibleLineAmounts[i]||0;});
-  const basis = weights.reduce((a,b)=>a+b,0);
-  if (discount>basis) throw new CheckoutError("Promotion exceeds its eligible amount.",409);
   const financial=buildFinancialSnapshot({lines:basket.lines.map((line:any)=>({name:line.product_title_snapshot,sku:line.sku_snapshot,kind:line.product_id?"merchandise":"assembly",unitPrice:line.unit_price,quantity:line.quantity})),shippingFee,...(rate ? {insuranceFee} : {}),discount,discountWeights:weights,taxPolicy:commercialTaxPolicy()});
   basket.lines.forEach((line:any,i)=>{const f=financial.lines[i];line.discount_snapshot=f.discount;line.gross_total_snapshot=f.gross;line.tax_rate_snapshot=financial.taxPolicy.rateBps/10000;line.tax_amount_snapshot=f.tax;line.checkout_metadata={...line.checkout_metadata,financial_line_index:i};});
   return {...basket,rate,shippingFee,deliveryFee,insuranceFee,promotion,discount,total,dpp:financial.netAmount,taxAmount:financial.taxAmount,shippingTax:financial.shipping.tax,financial};

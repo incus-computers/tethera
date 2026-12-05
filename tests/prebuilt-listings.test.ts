@@ -9,6 +9,7 @@ import {
 } from "@/lib/builder/configuration";
 import { readBuilderCatalog } from "@/lib/builder/catalog";
 import { PREBUILT_SYSTEMS } from "@/lib/data/mockHardware";
+import { BOXED_WITH_COOLER } from "@/lib/data/hardwareSpecs";
 import { fixtureCookie, staffRequest } from "./support/session";
 
 function request(method: string, body: unknown) {
@@ -79,6 +80,7 @@ describe("prebuilt PC listings", () => {
       {},
       { ...input.specs.builderParts, cpu: "mb-1" },
       { ...input.specs.builderParts, motherboard: "mb-3" },
+      { ...input.specs.builderParts, cooler: undefined },
     ]) {
       const response = await POST(
         request("POST", {
@@ -89,5 +91,30 @@ describe("prebuilt PC listings", () => {
       );
       expect(response.status).toBe(400);
     }
+  });
+
+  it("publishes a customizable prebuilt using its boxed CPU's cooler", async () => {
+    const input = listing();
+    const cpu = (await db.products.findById(input.specs.builderParts.cpu))!;
+    const boxedCpuId = randomUUID();
+    await db.products.create({
+      ...cpu, id: boxedCpuId, slug: boxedCpuId, sku: boxedCpuId,
+      specs: { ...cpu.specs, cpuPackaging: BOXED_WITH_COOLER },
+    });
+    const parts: Record<string, string> = { ...input.specs.builderParts, cpu: boxedCpuId };
+    delete parts.cooler;
+    const response = await POST(request("POST", {
+      ...input, specs: { ...input.specs, builderParts: parts },
+    }));
+    expect(response.status).toBe(200);
+    const { product } = await response.json();
+    const publicProduct = publicCatalogProduct(product);
+    expect(publicProduct.cooling).toBe("Included with the boxed CPU");
+    const url = prebuiltBuilderUrl(publicProduct);
+    expect(url).toContain("/builder?");
+    const { slots, rejected } = resolveBuilderParts(new URL(url!, "http://localhost").searchParams.get("parts")!, await readBuilderCatalog());
+    expect(rejected).toEqual([]);
+    expect(slots.cpu?.specs.cpuPackaging).toBe(BOXED_WITH_COOLER);
+    expect(slots.cooler).toBeNull();
   });
 });

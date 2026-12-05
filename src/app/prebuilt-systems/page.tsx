@@ -115,7 +115,7 @@ export default function PrebuiltSystemsChoicePage() {
           {/* Bottom Action Footer */}
           <div className="relative z-10 pt-4 border-t border-slate-200 dark:border-white/10 flex items-center justify-between">
             <div className="text-xs text-slate-600 dark:text-zinc-400">
-              <span className="text-slate-950 dark:text-white font-bold">Ready to ship</span> or same-day Click &amp; Collect
+              <span className="text-slate-950 dark:text-white font-bold">Insured delivery</span> or Click &amp; Collect
             </div>
 
             <span className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#37baf2] text-[#0A0B0E] text-xs sm:text-sm font-bold inline-flex items-center gap-2 group-hover:bg-[#52c6f5] transition-all shadow-md">

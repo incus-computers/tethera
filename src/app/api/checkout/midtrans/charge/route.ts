@@ -34,7 +34,11 @@ async function handlePOST(req: NextRequest) {
       );
     }
 
-    if(!isDemoMode()){await limitAuth("gateway-create",order.id,10);return NextResponse.json(await initiateHostedPayment(order.id),{headers:{"Cache-Control":"no-store"}});}
+    if (!isDemoMode()) {
+      await limitAuth("gateway-create", order.id, 10);
+      const result = await initiateHostedPayment(order.id);
+      return NextResponse.json(result, { status: result.success ? 200 : 409 });
+    }
 
     const channel = paymentChannel || "qris";
     const method = MIDTRANS_PAYMENT_METHODS.find((m) => m.id === channel);
@@ -51,7 +55,10 @@ async function handlePOST(req: NextRequest) {
     // 2. Process stock reservation & transition order state
     const rpcResult = await db.orders.processPaymentSuccess(order.id, paymentReference);
 
-    if(!rpcResult.success)return NextResponse.json({success:false,error:rpcResult.error},{status:409});
+    if (!rpcResult.success) {
+      const state = rpcResult.status === "cancelled" && !rpcResult.order?.paid_at ? "cancelled" : undefined;
+      return NextResponse.json({ success:false, state, error:rpcResult.error }, { status:409 });
+    }
 
     // 3. Update order with payment method details
     const updatedOrder = rpcResult.changed ? await db.orders.update(order.id, {

@@ -4,6 +4,7 @@ import { RevertOrderButton } from "@/components/admin/RevertOrderButton";
 
 import { OrderDispatchDialog } from "@/components/admin/OrderDispatchDialog";
 import { OrderShipmentHistory } from "@/components/admin/OrderShipmentHistory";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_LABELS, INSURANCE_HANDOFF_MESSAGES } from "@/lib/shipping/insuranceHandoff";
 import { OrderSerialsPanel } from "@/components/admin/OrderSerialsPanel";
 import { OrderReturnsPanel } from "@/components/admin/OrderReturnsPanel";
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
@@ -46,6 +47,7 @@ import {
   canCancelAwaitingPayment,
   canDispatchOrder,
   getStaffOrderStep,
+  pickupReadyConfirmation,
 } from "@/lib/utils/orderWorkflow";
 import { getStatusBadge } from "@/components/admin/FluxOverviewTab";
 
@@ -153,7 +155,8 @@ export default function ExclusiveOrderPage() {
 
   // Handle stage transition
   const handleUpdateStatus = async (nextStatus: string, code?: string) => {
-    if (!orderId || !order) return;
+    if (!orderId || !order || isUpdatingStatus) return;
+    if (nextStatus === "ready_for_pickup" && !window.confirm(pickupReadyConfirmation)) return;
     setPickupError("");
     setIsUpdatingStatus(true);
     try {
@@ -272,10 +275,11 @@ export default function ExclusiveOrderPage() {
 
   // Derived properties
   const statusBadge = order ? getStatusBadge(order.status) : null;
+  const handoff = getInsuranceHandoff(order?.courier_info);
   const currentStageIndex = order ? getWorkflowStageIndex(order.status, order.fulfillment_type) : 0;
   const canWriteOrders = user?.role === "SUPER_ADMIN" || user?.role === "FULFILLMENT_OPERATOR";
   const nextStep = order && canWriteOrders ? getStaffOrderStep(order) : null;
-  const canDispatch = canWriteOrders && order?.paid_at && order.fulfillment_type === "delivery" && canDispatchOrder(order.status);
+  const canDispatch = canWriteOrders && order?.paid_at && order.fulfillment_type === "delivery" && !handoff && canDispatchOrder(order.status);
   const totalVal = order
     ? Number(order.total ?? order.total_amount ?? order.totalPrice) || 0
     : 0;
@@ -519,10 +523,11 @@ export default function ExclusiveOrderPage() {
                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${statusBadge.classes}`}
                   >
                     <span className={`w-2 h-2 rounded-full ${statusBadge.dotColor}`} />
-                    <span>{statusBadge.label}</span>
+                    <span>{handoff ? INSURANCE_HANDOFF_LABELS[handoff] : statusBadge.label}</span>
                   </span>
                 )}
               </div>
+              {handoff && <p role="alert" className="admin-delivery-instructions mt-2 rounded-lg border border-amber-500/20 bg-amber-500/10 p-2 text-sm text-amber-300">{INSURANCE_HANDOFF_MESSAGES[handoff]}</p>}
               <p className="text-xs text-slate-400">
                 Created on{" "}
                 {new Date(order.created_at || order.createdAt || Date.now()).toLocaleDateString(
@@ -839,7 +844,9 @@ export default function ExclusiveOrderPage() {
 
             {order.fulfillment_type === "delivery" && (
               <OrderShipmentHistory key={`${order.id}-${shipmentVersion}`} orderId={order.id} orderStatus={order.status} canDispatch={canWriteOrders}
-                onChanged={status => setOrder((current: any) => ({ ...current, status }))} />
+                onChanged={(status, insurance_handoff) => setOrder((current: any) => ({
+                  ...current, status, courier_info: { ...current.courier_info, insurance_handoff },
+                }))} />
             )}
 
             {nextStep?.nextStatus === "collected" && (

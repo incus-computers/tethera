@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { ComponentItem } from "../data/mockHardware";
 import type { BuilderSlotKey } from "./useBuilderStore";
+import type { FinancialLine } from "../checkout/financials";
 
 export interface CartCustomPC {
   catalogProductId?: string;
@@ -31,6 +32,18 @@ export interface CartStandardItem {
   originalPrice?: number;
 }
 
+export type CartPromotionLine = Pick<FinancialLine, "beforeDiscount" | "discount" | "gross">;
+
+export interface CartPromotion {
+  code: string;
+  amount: number;
+  subtotal: number;
+  assemblyFee: number;
+  discountType?: string;
+  description?: string;
+  lines: CartPromotionLine[];
+}
+
 export function cartAssemblyFee(builds: CartCustomPC[]): number {
   return builds.reduce((total, build) => total + (build.isPrebuilt ? 0 : build.serviceTier.price), 0);
 }
@@ -42,6 +55,8 @@ export interface CartState {
   customPCs: CartCustomPC[];
   fulfillmentMethod: "click_and_collect" | "delivery";
   isCartOpen: boolean;
+  cartPromotion: CartPromotion | null;
+  setCartPromotion: (promotion: CartPromotion | null) => void;
 
   // Primary Helper Functions requested by user
   addItem: (item: ComponentItem, quantity?: number) => void;
@@ -69,6 +84,8 @@ export const useCartStore = create<CartState>()(
       customPCs: [],
       fulfillmentMethod: "click_and_collect",
       isCartOpen: false,
+      cartPromotion: null,
+      setCartPromotion: (cartPromotion) => set({ cartPromotion }),
 
       // Initialize / rehydrate cart from localStorage on client
       initCart: () => {
@@ -138,7 +155,7 @@ export const useCartStore = create<CartState>()(
               originalPrice: finalOriginalPrice,
               quantity: existing.quantity + qty,
             };
-            return { items: nextItems, isCartOpen: true };
+            return { items: nextItems, isCartOpen: true, cartPromotion: null };
           }
 
           return {
@@ -152,6 +169,7 @@ export const useCartStore = create<CartState>()(
               },
             ],
             isCartOpen: true,
+            cartPromotion: null,
           };
         });
       },
@@ -161,6 +179,7 @@ export const useCartStore = create<CartState>()(
         set((state) => ({
           items: state.items.filter((i) => i.id !== id && i.item.id !== id),
           customPCs: state.customPCs.filter((p) => p.id !== id),
+          cartPromotion: null,
         }));
       },
 
@@ -168,6 +187,7 @@ export const useCartStore = create<CartState>()(
       updateQuantity: (id: string, quantity: number) => {
         const safeQty = Math.max(1, Math.floor(quantity));
         set((state) => ({
+          cartPromotion: null,
           items: state.items.map((i) => {
             if (i.id === id || i.item.id === id) {
               const maxStock =
@@ -192,6 +212,7 @@ export const useCartStore = create<CartState>()(
         set((state) => ({
           customPCs: [...state.customPCs, customPC],
           isCartOpen: true,
+          cartPromotion: null,
         }));
       },
 
@@ -204,7 +225,7 @@ export const useCartStore = create<CartState>()(
       closeCart: () => set({ isCartOpen: false }),
 
       clearCart: () => {
-        set({ items: [], customPCs: [] });
+        set({ items: [], customPCs: [], cartPromotion: null });
         if (typeof window !== "undefined") {
           try {
             localStorage.removeItem(CART_STORAGE_KEY);

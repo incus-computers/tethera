@@ -133,6 +133,12 @@ export function isOrderDispatched(status: string): boolean {
 
 type StaffOrderState = { status: string; paid_at?: string | null; fulfillment_type: string };
 
+export const pickupReadyConfirmation = "Mark this order Ready for Pickup? This will queue a pickup notification for the customer.";
+
+export function isReadyForPickup(order: StaffOrderState) {
+  return order.status === "ready_for_pickup" && order.fulfillment_type === "click_and_collect" && Boolean(order.paid_at);
+}
+
 export function canCancelAwaitingPayment(order: StaffOrderState): boolean {
   return !order.paid_at && ["pending_payment", "order_received"].includes(order.status);
 }

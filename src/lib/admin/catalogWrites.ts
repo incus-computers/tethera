@@ -2,6 +2,8 @@ import "server-only";
 import type { NextRequest } from "next/server";
 import type { AdminUser } from "@/lib/auth/adminAuth";
 import { auditIdentity, staffAuditActor, staffRpcCall } from "@/lib/admin/audit";
+import { AdminInputError } from "@/lib/admin/input";
+import { checkPublishedPrice } from "@/lib/admin/productInput";
 import { DatabaseError, db, getServerSupabase, type Product, type ProductVariantRow, type ProductVariation, type Promotion } from "@/lib/db";
 import { normalizeProduct } from "@/lib/db/repositories/products.repository";
 import { FLAGSHIP_STORE_ID } from "@/lib/db/repositories/stores.repository";
@@ -47,6 +49,9 @@ async function saveDemoVariants(productId: string, variations: ProductVariation[
     };
     if (!values.is_active && variant && (variant.stock_quantity > 0 || variant.reserved_quantity > 0)) throw new StockAdjustmentError(variantStockConflict, 409);
     const changed = (Object.keys(values) as (keyof typeof values)[]).filter(key => JSON.stringify(variant?.[key]) !== JSON.stringify(values[key]));
+    if (!variant || changed.some(key => key === "price" || key === "sale_price" || key === "is_active")) {
+      checkPublishedPrice(values.is_active, values.price, values.sale_price, "variation");
+    }
     if (!changed.length) continue;
     if (variant) await repository.update(variant.id, { ...values, updated_at: new Date().toISOString() });
     else {
@@ -95,6 +100,7 @@ export async function writeCatalog<K extends keyof Rows>(
       p_patch: { ...patch, ...(variantPriceIds && { variantPriceIds }), ...(removedVariantIds.length && { removedVariantIds }) }, p_stock: stock,
     }, actor));
     if (error?.code === "PT409" && [parentStockConflict, variantStockConflict].includes(error.message)) throw new StockAdjustmentError(error.message, 409);
+    if (error?.code === "PT422") throw new AdminInputError("price", error.message);
     if (error) throw new DatabaseError("writeCatalog", entity, error.code);
     if (!data) return null;
     return (entity === "product" ? normalizeProduct(data) : data) as Rows[K];
@@ -109,6 +115,13 @@ export async function writeCatalog<K extends keyof Rows>(
     const categoryId = entity === "product" ? (patch as Partial<Product>).category_id : null;
     if (categoryId && !await db.categories.findById(categoryId)) throw new DatabaseError("writeCatalog", "products", "23503");
     const fields = productFields as Partial<Rows[K]>;
+    if (entity === "product" && operation !== "delete") {
+      const previous = before as Product | null;
+      const next = { ...previous, ...fields } as Product;
+      if (!previous || next.retail_price !== previous.retail_price || next.sale_price !== previous.sale_price || next.is_active !== previous.is_active) {
+        checkPublishedPrice(next.is_active !== false, next.retail_price, next.sale_price, "product");
+      }
+    }
     let after: Rows[keyof Rows] | null = null;
     if (operation === "delete") {
       if (!await repository.delete(id)) return null;

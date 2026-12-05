@@ -1,4 +1,5 @@
 "use client";
+import { pickupStatusMessage } from "@/lib/storefront/pickup";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 
 import React, { useState, useEffect, Suspense } from "react";
@@ -403,6 +404,7 @@ function OrderTrackerContent() {
                   <Store className="w-4 h-4" />
                   <span>In-Store Click & Collect Pickup Bay</span>
                 </div>
+                <p className="text-sm text-slate-700 dark:text-slate-300">{pickupStatusMessage(orderData.status)}</p>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
                   <div>

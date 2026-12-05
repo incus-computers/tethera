@@ -42,6 +42,31 @@ describe("admin catalog and promotion validation", () => {
     }
   });
 
+  it("saves unpriced drafts and rejects zero prices on published products and variations", async () => {
+    const fields = productFields();
+    const rejected = await createProduct(request("products", "POST", { ...fields, sale_price: 0 }));
+    expect(rejected.status).toBe(400);
+    expect(await db.products.findOne({ sku: fields.sku })).toBeNull();
+
+    const saved = await createProduct(request("products", "POST", {
+      ...fields, retail_price: undefined, sale_price: null, is_active: false,
+    }));
+    expect(saved.status).toBe(200);
+    const { product } = await saved.json();
+    expect(product).toMatchObject({ retail_price: 0, is_active: false });
+    const put = (patch: Record<string, unknown>) => updateProduct(request("products", "PUT", { id: product.id, ...patch }));
+    expect((await put({ is_active: true })).status).toBe(400);
+    expect((await put({ is_active: true, retail_price: 1000 })).status).toBe(200);
+    expect((await put({ sale_price: 0 })).status).toBe(400);
+
+    const variant = { id: randomUUID(), sku: fields.sku + "-V", name: "Black", price: 0, attributes: { Colour: "Black" } };
+    expect((await put({ name: "Must roll back", variations: [variant] })).status).toBe(400);
+    expect((await db.products.findById(product.id))?.name).toBe(fields.name);
+    expect((await put({ variations: [{ ...variant, isActive: false }] })).status).toBe(200);
+    expect((await put({ variations: [{ ...variant, isActive: true }] })).status).toBe(400);
+    expect((await put({ variations: [{ ...variant, isActive: true, price: 1000 }] })).status).toBe(200);
+  });
+
   it("checks a product price patch against the saved sale and keeps inventory separate", async () => {
     const { product } = await (await createProduct(request("products", "POST", productFields()))).json();
     const put = (fields: Record<string, unknown>) => updateProduct(request("products", "PUT", { id: product.id, ...fields }));

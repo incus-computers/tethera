@@ -98,8 +98,12 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
     });
 
     it("allows FULFILLMENT_OPERATOR to dispatch courier logistics", async () => {
-      // First ensure ord-1001 is set to ready_for_dispatch
-      await db.orders.update("ord-1001", { status: "ready_for_dispatch",paid_at:new Date().toISOString() });
+      await db.orders.update("ord-1001", {
+        status: "ready_for_dispatch",
+        paid_at: new Date().toISOString(),
+        fulfillment_type: "delivery",
+        courier_info: { provider: "biteship", courier_company: "jne", service_code: "jne-reg", service_name: "JNE Regular", status: "pending" },
+      });
 
       const req = staffRequest("http://localhost:3000/api/admin/courier/dispatch", {
         method: "POST",
@@ -107,7 +111,7 @@ describe("Phase 3 Milestone 2: Staff RBAC & Immutable Audit Logs (ADMIN-06)", ()
         body: JSON.stringify({
           orderId: "ord-1001",
           courierProvider: "jne",
-          serviceCode: "reg",
+          serviceCode: "jne-reg",
           serviceName: "JNE Regular Express",
         }),
       });

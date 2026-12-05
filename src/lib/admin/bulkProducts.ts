@@ -53,6 +53,7 @@ export async function bulkProducts(
         "A selected product is used by existing records. Deactivate it from listings instead.",
         409,
       );
+    if (error?.code === "PT422") throw new AdminInputError("price", error.message);
     if (error) throw new DatabaseError("bulkProducts", "products", error.code);
     return data as { count: number };
   }

@@ -8,6 +8,7 @@ import {
   CATEGORY_SLUG_MAP,
 } from "../../lib/data/mockHardware";
 import { useComponentCatalog } from "@/lib/data/useComponentCatalog";
+import { CatalogLoadNotice } from "@/components/products/CatalogLoadNotice";
 import { useCartStore } from "../../lib/store/useCartStore";
 import { formatRupiah } from "../../lib/utils/currency";
 import {
@@ -111,7 +112,7 @@ export default function ComponentsCatalogPage() {
 
   const { addStandardItem, openCart } = useCartStore();
 
-  const { items: allComponents, loading, error: catalogError } = useComponentCatalog();
+  const { items: allComponents, loading, loadingMore, error: catalogError, retry } = useComponentCatalog();
 
   const brands = useMemo(
     () => ["All", ...Array.from(new Set(allComponents.map((item) => item.brand))).sort()],
@@ -360,7 +361,7 @@ export default function ComponentsCatalogPage() {
             PC Components &amp; Hardware Catalog
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mt-1 max-w-xl">
-            Factory-sealed enthusiast components with real-time stock at our Flagship Store. Eligible for 60-minute Click &amp; Collect.
+            Factory-sealed enthusiast components with Click &amp; Collect at Incus Store.
           </p>
         </div>
 
@@ -595,12 +596,15 @@ export default function ComponentsCatalogPage() {
           </div>
           <div className="space-y-1">
             <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {loading ? "Loading components…" : catalogError ? "Components are temporarily unavailable" : "No components found"}
+              {loading || loadingMore ? "Loading components…" : catalogError ? "Catalogue results incomplete" : "No components found"}
             </h3>
+            {!loading && !loadingMore && !catalogError && (
             <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
               No products match your current search and filter criteria. Try adjusting your query or resetting filters.
             </p>
+            )}
           </div>
+          {!loading && !loadingMore && !catalogError && (
           <button
             type="button"
             onClick={resetAllFilters}
@@ -609,6 +613,7 @@ export default function ComponentsCatalogPage() {
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset All Filters</span>
           </button>
+          )}
         </div>
       ) : (
         <div className="space-y-6" id="catalog-results">
@@ -718,13 +723,14 @@ export default function ComponentsCatalogPage() {
             </div>
           )}
 
-          {visibleCount >= totalFiltered && totalFiltered > 0 && (
+          {!loadingMore && !catalogError && visibleCount >= totalFiltered && totalFiltered > 0 && (
             <div className="py-6 text-center text-xs font-medium text-slate-400 dark:text-zinc-500">
               Showing all {totalFiltered} components
             </div>
           )}
         </div>
       )}
+      <CatalogLoadNotice loadingMore={loadingMore && totalFiltered > 0} error={catalogError} retry={retry} />
     </div>
   );
 }

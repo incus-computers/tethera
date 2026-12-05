@@ -49,7 +49,7 @@ describe("Storefront Prebuilt Rigs Section Integration & Density Engine", () => 
     const html = renderToStaticMarkup(React.createElement(HomePage));
     expect(html).not.toContain("Turnkey Gaming Workstations");
     expect(html).toContain("Ready to Go PCs");
-    expect(html).toContain("Assembled, stress-tested, and ready for same-day Click &amp; Collect pickup.");
+    expect(html).toContain("Assembled and stress-tested, with Click &amp; Collect available after confirmation.");
 
     // Header action link must point to /prebuilts
     expect(html).toMatch(/href="\/prebuilts"[\s\S]*?>[\s\S]*?View More/);

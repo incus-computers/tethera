@@ -1,6 +1,7 @@
 "use client";
 
 import { usePrebuiltCatalog } from "@/lib/data/usePrebuiltCatalog";
+import { CatalogLoadNotice } from "@/components/products/CatalogLoadNotice";
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -26,7 +27,7 @@ type SortOption = "featured" | "price-asc" | "price-desc" | "name-asc";
 type ViewMode = "grid-4" | "grid-3" | "grid-2" | "list";
 
 export default function WorkstationsPage() {
-  const { items: prebuilts, loading, error } = usePrebuiltCatalog();
+  const { items: prebuilts, loading, loadingMore, error, retry } = usePrebuiltCatalog();
   const INITIAL_BATCH = 12;
   const BATCH_INCREMENT = 6;
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH);
@@ -550,7 +551,7 @@ export default function WorkstationsPage() {
                 <div className="absolute left-0 top-full mt-2 w-48 bg-white dark:bg-[#12141A] border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-2 z-30 space-y-1">
                   {[
                     { id: "all", label: "All Stock Statuses" },
-                    { id: "in-stock", label: "Ready for Pickup Today" },
+                    { id: "in-stock", label: "In Stock" },
                   ].map((item) => (
                     <button
                       key={item.id}
@@ -901,8 +902,9 @@ export default function WorkstationsPage() {
         ) : (
           <div className="py-16 text-center space-y-4 bg-white dark:bg-[#12141A] border border-slate-200 dark:border-white/10 rounded-2xl">
             <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
-              {loading ? "Loading workstation PCs..." : error ? "Could not load workstation PCs. Please refresh to try again." : "No workstation systems found matching your criteria."}
+              {loading || loadingMore ? "Loading workstation PCs..." : error ? "Catalogue results incomplete" : "No workstation systems found matching your criteria."}
             </p>
+            {!loading && !loadingMore && !error && (
             <button
               type="button"
               onClick={resetAllFilters}
@@ -911,6 +913,7 @@ export default function WorkstationsPage() {
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Clear all filters</span>
             </button>
+            )}
           </div>
         )}
 
@@ -924,11 +927,12 @@ export default function WorkstationsPage() {
           </div>
         )}
 
-        {visibleCount >= totalWorkstations && totalWorkstations > 0 && (
+        {!loadingMore && !error && visibleCount >= totalWorkstations && totalWorkstations > 0 && (
           <div className="py-6 text-center text-xs font-medium text-slate-400 dark:text-zinc-500">
             Showing all {totalWorkstations} workstations
           </div>
         )}
+        <CatalogLoadNotice loadingMore={loadingMore && totalWorkstations > 0} error={error} retry={retry} />
       </div>
     </div>
   );

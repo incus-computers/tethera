@@ -69,6 +69,13 @@ const mockOrderCourierFailed = {
 };
 
 describe("FluxOrdersTab - Workflow-Driven Dispatch and Simplified Inline View", () => {
+  it("shows the export control only when the admin can export", () => {
+    const render = (canExport: boolean) => renderToStaticMarkup(<FluxOrdersTab orders={[mockOrderAccepted]}
+      canExport={canExport} onInspectOrder={vi.fn()} onOpenDispatchModal={vi.fn()} onUpdateStatus={vi.fn()} onOpenRejectModal={vi.fn()} />);
+    expect(render(true)).toContain("Export orders");
+    expect(render(false)).not.toContain("Export orders");
+  });
+
   it("shows the saved checkout service, collection, or a missing courier record", () => {
     const orders = [
       { ...mockOrderReadyForDispatch, courier_provider: "jnt", courier_info: { provider: "biteship", courier_company: "jne", service_code: "jne-yes", service_name: "JNE YES (Next Day)" } },

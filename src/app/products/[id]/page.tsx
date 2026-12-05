@@ -1,4 +1,5 @@
 "use client";
+import { PREBUILT_SERVICE_TIER } from "@/lib/storefront/pickup";
 import { useTranslation } from "@/components/storefront/StorefrontProvider";
 
 import React, { useState, useEffect, useMemo, useRef, Suspense } from "react";
@@ -346,11 +347,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
             psu: { name: pb.psu } as any,
             os: { name: pb.os } as any,
           },
-          serviceTier: {
-            name: "Standard 24h Burn-In Verification",
-            price: 0,
-            leadTime: "Ready in 60 Mins",
-          },
+          serviceTier: PREBUILT_SERVICE_TIER,
           totalPrice: activePrice,
           originalPrice: hasDiscount ? retailPrice : undefined,
           wattage: 750,

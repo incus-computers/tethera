@@ -1215,7 +1215,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 3,
     description:
@@ -1264,7 +1264,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 5,
     description:
@@ -1362,7 +1362,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 4,
     description:
@@ -1411,7 +1411,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 3,
     description:
@@ -1460,7 +1460,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 6,
     description:
@@ -1558,7 +1558,7 @@ export const PREBUILT_SYSTEMS: PrebuiltSystem[] = [
       "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=800&auto=format&fit=crop&q=80",
       "https://images.unsplash.com/photo-1518770660439-4636190af475?w=800&auto=format&fit=crop&q=80"
     ],
-    status: "In Stock at Flagship (Ready for Pickup in 60m)",
+    status: "In stock",
     inStock: true,
     stockCount: 3,
     description:
@@ -1766,7 +1766,7 @@ export function getProductOverviewData(
       highlights: product.highlights || [
         "Factory-verified thermal burn-in stress testing",
         "Official component distributor warranties included",
-        "Ready for immediate Click & Collect or insured courier transit",
+        "Click & Collect after confirmation or insured courier delivery",
         "Clean Windows 11 installation with latest BIOS & stable drivers"
       ]
     };
@@ -2017,7 +2017,7 @@ export function getProductOverviewData(
     summary: `The ${name} is an enthusiast-grade hardware component by ${brand}, rigorously tested and verified for stability and compatibility within Tethera custom systems.`,
     paragraphs: [
       `Sourced directly through authorized Indonesian principal distributors to ensure authentic provenance, sealed packaging, and complete local warranty backing.`,
-      `Ready for immediate assembly in our Custom PC Builder or rapid dispatch via Click & Collect and insured multi-courier delivery.`
+      `Available through our Custom PC Builder, with insured delivery or Click & Collect after confirmation.`
     ],
     highlights: [
       `Authentic ${brand} hardware from authorized distributor`,

@@ -2,6 +2,7 @@
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import { getOrderShippingMethod } from "@/lib/shipping/orderCourier";
+import { getInsuranceHandoff, INSURANCE_HANDOFF_LABELS } from "@/lib/shipping/insuranceHandoff";
 import { CollectionControls, type usePagedCollection } from "@/components/ui/CollectionPager";
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
@@ -50,6 +51,7 @@ interface FluxOrdersTabProps {
   onOpenRejectModal: (order: any) => void;
   onSimulateCourierFailure?: (orderId: string) => void;
   initialExpandedOrderId?: string;
+  canExport?: boolean;
   canRevert?: boolean;
   onReverted?: () => void;
 }
@@ -95,6 +97,7 @@ export function FluxOrdersTab({
   onOpenRejectModal,
   onSimulateCourierFailure,
   initialExpandedOrderId,
+  canExport = false,
   canRevert,
   onReverted,
 }: FluxOrdersTabProps) {
@@ -220,12 +223,14 @@ export function FluxOrdersTab({
               </span>}
             </button>
           ))}
-          <button type="button" onClick={() => setExportOpen(true)}
-            className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10">
-            <Download size={16} aria-hidden="true" /> Export orders
-          </button>
+          {canExport && (
+            <button type="button" onClick={() => setExportOpen(true)}
+              className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10">
+              <Download size={16} aria-hidden="true" /> Export orders
+            </button>
+          )}
         </div>
-        {exportOpen && <OrderHistoryExport completed={showCompleted} onClose={() => setExportOpen(false)} />}
+        {canExport && exportOpen && <OrderHistoryExport completed={showCompleted} onClose={() => setExportOpen(false)} />}
 
         {/* Search & Sort Controls */}
         {showCompleted && completedHistory ? (
@@ -328,7 +333,8 @@ export function FluxOrdersTab({
                   const isExpanded = expandedOrderId === order.id;
                   const badge = getStatusBadge(order.status);
                   const nextStep = getStaffOrderStep(order);
-                  const canDispatch = (order.paid_at && order.fulfillment_type==="delivery" && canDispatchOrder(order.status));
+                  const handoff = getInsuranceHandoff(order.courier_info);
+                  const canDispatch = order.paid_at && order.fulfillment_type === "delivery" && !handoff && canDispatchOrder(order.status);
                   const isDispatched = isOrderDispatched(order.status);
                   const shippingMethod = getOrderShippingMethod(order);
                   const isCollection = order.fulfillment_type === "click_and_collect";
@@ -437,7 +443,7 @@ export function FluxOrdersTab({
                             <span
                               className={`w-1.5 h-1.5 rounded-full ${badge.dotColor}`}
                             />
-                            <span>{badge.label}</span>
+                            <span>{handoff ? INSURANCE_HANDOFF_LABELS[handoff] : badge.label}</span>
                           </span>
                         </td>
 

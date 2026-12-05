@@ -24,7 +24,11 @@ export async function reconcileAttempt(attempt:PaymentAttempt){
 export async function initiateHostedPayment(orderId:string){
  const config=gatewayConfig();gatewayOrigin();
  const prepared=await paymentRpc("prepare_midtrans_attempt",{p_order_id:orderId,p_environment:config.environment,p_merchant_id:config.merchant});
- if(!prepared.success)throw new GatewayError(prepared.error||"Order cannot accept payment.",409);
+ if(!prepared.success){
+  const order=await db.orders.findById(orderId);
+  if(order?.status==="cancelled" && !order.paid_at)return {success:false,state:"cancelled"} as const;
+  throw new GatewayError(prepared.error||"Order cannot accept payment.",409);
+ }
  const attempt=prepared.attempt as PaymentAttempt;
  if(attempt.environment!==config.environment || attempt.merchant_id!==config.merchant)throw new GatewayError("Attempt environment mismatch.",409);
  if(prepared.may_create){
@@ -35,7 +39,8 @@ export async function initiateHostedPayment(orderId:string){
  }
  const result=await reconcileAttempt(attempt);
  if(result.state==="settled")return {success:true,pending:false,verified:true,orderId,paymentId:attempt.id};
- if(["cancelled","review"].includes(result.state))throw new GatewayError("Payment requires review or a new order; do not pay again.",409);
+ if(result.state==="cancelled")return {success:false,state:"cancelled"} as const;
+ if(result.state==="review")return {success:false,state:"review"} as const;
  if(attempt.redirect_url)return {success:true,pending:true,orderId,paymentId:attempt.id,redirectUrl:paymentRedirect(attempt.redirect_url)};
  throw new GatewayError("Payment creation outcome is unknown. Reconciliation is pending; do not create another payment.");
 }

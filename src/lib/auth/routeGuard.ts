@@ -3,7 +3,7 @@ import "server-only";
 import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { checkOrigin, authResponse, readSession, tokenHash } from "./session";
+import { checkOrigin, authResponse, readSession, tokenHash, GUEST_CHECKOUT_COOKIE as guestCookie } from "./session";
 import { customerProfile } from "./customer";
 import { requireAdminPermission, AdminPermission } from "./rbac";
 import { AuthError } from "./errors";
@@ -11,7 +11,6 @@ import { isDemoMode } from "@/lib/runtime/environment";
 import { generateGuestTrackingToken, verifyGuestTrackingToken } from "@/lib/utils/orderTracking";
 
 type Handler = (req: NextRequest, context: any) => Promise<Response>;
-const guestCookie = "tethera_guest_token";
 function guestId(req: NextRequest) {
   const value = req.cookies.get(guestCookie)?.value;
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? "guest:" + tokenHash(value) : null;
@@ -29,6 +28,7 @@ export async function assertOrderOwner(req: NextRequest, order: any) {
   throw new AuthError("Order not found.",404);
 }
 function permission(path:string,method:string): AdminPermission {
+  if(path==="/api/admin/orders/export" && method==="GET")return "orders:export";
   if(path==="/api/admin/privacy")return method==="GET"?"privacy:read":"privacy:manage";
   if(path==="/api/admin/operations")return "operations:read";
   if(path==="/api/admin/jobs")return method==="GET"?"jobs:read":"jobs:manage";

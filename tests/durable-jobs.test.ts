@@ -16,6 +16,7 @@ import { POST as marketplacePOST } from "@/app/api/webhooks/marketplace/route";
 import { fixtureCookie, staffRequest } from "./support/session";
 import { createOrderPOST } from "./support/checkout";
 import { transitionInventory } from "@/lib/inventory/lifecycle";
+import { PUT as changeOrder } from "@/app/api/admin/orders/route";
 let pg:Awaited<ReturnType<typeof bootstrapPostgres>>;
 beforeAll(async()=>{pg=await bootstrapPostgres();},30000);afterAll(async()=>{await pg?.close();});
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();});
@@ -32,6 +33,40 @@ describe("durable PostgreSQL outbox and worker leases",()=>{
   await pg.query("update public.orders set paid_at=now(),status='ready_for_pickup' where id=$1",[id]);await pg.query("update public.orders set status='ready_for_pickup' where id=$1",[id]);
   expect((await pg.query("select kind from public.background_jobs where payload->>'orderId'=$1",[id])).rows).toHaveLength(4);
   await pg.query("update public.background_jobs set status='cancelled' where payload->>'orderId'=$1",[id]);
+ });
+ it("creates a new pickup notification pair after a revert and refuses to start an earlier pair", async () => {
+  const id = randomUUID();
+  await pg.query(`insert into public.orders(id,order_number,customer_name,customer_email,customer_phone,fulfillment_type,subtotal,total,status,paid_at)
+    values($1,$1,'Pickup Fixture','pickup@example.test','081234567890','click_and_collect',1000,1000,'finding_stock',now())`, [id]);
+  const ready = async () => (await pg.query<{ pickup_ready_event_id: string }>(
+    "update public.orders set status='ready_for_pickup' where id=$1 returning pickup_ready_event_id", [id],
+  )).rows[0].pickup_ready_event_id;
+  const read = async () => (await pg.query<{ id: string; kind: string; event_id: string }>(
+    "select id,kind,payload->>'pickupReadyEventId' as event_id from public.background_jobs where payload->>'orderId'=$1", [id],
+  )).rows;
+  const first = await ready();
+  expect(await ready()).toBe(first);
+  const firstPair = await read();
+  expect(firstPair.map(job => job.kind).sort()).toEqual(["order_notice", "whatsapp_notice"]);
+  const oldJob = (await rpc("claim_background_job")).job;
+  expect(firstPair.map(job => job.id)).toContain(oldJob.id);
+
+  await pg.query("update public.orders set status='finding_stock' where id=$1", [id]);
+  const request = JSON.stringify({ provider: "resend", body: { subject: "Pickup fixture" } });
+  await expect(rpc("start_background_request", [oldJob.id, oldJob.lease_token, request])).rejects.toMatchObject({ code: "PT410" });
+  const second = await ready();
+  expect(second).not.toBe(first);
+  expect(await ready()).toBe(second);
+  await expect(rpc("start_background_request", [oldJob.id, oldJob.lease_token, request])).rejects.toMatchObject({ code: "PT410" });
+  await rpc("finish_background_job", [oldJob.id, oldJob.lease_token, "cancelled", "pickup_no_longer_ready", null]);
+  const secondPair = (await read()).filter(job => job.event_id === second);
+  expect(secondPair.map(job => job.kind).sort()).toEqual(["order_notice", "whatsapp_notice"]);
+  await pg.query("update public.background_jobs set status='cancelled' where payload->>'pickupReadyEventId'=$1", [first]);
+  const current = (await rpc("claim_background_job")).job;
+  expect(secondPair.map(job => job.id)).toContain(current.id);
+  expect(await rpc("start_background_request", [current.id, current.lease_token, request])).toMatchObject({ id: current.id });
+  await rpc("finish_background_job", [current.id, current.lease_token, "simulated", null, "pickup-fixture"]);
+  await pg.query("update public.background_jobs set status='cancelled' where payload->>'orderId'=$1 and status='pending'", [id]);
  });
  it("deduplicates keys, rejects changed payloads, and gives concurrent claims one owner",async()=>{
   const key=randomUUID(),j=await enqueueSql(key);expect((await enqueueSql(key)).id).toBe(j.id);
@@ -117,6 +152,78 @@ describe("dummy worker, failures and operator controls",()=>{
    {type:"text",text:expect.stringContaining("Mangga Dua")},
   ]);
   expect(fetcher).not.toHaveBeenCalled();
+ });
+ it.each([true, false])("sends only the latest pickup pair when the worker runs during the revert = %s", async runDuringRevert => {
+  const customer = (await db.customers.findById("cust-001"))!;
+  await db.customers.update(customer.id, { whatsapp_updates: true });
+  const id = randomUUID();
+  await db.orders.create({
+    id, order_number: id, customer_id: customer.id, customer_name: "Pickup Fixture", customer_email: "pickup@example.test",
+    customer_phone: "081234567890", fulfillment_type: "click_and_collect", status: "finding_stock", paid_at: new Date().toISOString(),
+    pickup_code: "1234", shipping_fee: 0, subtotal: 1000, total: 1000,
+  });
+  const advance = { nextStatus: "ready_for_pickup", expectedStatus: "finding_stock" };
+  const change = (body: object) => changeOrder(staffRequest("http://localhost:3000/api/admin/orders", {
+    method: "PUT", headers: { cookie: fixtureCookie("SUPER_ADMIN"), "content-type": "application/json" },
+    body: JSON.stringify({ ...body, orderId: id }),
+  }));
+  try {
+    expect((await change(advance)).status).toBe(200);
+    const first = (await db.orders.findById(id))!.pickup_ready_event_id;
+    expect(first).toBeTruthy();
+    expect((await change({ revert: true, expectedStatus: "ready_for_pickup" })).status).toBe(200);
+    if (runDuringRevert) await runWorker();
+    expect((await change(advance)).status).toBe(200);
+    const second = (await db.orders.findById(id))!.pickup_ready_event_id;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect((await change(advance)).status).toBe(409);
+    await runWorker();
+    const pickup = (await jobs.findMany()).filter(job => job.payload.orderId === id);
+    expect(pickup).toHaveLength(4);
+    expect(pickup.filter(job => job.payload.pickupReadyEventId === first)).toMatchObject([
+      { status: "cancelled", remote_started_at: null }, { status: "cancelled", remote_started_at: null },
+    ]);
+    const delivered = pickup.filter(job => job.payload.pickupReadyEventId === second && job.status === "simulated");
+    expect(delivered.map(job => job.kind).sort()).toEqual(["order_notice", "whatsapp_notice"]);
+  } finally {
+    await db.customers.update(customer.id, { whatsapp_updates: customer.whatsapp_updates });
+  }
+ });
+ it("puts a superseded pickup email with an ambiguous provider outcome up for review", async () => {
+  const id = randomUUID();
+  await db.orders.create({
+    id, order_number: id, customer_name: "Pickup Fixture", customer_email: "pickup@example.test", customer_phone: "081234567890",
+    fulfillment_type: "click_and_collect", status: "finding_stock", paid_at: new Date().toISOString(), pickup_code: "1234",
+    shipping_fee: 0, subtotal: 1000, total: 1000,
+  });
+  const deliver = vi.spyOn(providers, "deliverEmail").mockRejectedValueOnce(new JobError("email_network_unknown"))
+    .mockResolvedValueOnce({ id: "demo-pickup-success", simulated: true });
+  await db.orders.update(id, { status: "ready_for_pickup" });
+  await runWorker();
+  const original = (await jobs.findOne({ kind: "order_notice" }))!;
+  expect(original).toMatchObject({ status: "retry", request: { provider: "resend" } });
+
+  await db.orders.update(id, { status: "finding_stock" });
+  await db.orders.update(id, { status: "ready_for_pickup" });
+  await jobs.update(original.id, { available_at: new Date(0).toISOString() });
+  await runWorker();
+  expect(await jobs.findById(original.id)).toMatchObject({ status: "review", last_error: "pickup_no_longer_ready" });
+  expect(deliver).toHaveBeenCalledTimes(2);
+  expect(deliver.mock.calls[1][0].payload.pickupReadyEventId).not.toBe(original.payload.pickupReadyEventId);
+ });
+ it("defers a queued dispatch notice until the insurance hold clears", async () => {
+  const order = (await db.orders.findById("ord-1005"))!;
+  const courier = order.courier_info!;
+  const job = await enqueue("order_notice", "insurance-hold-fixture", { orderId: order.id, status: "on_delivery" });
+  await db.orders.update(order.id, { courier_info: { ...courier, insurance_handoff: "pickup_review" } });
+  await runWorker();
+  expect(await jobs.findById(job.id)).toMatchObject({ status: "retry", last_error: "shipment_insurance_hold", remote_started_at: null });
+
+  await db.orders.update(order.id, { courier_info: courier });
+  await jobs.update(job.id, { available_at: new Date(0).toISOString() });
+  await runWorker();
+  expect(await jobs.findById(job.id)).toMatchObject({ status: "simulated" });
  });
  it("rolls back payment and jobs when intent persistence fails and retries safely",async()=>{
   const id=randomUUID();await db.products.create({id,sku:id,slug:id,name:"Fixture",brand:"Fixture",retail_price:1001,is_active:true,specs:{}});await db.inventory.create({id,store_id:"00000000-0000-0000-0000-000000000001",product_id:id,stock_on_hand:2,stock_reserved:0});

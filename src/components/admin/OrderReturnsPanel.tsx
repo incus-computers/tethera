@@ -122,21 +122,25 @@ export function OrderReturnsPanel({order, canWrite, canInspect, onChanged}: {
           return result;
         })}>Check provider confirmation</button>}
       </div>)}
-      {data.returnRequests.map((rma: any) => <div key={rma.id} className="rounded-lg bg-white/5 p-3 space-y-2">
-        <div>{rma.warranty_order_item_id && <strong className="mr-2">Warranty claim</strong>}{rma.rma_number} · {rma.status}</div>
-        {rma.warranty_order_item_id && <>
-          <p className="text-slate-300">{receiptLines.find((line: any) => line.id === rma.warranty_order_item_id)?.name || "Order item"} · Qty {rma.warranty_quantity}</p>
-          <p className="whitespace-pre-wrap break-words text-slate-300">{rma.customer_notes}</p>
-        </>}
-        {canWrite && next[rma.status] && <button className={buttonClass} disabled={busy} onClick={() => run(() => send({rmaId: rma.id, status: next[rma.status]}, "PUT"))}>Mark {next[rma.status].replace(/_/g, " ")}</button>}
-        {canWrite && ["requested","approved"].includes(rma.status) && <button className={buttonClass} disabled={busy} onClick={()=>run(()=>send({rmaId:rma.id,status:"rejected"},"PUT"))}>Reject return</button>}
-        <ReturnBenchTests rmaId={rma.id} reason={rma.reason} items={receiptLines}
-          tests={benchTests.filter(test => test.rma_id === rma.id)}
-          canInspect={canInspect && ["item_received", "inspected"].includes(rma.status)} onSaved={onBenchTestSaved} />
-        <ReturnDecisions rmaId={rma.id} items={receiptLines} tests={benchTests.filter(test => test.rma_id === rma.id)}
-          decisions={decisions.filter(decision => decision.rma_id === rma.id)} canDecide={canWrite && rma.status === "inspected"}
-          onSaved={onDecisionSaved} />
-      </div>)}
+      {data.returnRequests.map((rma: any) => {
+        const claimedItemId = rma.warranty_order_item_id;
+        const items = claimedItemId ? receiptLines.filter(line => line.id === claimedItemId) : receiptLines;
+        const tests = benchTests.filter(test => test.rma_id === rma.id && (!claimedItemId || test.order_item_id === claimedItemId));
+        return <div key={rma.id} className="rounded-lg bg-white/5 p-3 space-y-2">
+          <div>{claimedItemId && <strong className="mr-2">Warranty claim</strong>}{rma.rma_number} · {rma.status}</div>
+          {claimedItemId && <>
+            <p className="text-slate-300">{items[0]?.name || "Order item"} · Qty {rma.warranty_quantity}</p>
+            <p className="whitespace-pre-wrap break-words text-slate-300">{rma.customer_notes}</p>
+          </>}
+          {canWrite && next[rma.status] && <button className={buttonClass} disabled={busy} onClick={() => run(() => send({rmaId: rma.id, status: next[rma.status]}, "PUT"))}>Mark {next[rma.status].replace(/_/g, " ")}</button>}
+          {canWrite && ["requested","approved"].includes(rma.status) && <button className={buttonClass} disabled={busy} onClick={()=>run(()=>send({rmaId:rma.id,status:"rejected"},"PUT"))}>Reject return</button>}
+          <ReturnBenchTests rmaId={rma.id} reason={rma.reason} items={items} tests={tests} claimedItemId={claimedItemId}
+            canInspect={canInspect && ["item_received", "inspected"].includes(rma.status)} onSaved={onBenchTestSaved} />
+          <ReturnDecisions rmaId={rma.id} items={items} tests={tests}
+            decisions={decisions.filter(decision => decision.rma_id === rma.id)} canDecide={canWrite && rma.status === "inspected"}
+            onSaved={onDecisionSaved} />
+        </div>;
+      })}
       {canWrite && <>
         <label className="block space-y-1">Return case (optional for refunds)<select className={inputClass} value={rmaId} disabled={busy || Boolean(receiptDraft.current)} onChange={e => setRmaId(e.target.value)}><option value="">No linked return</option>{data.returnRequests.map((rma: any) => <option value={rma.id} key={rma.id}>{rma.rma_number} · {rma.status}</option>)}</select></label>
         <label className="block space-y-1">New return case reason<input className={inputClass} maxLength={255} value={returnReason} disabled={busy} onChange={e=>setReturnReason(e.target.value)} /></label>

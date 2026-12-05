@@ -435,6 +435,83 @@ test('payment steps hide storefront navigation and keep payment status controls 
   await expect(page.getByRole('contentinfo')).toBeVisible();
 });
 
+test('a cancelled demo payment can be retried with the same basket and a fresh quote', async ({ page, request }) => {
+  page.on('dialog', dialog => dialog.accept());
+  expect((await request.get('/checkout')).ok()).toBe(true);
+  expect((await request.get('/checkout/payment')).ok()).toBe(true);
+  await page.goto('/products/ram-1?variation=ram-1-white-32');
+  await page.getByRole('button', { name: 'Add to Shopping Cart', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue to checkout', exact: true }).click();
+  const fillCheckout = async (phone = '081234567890') => {
+    await expect(page.getByRole('radio', { name: /Click and Collect/ })).toBeChecked();
+    await page.getByLabel('Email address', { exact: true }).fill('retry-buyer@example.test');
+    await page.getByLabel('Contact phone', { exact: true }).fill(phone);
+    await page.getByLabel('Pickup name', { exact: true }).fill('Demo Retry Buyer');
+    await page.getByRole('checkbox', { name: 'I accept the purchase terms and warranty policy', exact: true }).check();
+  };
+  const savedAttempt = () => page.evaluate(() => sessionStorage.getItem('tethera_pending_checkout'));
+  const pay = page.getByRole('button', { name: /^Pay now - / });
+  const createRequests: string[] = [];
+  page.on('request', req => {
+    if (req.url().endsWith('/api/checkout/create-order')) createRequests.push(req.headers()['idempotency-key']);
+  });
+  await page.route('**/api/checkout/midtrans/charge', route => route.fulfill({
+    status: 503, json: { success: false, error: 'Payment response unavailable.' },
+  }), { times: 1 });
+  await fillCheckout();
+  const originalOrder = page.waitForResponse(r => r.url().endsWith('/api/checkout/create-order'));
+  await pay.click();
+  const first = await (await originalOrder).json();
+  expect(first.success).toBe(true);
+  await expect(page.getByRole('alert').filter({ hasText: 'Payment response unavailable.' })).toBeVisible();
+  const originalAttempt = await savedAttempt();
+  expect(JSON.parse(originalAttempt!).orderId).toBe(first.orderId);
+
+  await page.getByRole('link', { name: 'Check existing payment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Payment is pending' })).toBeVisible();
+  await page.route('**/api/checkout/midtrans/status', route => route.fulfill({
+    status: 503, json: { error: 'Payment verification is temporarily unavailable.' },
+  }), { times: 1 });
+  await page.getByRole('button', { name: 'Check payment' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Payment verification is temporarily unavailable.' })).toBeVisible();
+  expect(await savedAttempt()).toBe(originalAttempt);
+  await page.getByRole('link', { name: 'Return to checkout' }).click();
+  await fillCheckout('081298765432');
+  await pay.click();
+  await expect(page).toHaveURL(`/checkout/payment?orderId=${first.orderId}`);
+  await expect(page.getByRole('status').filter({ hasText: 'Payment is pending' })).toBeVisible();
+  expect(createRequests).toHaveLength(1);
+  expect(await savedAttempt()).toBe(originalAttempt);
+
+  const adminLogin = await page.request.post('/api/admin/auth', {
+    headers: { origin }, data: { email: 'super_admin@demo.example', password: 'DemoOnly-2026!' },
+  });
+  expect(adminLogin.ok(), await adminLogin.text()).toBe(true);
+  const cancellation = await page.request.patch(`/api/admin/orders/${first.orderId}`, {
+    headers: { origin }, data: { nextStatus: 'cancelled', expectedStatus: 'pending_payment', notes: 'Demo expiry fixture.' },
+  });
+  expect(cancellation.ok(), await cancellation.text()).toBe(true);
+  const closedCharge = await page.request.post('/api/checkout/midtrans/charge', { data: { orderId: first.orderId } });
+  expect(closedCharge.status()).toBe(409);
+  expect(await closedCharge.json()).toMatchObject({ success: false, state: 'cancelled' });
+
+  await page.getByRole('button', { name: 'Check payment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /payment expired or was cancelled/ })).toBeVisible();
+  expect(await savedAttempt()).toBeNull();
+  await page.getByRole('link', { name: 'Start a new checkout' }).click();
+  await fillCheckout();
+  const freshQuote = page.waitForResponse(r => r.url().endsWith('/api/checkout/quote'));
+  const replacement = page.waitForResponse(r => r.url().endsWith('/api/checkout/create-order'));
+  await pay.click();
+  expect((await freshQuote).ok()).toBe(true);
+  const second = await (await replacement).json();
+  expect(second.orderId).not.toBe(first.orderId);
+  expect(second.items.map((item: { sku: string }) => item.sku)).toEqual(first.items.map((item: { sku: string }) => item.sku));
+  expect(createRequests).toHaveLength(2);
+  expect(createRequests[0]).not.toBe(createRequests[1]);
+  await expect(page.getByRole('heading', { name: 'Payment received', exact: true })).toBeVisible();
+});
+
 test('unpaid checkout cannot forge a bill or show a fabricated paid success', async ({ page, context }) => {
   await page.goto('/checkout/success?orderNumber=NOT-AN-OWNED-ORDER');
   await expect(page.getByRole('alert').filter({ hasText: 'Order not found' })).toBeVisible();
@@ -459,6 +536,292 @@ test('unpaid checkout cannot forge a bill or show a fabricated paid success', as
   const outsider = await context.browser()!.newContext();
   try { expect((await outsider.request.get(`${origin}/api/admin/jobs`)).status()).toBe(401); }
   finally { await outsider.close(); }
+});
+
+test('pickup readiness requires confirmation on the dashboard and dedicated order page', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  expect((await request.get('/admin', { timeout: 45_000 })).ok()).toBe(true);
+  expect((await request.get('/admin/orders/ord-1007', { timeout: 45_000 })).ok()).toBe(true);
+  expect((await page.request.get('/api/checkout/session')).ok()).toBe(true);
+  const draft = {
+    customer: { name: 'Pickup Confirmation Fixture', email: 'pickup-confirmation@example.test', phone: '081234567890' },
+    fulfillmentType: 'click_and_collect', items: [], customPCs: [{ name: 'Pickup Demo PC', serviceTier: { id: 'srv-standard' }, parts: {
+      cpu: { id: 'cpu-1' }, motherboard: { id: 'mb-1' }, ram: { id: 'ram-1', variantId: 'ram-1-white-32' },
+      storage_primary: { id: 'str-1' }, case: { id: 'cas-1' }, psu: { id: 'psu-1' }, cooler: { id: 'clr-1' },
+    } }],
+  };
+  const quote = await (await page.request.post('/api/checkout/quote', { data: draft })).json();
+  expect(quote.success, JSON.stringify(quote)).toBe(true);
+  const create = await page.request.post('/api/checkout/create-order', {
+    headers: { 'Idempotency-Key': randomUUID() }, data: { ...draft, expectedTotal: quote.total,
+      policyAcceptance: { accepted: true, locale: 'en', version: quote.policy.version, hash: quote.policy.hash } },
+  });
+  expect(create.ok(), await create.text()).toBe(true);
+  const { orderId, orderNumber, trackingToken } = await create.json();
+  expect((await page.request.post('/api/checkout/payment-success', { data: { orderId } })).ok()).toBe(true);
+  const receipt = `/checkout/success?orderNumber=${encodeURIComponent(orderNumber)}`;
+  await page.goto(receipt);
+  await expect(page.getByText('Wait for pickup confirmation before visiting.', { exact: true })).toBeVisible();
+  const login = await page.request.post('/api/admin/auth', {
+    headers: { origin }, data: { email: 'super_admin@demo.example', password: 'DemoOnly-2026!' },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  const orderPage = `/admin/orders/${orderId}`;
+  const detailPath = `/api${orderPage}`;
+  const testing = await page.request.put(detailPath, {
+    headers: { origin }, data: { nextStatus: 'testing_bench', expectedStatus: 'assembly_in_progress' },
+  });
+  expect(testing.ok(), await testing.text()).toBe(true);
+  const status = async () => {
+    const response = await page.request.get(detailPath, { maxRetries: 2 });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).order.status;
+  };
+
+  async function respondToConfirmation(button: ReturnType<typeof page.getByRole>, accept: boolean) {
+    const shown = page.waitForEvent('dialog');
+    const click = button.click();
+    const dialog = await shown;
+    const message = dialog.message();
+    if (accept) await dialog.accept(); else await dialog.dismiss();
+    await click;
+    expect(dialog.type()).toBe('confirm');
+    expect(message).toContain('Mark this order Ready for Pickup?');
+  }
+
+  await page.goto('/admin');
+  const recentOrder = page.getByRole('row').filter({ has: page.locator(`a[href="${orderPage}"]`) });
+  await respondToConfirmation(recentOrder.getByRole('button', { name: 'Mark Ready for Pickup', exact: true }), false);
+  expect(await status()).toBe('testing_bench');
+
+  await page.goto(orderPage);
+  const ready = page.getByRole('button', { name: /Mark Ready for Pickup/ });
+  await respondToConfirmation(ready, false);
+  expect(await status()).toBe('testing_bench');
+  const saved = page.waitForResponse(response => response.url().endsWith(detailPath) && response.request().method() === 'PUT');
+  await respondToConfirmation(ready, true);
+  const response = await saved;
+  expect(response.ok(), await response.text()).toBe(true);
+  expect(await status()).toBe('ready_for_pickup');
+  await page.goto(`/orders/track?token=${encodeURIComponent(trackingToken)}`);
+  await expect(page.getByText('Your order is ready for pickup.', { exact: true })).toBeVisible();
+  await page.goto(receipt);
+  await expect(page.getByText('Your order is ready for pickup.', { exact: true })).toBeVisible();
+});
+
+test('a prebuilt add-to-cart tells the customer to wait for pickup confirmation', async ({ page }) => {
+  await page.goto('/products/pb-1');
+  await page.getByRole('button', { name: 'Add to Shopping Cart', exact: true }).click();
+  const cart = page.getByRole('dialog', { name: 'Shopping Cart', exact: true });
+  await expect(cart.getByText('Apex RTX 4080S', { exact: true })).toBeVisible();
+  await expect(cart.getByText(/Wait for pickup confirmation before visiting/)).toBeVisible();
+  await expect(cart.getByText(/Ready in 60/)).toHaveCount(0);
+});
+
+test('catalogue pages remain visible when a later page is slow or fails', async ({ page, request }) => {
+  const source = await request.get('/api/products?slot=cpu&limit=2');
+  expect(source.ok()).toBe(true);
+  const { products } = await source.json();
+  const [first, second] = products;
+  expect(first?.id).toBeTruthy();
+  expect(second?.id).toBeTruthy();
+
+  let releasePage: () => void = () => {};
+  const holdPage = new Promise<void>((resolve) => { releasePage = resolve; });
+  const requested: number[] = [];
+  await page.route(url => url.pathname === '/api/products' && url.searchParams.has('page') && !url.searchParams.has('slot'), async route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    requested.push(number);
+    if (number === 2 && requested.length === 2) {
+      await holdPage;
+      await route.fulfill({ status: 503, json: { success: false } });
+      return;
+    }
+    await route.fulfill({ json: { success: true, products: number === 1 ? [first] : [second], pagination: { totalPages: 2 } } });
+  });
+
+  try {
+    await page.goto('/components');
+    const firstTile = page.getByRole('link', { name: first.name, exact: true }).first();
+    await expect(firstTile).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Loading more catalogue results' })).toBeVisible();
+    releasePage();
+    await expect(page.getByRole('alert').filter({ hasText: 'Some catalogue results could not be loaded' })).toBeVisible();
+    await expect(firstTile).toBeVisible();
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(page.getByRole('link', { name: second.name, exact: true }).first()).toBeVisible();
+    await expect(firstTile).toBeVisible();
+    expect(requested).toEqual([1, 2, 2]);
+  } finally {
+    releasePage();
+  }
+});
+
+test('the prebuilt editor enables component choices from the first catalogue page', async ({ page, request }) => {
+  const admin = await page.request.post('/api/admin/auth', {
+    headers: { origin }, data: { email: 'super_admin@demo.example', password: 'DemoOnly-2026!' },
+  });
+  expect(admin.ok(), await admin.text()).toBe(true);
+  const source = await request.get('/api/products?slot=cpu&limit=2');
+  expect(source.ok()).toBe(true);
+  const { products } = await source.json();
+  const first = products[0];
+
+  let releasePage: () => void = () => {};
+  const holdPage = new Promise<void>((resolve) => { releasePage = resolve; });
+  await page.route(url => url.pathname === '/api/products' && url.searchParams.has('page') && !url.searchParams.has('slot'), async route => {
+    if (new URL(route.request().url()).searchParams.get('page') === '1') {
+      await route.fulfill({ json: { success: true, products: [first], pagination: { totalPages: 2 } } });
+    } else {
+      await holdPage;
+      await route.fulfill({ status: 503, json: { success: false } });
+    }
+  });
+  try {
+    await page.goto('/admin/products/pb-1');
+    const cpu = page.getByRole('combobox', { name: 'Processor (CPU)', exact: true });
+    await expect(cpu).toBeEnabled();
+    await cpu.selectOption(first.id);
+    await expect(cpu).toHaveValue(first.id);
+    releasePage();
+    await expect(page.getByRole('alert').filter({ hasText: 'Some catalogue results could not be loaded' })).toBeVisible();
+    await expect(cpu).toBeEnabled();
+    await expect(cpu).toHaveValue(first.id);
+  } finally {
+    releasePage();
+  }
+});
+
+test('the warranty page lets customers claim four items independently across two orders', async ({ page, request }) => {
+  expect((await request.get('/account')).ok()).toBe(true);
+  const email = 'alex.gamer@example.com';
+  const login = await page.request.post('/api/auth/login', { data: { identifier: email, password: 'DemoOnly-2026!' } });
+  expect(login.ok()).toBe(true);
+  expect((await page.request.get('/api/auth/me')).ok()).toBe(true);
+
+  async function purchase(ids: string[]) {
+    const draft = {
+      customer: { name: 'Demo Warranty Buyer', email, phone: '081234567890' },
+      fulfillmentType: 'click_and_collect', items: ids.map(id => ({ id, quantity: 1 })),
+    };
+    const quote = await (await page.request.post('/api/checkout/quote', { data: draft })).json();
+    expect(quote.success).toBe(true);
+    const create = await page.request.post('/api/checkout/create-order', {
+      headers: { 'Idempotency-Key': randomUUID() }, data: { ...draft, expectedTotal: quote.total,
+        policyAcceptance: { accepted: true, locale: 'en', version: quote.policy.version, hash: quote.policy.hash } },
+    });
+    expect(create.ok(), await create.text()).toBe(true);
+    const order = await create.json();
+    expect((await page.request.post('/api/checkout/payment-success', { data: { orderId: order.orderId } })).ok()).toBe(true);
+    return order as { orderId: string; orderNumber: string; items: { id: string; name: string }[] };
+  }
+
+  const first = await purchase(['cpu-1', 'mb-1']);
+  const second = await purchase(['cpu-2', 'mb-2']);
+  expect((await page.request.get('/api/account/warranty')).ok()).toBe(true);
+  await page.goto('/account?tab=warranty');
+  const warranty = page.getByRole('region', { name: 'Warranty', exact: true });
+  const targets = [first, second].flatMap(order => order.items.map(item => ({ order, item })));
+  await expect(warranty.getByRole('article').filter({ hasText: new RegExp(`${first.orderNumber}|${second.orderNumber}`) })).toHaveCount(4);
+  const references = new Set<string>();
+  for (const { order, item } of targets) {
+    const tile = warranty.getByRole('article').filter({ hasText: `Order ${order.orderNumber}` }).filter({
+      has: page.getByRole('heading', { name: item.name, exact: true }),
+    });
+    await tile.getByRole('button', { name: 'Start warranty claim' }).click();
+    await tile.getByLabel('Describe the issue').fill('The item failed during normal demo testing.');
+    const submitted = page.waitForResponse(r => r.url().endsWith('/api/account/warranty') && r.request().method() === 'POST');
+    await tile.getByRole('button', { name: 'Submit claim', exact: true }).click();
+    const response = await submitted;
+    expect(response.ok(), await response.text()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({ orderId: order.orderId, itemId: item.id, quantity: 1 });
+    const { claim } = await response.json();
+    references.add(claim.reference);
+    await expect(tile.getByText(`${claim.reference} · Submitted`, { exact: true })).toBeVisible();
+  }
+  expect(references.size).toBe(4);
+
+  const adminLogin = await page.request.post('/api/admin/auth', {
+    headers: { origin }, data: { email: 'super_admin@demo.example', password: 'DemoOnly-2026!' },
+  });
+  expect(adminLogin.ok(), await adminLogin.text()).toBe(true);
+  const history = await page.request.get(`/api/admin/rma?orderId=${first.orderId}`);
+  expect(history.ok(), await history.text()).toBe(true);
+  const { returnRequests } = await history.json();
+  const [claimed, other] = first.items;
+  const claim = returnRequests.find((entry: { warranty_order_item_id: string }) => entry.warranty_order_item_id === claimed.id);
+  for (const status of ['approved', 'item_received']) {
+    const transition = await page.request.put('/api/admin/rma', { headers: { origin }, data: { rmaId: claim.id, status } });
+    expect(transition.ok(), await transition.text()).toBe(true);
+  }
+  const recordBench = (orderItemId: string) => page.request.post('/api/admin/rma/bench-tests', {
+    headers: { origin, 'Idempotency-Key': randomUUID() }, data: { rmaId: claim.id, orderItemId,
+      reportedFault: 'Intermittent failure', testsPerformed: 'Load test', observations: 'Failed under load', result: 'fault_confirmed' },
+  });
+  expect((await recordBench(other.id)).status()).toBe(409);
+  const recorded = await recordBench(claimed.id);
+  expect(recorded.ok(), await recorded.text()).toBe(true);
+  expect((await recorded.json()).benchTest.order_item_id).toBe(claimed.id);
+});
+
+test('customer sign-out waits for confirmation and clears shared-browser checkout data', async ({ page, context, request }) => {
+  // Prepare the development server's route bundles before the browser hydrates.
+  expect((await request.get('/account')).ok()).toBe(true);
+  expect((await request.get('/checkout')).ok()).toBe(true);
+  const checkoutSession = await page.request.get('/api/checkout/session');
+  expect(checkoutSession.ok()).toBe(true);
+  const login = await page.request.post('/api/auth/login', {
+    data: { identifier: 'alex.gamer@example.com', password: 'DemoOnly-2026!' },
+  });
+  expect(login.ok()).toBe(true);
+  expect((await page.request.get('/api/auth/me')).ok()).toBe(true);
+  await page.goto('/account');
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeEnabled();
+  await page.evaluate(() => {
+    localStorage.setItem('tethera_user_location_v2', JSON.stringify({ confirmed: true, location: {
+      address: 'Jl. Dummy 12', city: 'Jakarta Pusat', subdistrict: 'Sawah Besar', province: 'DKI Jakarta', postalCode: '10730',
+    } }));
+    localStorage.setItem('tethera_user_location', 'Old delivery address');
+    localStorage.setItem('incus_theme', 'light');
+    sessionStorage.setItem('tethera_last_order', 'Dummy receipt');
+  });
+
+  const checkout = await context.newPage();
+  await checkout.goto('/products/ram-1?variation=ram-1-white-32');
+  await checkout.getByRole('button', { name: 'Add to Shopping Cart', exact: true }).click();
+  await checkout.getByRole('button', { name: 'Continue to checkout', exact: true }).click();
+  await expect(checkout.getByLabel('Email address', { exact: true })).toHaveValue('alex.gamer@example.com');
+  await checkout.evaluate(() => sessionStorage.setItem('tethera_pending_checkout', 'Dummy checkout draft'));
+
+  let releaseFailure = () => {};
+  const failure = new Promise<void>(resolve => { releaseFailure = resolve; });
+  await page.route('**/api/auth/logout', async route => {
+    await failure;
+    await route.fulfill({ status: 503, json: { success: false } });
+  }, { times: 1 });
+  await signOut.click();
+  await expect(page.getByRole('button', { name: 'Signing out…', exact: true })).toBeDisabled();
+  await expect(page).toHaveURL(/\/account$/);
+  releaseFailure();
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not sign out. Please retry.' })).toBeVisible();
+  await expect(signOut).toBeEnabled();
+  expect((await page.request.get('/api/auth/me')).ok()).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('tethera_last_order'))).toBe('Dummy receipt');
+  expect(await checkout.evaluate(() => sessionStorage.getItem('tethera_pending_checkout'))).toBe('Dummy checkout draft');
+
+  await signOut.click();
+  await expect(page).toHaveURL(/\/auth$/);
+  expect((await page.request.get('/api/auth/me')).status()).toBe(401);
+  expect((await context.cookies()).some(cookie => cookie.name === 'tethera_guest_token')).toBe(false);
+  await expect(checkout.getByRole('link', { name: 'Log in for saved addresses' })).toBeVisible();
+  await expect(checkout.getByLabel('Email address', { exact: true })).toHaveValue('');
+  await checkout.getByRole('radio', { name: /^Delivery Courier/ }).click();
+  await expect(checkout.getByPlaceholder(/Street address/)).toHaveValue('');
+  expect(await page.evaluate(() => sessionStorage.getItem('tethera_last_order'))).toBeNull();
+  expect(await checkout.evaluate(() => [localStorage.getItem('tethera_user_location_v2'),
+    localStorage.getItem('tethera_user_location'), sessionStorage.getItem('tethera_pending_checkout'),
+    localStorage.getItem('incus_theme')])).toEqual([null, null, null, 'light']);
 });
 
 test('customer sign-in and the admin dummy queue work through the browser', async ({ page }) => {
@@ -535,6 +898,15 @@ test('admin overview and order workflow use the selected theme independently of 
   for (const panel of await overviewPanels.all()) {
     await expect(panel).toHaveCSS('background-image', lightGradient);
   }
+  const salesPanel = overviewPanels.filter({ hasText: "Weekly Net Sales" });
+  await expect(salesPanel.getByText(/Rp [\d.]+/)).toBeVisible();
+  const openMenu = page.getByRole("button", { name: "Open navigation menu" });
+  if (await openMenu.isVisible()) await openMenu.click();
+  await page.getByRole("button", { name: "Sales Analytics", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sales & Profit Analytics" })).toBeVisible();
+  await expect(page.getByText("Weekly Merchandise Gross Profit", { exact: true })).toBeVisible();
+  if (await openMenu.isVisible()) await openMenu.click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
 
   const [orderTab] = await Promise.all([
     page.waitForEvent('popup'),
@@ -597,6 +969,70 @@ test('staff can search the complete dummy catalog and navigate result pages', as
   await expect(page.getByRole('status').filter({hasText:'Page 2 of 2'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Next',exact:true})).toBeDisabled();
   await expect(page.getByText(second.products[0].name,{exact:true}).first()).toBeVisible();
+});
+
+test('a qualifying purchase unlocks a free gift in the cart and checkout', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const code = `GIFT-${randomUUID().slice(0, 8).toUpperCase()}`;
+  const login = await page.request.post('/api/admin/auth', {
+    headers: { origin }, data: { email: 'super_admin@demo.example', password: 'DemoOnly-2026!' },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  const promotion = await page.request.post('/api/admin/promotions', {
+    headers: { origin },
+    data: {
+      code, title: 'Demo free gift', discount_type: 'buy_x_get_y', discount_value: 0, is_active: true,
+      buy_x_get_y: { buy_sku: 'AMD-100-100000910WOF', buy_quantity: 1, get_sku: 'AMD-100-100000593WOF', get_discount_percent: 100 },
+    },
+  });
+  expect(promotion.ok(), await promotion.text()).toBe(true);
+  expect((await request.get('/checkout', { timeout: 45000 })).ok()).toBe(true);
+
+  const cart = page.getByRole('dialog', { name: 'Shopping Cart', exact: true });
+  const giftName = 'AMD Ryzen 9 7950X 16-Core 32-Thread Processor';
+  const discountField = cart.getByRole('textbox', { name: 'Discount code' });
+  async function addProduct(id: string) {
+    await page.goto(`/products/${id}`);
+    await page.getByRole('button', { name: 'Add to Shopping Cart', exact: true }).click();
+  }
+  async function applyCode() {
+    await discountField.fill(code);
+    await cart.getByRole('button', { name: 'Apply', exact: true }).click();
+  }
+
+  await addProduct('cpu-2');
+  await applyCode();
+  await expect(cart.getByRole('alert')).toHaveText(/Buy X Get Y promotion not met/);
+  await expect(cart.getByText('Rp 0', { exact: true })).toHaveCount(0);
+  await addProduct('cpu-1');
+  await applyCode();
+  await expect(cart.getByText('Rp 0', { exact: true })).toBeVisible();
+  await cart.getByRole('button', { name: 'Remove item' }).last().click();
+  await expect(cart.getByText('Rp 0', { exact: true })).toHaveCount(0);
+  await expect(cart.getByText(giftName, { exact: true })).toBeVisible();
+  await addProduct('cpu-1');
+  await applyCode();
+  await expect(cart.getByText('Rp 0', { exact: true })).toBeVisible();
+  await cart.getByRole('button', { name: 'Continue to checkout' }).click();
+  await expect(page).toHaveURL(/\/checkout$/);
+
+  await page.getByLabel('Email address', { exact: true }).fill('gift-fixture@example.test');
+  await page.getByLabel('Contact phone', { exact: true }).fill('081234567890');
+  await page.getByLabel('Pickup name', { exact: true }).fill('Gift Fixture');
+  const showSummary = page.getByRole('button', { name: /Show order summary/ });
+  if (await showSummary.isVisible()) await showSummary.click();
+  await expect(page.getByText(code, { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('Rp 0', { exact: true }).filter({ visible: true })).toBeVisible();
+  const quote = page.waitForResponse(response => response.url().endsWith('/api/checkout/quote'));
+  await page.getByRole('button', { name: 'Review current total' }).click();
+  const response = await quote;
+  expect(response.ok(), await response.text()).toBe(true);
+  const verified = await response.json();
+  expect(verified.lines).toEqual(expect.arrayContaining([
+    expect.objectContaining({ product_id: 'cpu-2', gross_total_snapshot: 0 }),
+    expect.objectContaining({ product_id: 'cpu-1', gross_total_snapshot: verified.total }),
+  ]));
+  expect(verified.total).toBeGreaterThan(0);
 });
 
 test('English checkout and returns stay English despite a retired Indonesian preference',async({page,context})=>{

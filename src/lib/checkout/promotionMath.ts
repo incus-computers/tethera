@@ -16,11 +16,21 @@ export function promotionDiscount(promo:Promotion,params:PromotionValidationPara
   case "buy_x_get_y":{
    const rule=promo.buy_x_get_y;if(!rule||!Number.isInteger(rule.buy_quantity)||rule.buy_quantity<1)throw new Error("Invalid Buy X Get Y rule.");
    const matches=(item:typeof items[number],sku:string)=>item.sku===sku||item.product_id===sku||item.id===sku;
-   const buyCount=items.reduce((sum,item,i)=>sum+(eligible[i]&&matches(item,rule.buy_sku)?item.quantity??1:0),0);
-   let units=rule.buy_sku===rule.get_sku?Math.floor(buyCount/(rule.buy_quantity+1)):Math.floor(buyCount/rule.buy_quantity);
+   const qualifies=items.map((item,i)=>eligible[i]&&matches(item,rule.buy_sku));
+   const buyCount=items.reduce((sum,item,i)=>sum+(qualifies[i]?item.quantity??1:0),0);
+   const candidates=items.map((item,i)=>({i,price:item.unit_price??item.price??0,quantity:item.quantity??1,qualifies:qualifies[i]})).filter(({i})=>eligible[i]&&matches(items[i],rule.get_sku)).sort((a,b)=>a.price-b.price||a.i-b.i);
+   const giftCount=candidates.reduce((sum,item)=>sum+item.quantity,0);
+   const giftOnlyCount=candidates.reduce((sum,item)=>sum+(item.qualifies?0:item.quantity),0);
+   // Units that match both identifiers must be assigned to either the purchase or the gift.
+   let units=Math.min(giftCount,Math.floor(buyCount/rule.buy_quantity),Math.floor((buyCount+giftOnlyCount)/(rule.buy_quantity+1)));
+   let overlappingGifts=buyCount-units*rule.buy_quantity;
    weights=weights.map(()=>0);
-   const candidates=items.map((item,i)=>({item,i,price:item.unit_price??item.price??0})).filter(({item,i})=>eligible[i]&&matches(item,rule.get_sku)).sort((a,b)=>a.price-b.price||a.i-b.i);
-   for(const {item,i,price} of candidates){const count=Math.min(units,item.quantity??1);weights[i]=price*count;units-=count;}
+   for(const candidate of candidates){
+    const count=Math.min(units,candidate.qualifies?Math.min(candidate.quantity,overlappingGifts):candidate.quantity);
+    weights[candidate.i]=candidate.price*count;
+    units-=count;
+    if(candidate.qualifies)overlappingGifts-=count;
+   }
    basis=weights.reduce((a,b)=>a+b,0);if(!basis)throw new Error("Bundle requirements for Buy X Get Y promotion not met.");
    discount=percentage(basis,rule.get_discount_percent);break;
   }

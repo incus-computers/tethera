@@ -18,8 +18,8 @@ type StaffChange = { nextStatus?: string; expectedStatus?: string; notes?: strin
 
 const refunds = new BaseRepository<RefundOperation>("refund_operations");
 
-export function staffOrderView<T extends { pickup_code?: unknown }>(order: T) {
-  const { pickup_code: _pickupCode, ...view } = order;
+export function staffOrderView<T extends { pickup_code?: unknown; pickup_ready_event_id?: unknown }>(order: T) {
+  const { pickup_code: _pickupCode, pickup_ready_event_id: _pickupReadyEvent, ...view } = order;
   return view;
 }
 

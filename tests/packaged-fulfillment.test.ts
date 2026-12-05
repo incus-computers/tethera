@@ -95,10 +95,13 @@ describe("authoritative packaging and insured rates",()=>{
   expect(()=>catalogParcel(assembled,variant,1000,1,true)).toThrow(/case variant/);
   expect(catalogParcel({...assembled,specs:{assembled_shipping:{...assembled.specs.assembled_shipping,variants_share_package:true}}},variant,1000,1,true).weightGrams).toBe(15000);
  });
- it("keeps assembly service fees out of declared physical goods value",async()=>{
-  const parts:any={};for(const slot of ["cpu","motherboard","ram","storage_primary","case","psu"]){const id=randomUUID();await db.products.create({id,sku:id,name:slot,slug:id,brand:"Fixture",retail_price:1000,is_active:true,pc_builder_slot:slot,specs:{socket:"AM5",ram_type:"DDR5",wattage:850,assembled_shipping:{...profile,weight_grams:15000}}} as any);await db.inventory.create({id:randomUUID(),product_id:id,store_id:"00000000-0000-0000-0000-000000000001",stock_on_hand:5,stock_reserved:0,low_stock_threshold:1});parts[slot]={id};}
-  const result=await priceBasket(normalizeCheckout({customer:{name:"Fixture",email:"f@example.test",phone:"081234567890",customerId:"fixture"},fulfillmentType:"delivery",shippingAddress:order.shipping_address,selectedRate:{courierId:"jne",serviceCode:"jne-reg"},customPCs:[{parts,serviceTier:{id:SERVICE_TIERS.find(t=>t.price>0)!.id}}]}));
-  expect(result.assemblyFee).toBeGreaterThan(0);expect(result.packages[0].price).toBe(6000);expect(result.packages[0].weightGrams).toBe(15000);
+ it("quotes one assembled parcel for both assembly tiers and excludes service fees from insured value",async()=>{
+  const parts:any={};for(const slot of ["cpu","motherboard","ram","storage_primary","case","psu"]){const id=randomUUID();await db.products.create({id,sku:id,name:slot,slug:id,brand:"Fixture",retail_price:1000,is_active:true,pc_builder_slot:slot,specs:{socket:"AM5",ram_type:"DDR5",wattage:850,...(slot==="cpu"?{cpuPackaging:"Boxed (cooler included)"}:{}),assembled_shipping:{...profile,weight_grams:15000}}} as any);await db.inventory.create({id:randomUUID(),product_id:id,store_id:"00000000-0000-0000-0000-000000000001",stock_on_hand:5,stock_reserved:0,low_stock_threshold:1});parts[slot]={id};}
+  for (const tier of SERVICE_TIERS.filter(tier => tier.price > 0)) {
+   const result = await priceBasket(normalizeCheckout({ customer: { name: "Fixture", email: "f@example.test", phone: "081234567890", customerId: "fixture" }, fulfillmentType: "delivery", shippingAddress: order.shipping_address, selectedRate: { courierId: "jne", serviceCode: "jne-reg" }, customPCs: [{ parts, serviceTier: { id: tier.id } }] }));
+   expect(result.assemblyFee).toBe(tier.price);
+   expect(result.packages).toEqual([expect.objectContaining({ id: parts.case.id, price: 6000, weightGrams: 15000, handling: "fragile" })]);
+  }
  });
  it("quotes checkout shipping from server SKU data despite forged browser measurements/value",async()=>{
   const response=await ratesPOST(new NextRequest("http://localhost/api/checkout/shipping-rates",{method:"POST",headers:{cookie:fixtureCookie("alex.gamer@example.com")},body:JSON.stringify({shippingAddress:{postalCode:"10730"},items:[{id:product.id,quantity:2,price:1,weightGrams:1}]})}));

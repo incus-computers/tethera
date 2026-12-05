@@ -47,6 +47,18 @@ describe("Midtrans isolated HTTP fixtures",()=>{
   await expect(initiateHostedPayment("order")).rejects.toThrow(/unknown/);await expect(initiateHostedPayment("order")).rejects.toThrow(/unknown/);
   expect(creates).toBe(1);expect(statusReads).toBe(1);
  });
+ it.each([["expire", "cancelled"], ["settlement", "review"]] as const)("returns the reconciled state for %s evidence", async (transactionStatus, state) => {
+  const fetcher = vi.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/rpc/prepare_midtrans_attempt")) return Response.json({ success: true, may_create: false, attempt });
+    if (url.endsWith("/status")) return Response.json({ ...evidence, transaction_status: transactionStatus });
+    if (url.includes("/rpc/apply_midtrans_evidence")) return Response.json({ state });
+    throw new Error("Unexpected fixture URL");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  await expect(initiateHostedPayment("order")).resolves.toEqual({ success: false, state });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+ });
  it("uses independent status evidence instead of a notification's claimed settlement",async()=>{
   const payload={order_id:attempt.provider_order_id,status_code:"200",gross_amount:"1000.00",transaction_status:"settlement",transaction_id:"provider-tx",signature_key:""};
   payload.signature_key=createHash("sha512").update(payload.order_id+payload.status_code+payload.gross_amount+process.env.MIDTRANS_SERVER_KEY).digest("hex");

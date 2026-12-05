@@ -6,6 +6,8 @@ import type { AdminUser } from "@/lib/auth/adminAuth";
 import { hasPermission } from "@/lib/auth/rbac";
 import { auditIdentity, staffAuditActor } from "@/lib/admin/audit";
 import { writeCatalog } from "@/lib/admin/catalogWrites";
+import { AdminInputError } from "@/lib/admin/input";
+import { checkPublishedPrice } from "@/lib/admin/productInput";
 import type { CsvImportPreviewItem } from "@/lib/csv/productCsv";
 import { BaseRepository, DatabaseError, db, getServerSupabase, type PcBuilderSlot, type Product, type StoreInventory } from "@/lib/db";
 import { FLAGSHIP_STORE_ID } from "@/lib/db/repositories/stores.repository";
@@ -49,8 +51,11 @@ function prepareRow(item: CsvImportPreviewItem, batchKey: string | undefined, ac
   const categorySlot = item.categorySlot !== undefined ? item.categorySlot : slots[item.categorySlug];
   const patch: Partial<Product> = {
     name: item.name, brand: item.brand, category_slug: item.categorySlug,
-    retail_price: item.retailPrice, sale_price: item.salePrice,
-    cost_price: item.costPrice ?? Math.round(item.retailPrice * 0.8), is_active: item.status === "ACTIVE",
+    retail_price: item.retailPrice,
+    ...(item.salePrice !== undefined && { sale_price: item.salePrice }),
+    ...(item.costPrice !== undefined && { cost_price: item.costPrice }),
+    ...(item.status !== undefined && { is_active: item.status === "ACTIVE" }),
+    ...(item.warrantyMonths !== undefined && { warranty_months: item.warrantyMonths }),
     category_id: item.categoryId ?? null,
     ...(categorySlot !== undefined ? { pc_builder_slot: categorySlot } : {}),
     ...(item.description ? { description: item.description } : {}),
@@ -77,10 +82,16 @@ export async function importStaffCatalog(
   const client = getServerSupabase();
   const inventoryAllowed = hasPermission(user.role, "inventory:adjust");
   if (client) {
+    const version = await client.from("application_schema_versions").select("version")
+      .eq("version", "20261204090000_safe_catalog_import_defaults").maybeSingle();
+    if (version.error || !version.data) {
+      throw new StockAdjustmentError("Apply the safe catalogue import migration before importing a CSV.", 409);
+    }
     const { data, error } = await client.rpc("commit_staff_catalog_import", {
       p_id: id, p_key: key, p_fingerprint: fingerprint, p_rows: rows,
       p_actor: { ...actor, importFilename: fileName }, p_inventory_allowed: inventoryAllowed,
     });
+    if (error?.code === "PT422") throw new AdminInputError("price", error.message);
     if (error?.code === "PT403" || error?.code === "PT409" || error?.code === "PT404" || error?.code === "22023") {
       throw new StockAdjustmentError(error.message, error.code === "22023" ? 400 : Number(error.code.slice(2)));
     }
@@ -106,7 +117,7 @@ export async function importStaffCatalog(
       if (row.needsExisting && !existing) {
         throw new StockAdjustmentError("A SKU from the exported stock snapshot no longer exists. Refresh the export.");
       }
-      const stock = row.stock ?? (!existing || existing.id === row.productId ? { newStockOnHand: 10 } : null);
+      const stock = row.stock;
       if (stock && !inventoryAllowed) throw new StockAdjustmentError("Inventory adjustment permission required.", 403);
       if (!existing && row.stock?.deltaQuantity != null && row.stock.deltaQuantity < 0) {
         throw new StockAdjustmentError("A new product cannot start with a negative stock delta.");
@@ -117,13 +128,18 @@ export async function importStaffCatalog(
       const productId = existing?.id ?? row.productId;
       const action = existing ? "updated" : "created";
       const productBefore = await rawProducts.findById(productId);
+      if (existing?.sale_price != null && row.patch.sale_price === undefined &&
+          row.patch.retail_price !== undefined && existing.sale_price > row.patch.retail_price) {
+        throw new StockAdjustmentError(`The existing sale price for ${row.sku} exceeds the new retail price. Supply a new sale_price or enter CLEAR.`);
+      }
       const product = existing
         ? await writeCatalog("product", "update", productId, row.patch, user, req)
         : await writeCatalog("product", "create", productId, {
           sku: row.sku, slug: row.slug, images: [fallbackImage], pc_builder_slot: null,
-          warranty_months: 24, specs: {}, variations: [],
+          warranty_months: 0, sale_price: null, cost_price: null, specs: {}, variations: [],
           description: `${row.patch.brand} ${row.patch.name} high performance hardware.`,
           ...row.patch,
+          is_active: row.patch.is_active === true && stock !== null && row.patch.warranty_months != null,
         }, user, req);
       if (!product) throw new DatabaseError("commitCatalogImport", "products", "PT409");
       const adjustment = stock && await adjustStock({
@@ -165,6 +181,7 @@ export async function undoCatalogImport(id: string, user: AdminUser, req: NextRe
   const client = getServerSupabase();
   if (client) {
     const { data, error } = await client.rpc("undo_staff_catalog_import", { p_id: id, p_actor: actor });
+    if (error?.code === "PT422") throw new StockAdjustmentError(error.message, 409);
     if (error?.code === "PT404" || error?.code === "PT409") throw new StockAdjustmentError(error.message, Number(error.code.slice(2)));
     if (error || !data) throw new DatabaseError("undoCatalogImport", "staff_catalog_imports", error?.code);
     return data as string;
@@ -191,11 +208,19 @@ export async function undoCatalogImport(id: string, user: AdminUser, req: NextRe
       }
       if (!row.productBefore) {
         const balances = await db.inventory.findMany({ product_id: productId });
-        if (balances.some(balance => balance.store_id !== FLAGSHIP_STORE_ID) || await variants.count({ product_id: productId }) ||
+        if (balances.some(balance => !row.stockAfter || balance.store_id !== FLAGSHIP_STORE_ID) || await variants.count({ product_id: productId }) ||
           await orderItems.count({ product_id: productId })) throw new StockAdjustmentError(`Product ${sku} has been used since this import.`, 409);
         await rawProducts.update(productId, { is_active: false });
       } else {
         const before = row.productBefore;
+        if (product.is_active !== before.is_active || product.retail_price !== before.retail_price || product.sale_price !== before.sale_price) {
+          try {
+            checkPublishedPrice(before.is_active, before.retail_price, before.sale_price, "product");
+          } catch (error) {
+            if (!(error instanceof AdminInputError)) throw error;
+            throw new StockAdjustmentError(error.message, 409);
+          }
+        }
         if (before.category_id && !await db.categories.findById(before.category_id)) {
           throw new StockAdjustmentError(`The previous category for ${sku} has been deleted.`, 409);
         }

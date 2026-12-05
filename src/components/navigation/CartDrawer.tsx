@@ -15,10 +15,12 @@ import {
   Plus,
 } from "lucide-react";
 import { useCartStore, cartAssemblyFee, CartStandardItem, CartCustomPC } from "../../lib/store/useCartStore";
+import { useAuthStore } from "@/lib/store/useAuthStore";
 import { formatRupiah } from "../../lib/utils/currency";
 import { MOCK_COMPONENTS, PREBUILT_SYSTEMS } from "../../lib/data/mockHardware";
 import { cartPartSummary } from "../../lib/builder/cartParts";
 import { estimateShippingInsurance } from "@/lib/shipping/insurance";
+import { PICKUP_CONFIRMATION } from "@/lib/storefront/pickup";
 export function getItemPricing(cartItem: CartStandardItem) {
   const item = cartItem.item;
   const mock = MOCK_COMPONENTS.find((m) => m.id === item.id);
@@ -89,6 +91,9 @@ export function getCustomPCPricing(pc: CartCustomPC) {
 function CartDrawerComponent() {
   const {t}=useTranslation();
   const [isMounted, setIsMounted] = useState(false);
+  const [discountCode, setDiscountCode] = useState("");
+  const [discountError, setDiscountError] = useState("");
+  const [checkingDiscount, setCheckingDiscount] = useState(false);
 
   useEffect(() => {
     setIsMounted(true);
@@ -102,6 +107,8 @@ function CartDrawerComponent() {
     removeItem,
     updateQuantity,
     removeCustomPC,
+    cartPromotion,
+    setCartPromotion,
   } = useCartStore();
 
   useEffect(() => {
@@ -137,7 +144,43 @@ function CartDrawerComponent() {
       totalSavings: savings,
     };
   }, [items, customPCs]);
-  const insuranceEstimate = estimateShippingInsurance(subtotal - cartAssemblyFee(customPCs));
+  const merchandiseSubtotal = cartPromotion?.subtotal ?? subtotal - cartAssemblyFee(customPCs);
+  const itemsAndAssembly = cartPromotion ? cartPromotion.subtotal + cartPromotion.assemblyFee : subtotal;
+  const insuranceEstimate = estimateShippingInsurance(merchandiseSubtotal);
+  const prebuilts = customPCs.filter((pc) => pc.isPrebuilt);
+
+  async function applyDiscount(event: React.FormEvent) {
+    event.preventDefault();
+    if (checkingDiscount || !discountCode.trim()) return;
+    setCheckingDiscount(true);
+    setDiscountError("");
+    const auth = useAuthStore.getState();
+    try {
+      const response = await fetch("/api/checkout/promotion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: discountCode.trim(), items, customPCs }),
+      });
+      const preview = await response.json();
+      const currentCart = useCartStore.getState();
+      const currentAuth = useAuthStore.getState();
+      if (currentCart.items !== items || currentCart.customPCs !== customPCs ||
+          currentAuth.signOutVersion !== auth.signOutVersion || currentAuth.user?.id !== auth.user?.id) {
+        setDiscountError("Your cart or sign-in changed. Apply the code again.");
+        return;
+      }
+      if (!response.ok || !preview.success) {
+        setDiscountError(preview.error || preview.detail || "Could not apply the discount code.");
+        return;
+      }
+      setCartPromotion(preview);
+      setDiscountCode("");
+    } catch {
+      setDiscountError("Could not check the discount code. Please try again.");
+    } finally {
+      setCheckingDiscount(false);
+    }
+  }
 
   // Close on Escape key when the cart is open
   useEffect(() => {
@@ -218,6 +261,7 @@ function CartDrawerComponent() {
                 {/* Custom PC Systems & Prebuilts in Cart */}
                 {customPCs.map((pc) => {
                   const pcPricing = getCustomPCPricing(pc);
+                  const promotionLine = pc.isPrebuilt ? cartPromotion?.lines[items.length + prebuilts.indexOf(pc)] : undefined;
                   const { rows, customized } = cartPartSummary(pc);
                   return (
                     <div
@@ -245,7 +289,7 @@ function CartDrawerComponent() {
                             </span>
                             <h4 className="text-sm font-bold text-zinc-900 dark:text-white mt-1.5 whitespace-normal break-words leading-snug">{pc.name}</h4>
                             <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                              {pc.serviceTier.name} ({pc.serviceTier.leadTime})
+                              {pc.serviceTier.name} ({pc.isPrebuilt ? t(PICKUP_CONFIRMATION) : pc.serviceTier.leadTime})
                             </p>
                           </div>
                         </div>
@@ -278,7 +322,16 @@ function CartDrawerComponent() {
 
                       <div className="flex justify-end pt-2">
                         <div className="text-right">
-                          {pcPricing.hasDiscount ? (
+                          {promotionLine && promotionLine.discount > 0 ? (
+                            <>
+                              <s className="block text-xs text-slate-500 dark:text-zinc-400">
+                                {formatRupiah(promotionLine.beforeDiscount)}
+                              </s>
+                              <span className="text-base font-black text-zinc-900 dark:text-zinc-100">
+                                {formatRupiah(promotionLine.gross)}
+                              </span>
+                            </>
+                          ) : pcPricing.hasDiscount ? (
                             <>
                               <div className="text-xs line-through text-slate-400 dark:text-zinc-500">
                                 {formatRupiah(pcPricing.originalPrice)}
@@ -302,8 +355,9 @@ function CartDrawerComponent() {
                 })}
 
                 {/* Standard Items */}
-                {items.map((cartItem) => {
+                {items.map((cartItem, index) => {
                   const pricing = getItemPricing(cartItem);
+                  const promotionLine = cartPromotion?.lines[index];
                   return (
                     <div
                       key={cartItem.id}
@@ -333,7 +387,16 @@ function CartDrawerComponent() {
 
                         {/* Price per 1 quantity on top of quantity: Slashed price first, then actual price, then -X% red badge */}
                         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
-                          {pricing.hasDiscount ? (
+                          {promotionLine && promotionLine.discount > 0 ? (
+                            <>
+                              <s className="text-xs text-slate-500 dark:text-zinc-400">
+                                {formatRupiah(promotionLine.beforeDiscount)}
+                              </s>
+                              <span className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                                {formatRupiah(promotionLine.gross)}
+                              </span>
+                            </>
+                          ) : pricing.hasDiscount ? (
                             <>
                               <span className="text-xs line-through text-slate-400 dark:text-zinc-500">
                                 {formatRupiah(pricing.originalPrice)}
@@ -423,14 +486,43 @@ function CartDrawerComponent() {
           {/* Footer Summary & Checkout */}
           {(items.length > 0 || customPCs.length > 0) && (
             <div className="p-5 sm:p-6 bg-slate-50 dark:bg-zinc-950/90 border-t border-slate-200 dark:border-zinc-800 space-y-4 shrink-0 max-h-[75dvh] overflow-y-auto overscroll-contain scrollbar-thin">
+              {cartPromotion ? (
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span>{t("Discount code")} <strong>{cartPromotion.code}</strong></span>
+                  <button type="button" className="text-xs underline underline-offset-2"
+                    onClick={() => { setCartPromotion(null); setDiscountError(""); }}>
+                    {t("Remove discount")}
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={applyDiscount}>
+                  <label htmlFor="cart-discount-code" className="mb-1.5 block text-xs font-medium">{t("Discount code")}</label>
+                  <div className="flex gap-2">
+                    <input id="cart-discount-code" value={discountCode} maxLength={80} autoComplete="off" spellCheck={false}
+                      onChange={(event) => { setDiscountCode(event.target.value); setDiscountError(""); }}
+                      className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                    <button type="submit" disabled={checkingDiscount || !discountCode.trim()}
+                      className="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50 dark:border-zinc-700">
+                      {checkingDiscount ? t("Checking…") : t("Apply")}
+                    </button>
+                  </div>
+                </form>
+              )}
+              {discountError && <p role="alert" className="text-xs text-red-700 dark:text-red-400">{t(discountError)}</p>}
               <div className="space-y-1.5 text-xs text-slate-600 dark:text-zinc-400 pt-1">
                 <div className="flex justify-between gap-3">
                   <span>{t("Items and assembly")}</span>
                   <span className="text-right tabular-nums">
                     {totalSavings > 0 && <span className="mr-2 text-slate-500 line-through dark:text-zinc-500">{formatRupiah(originalSubtotal)}</span>}
-                    {formatRupiah(subtotal)}
+                    {formatRupiah(itemsAndAssembly)}
                   </span>
                 </div>
+                {cartPromotion && (
+                  <div className="flex justify-between gap-3">
+                    <span>{t("Discount")}</span>
+                    <span>−{formatRupiah(cartPromotion.amount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <Link href="/shipping-insurance" onClick={closeCart} className="underline underline-offset-2">
                     {t("Shipping insurance (estimate)")}
@@ -441,7 +533,7 @@ function CartDrawerComponent() {
                   <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t("Estimated subtotal for delivery")}</span>
                   <div className="text-right tabular-nums">
                     <span className="block text-xl font-bold text-zinc-900 dark:text-zinc-100 sm:text-2xl">
-                      {formatRupiah(subtotal + insuranceEstimate)}
+                      {formatRupiah(itemsAndAssembly - (cartPromotion?.amount ?? 0) + insuranceEstimate)}
                     </span>
                   </div>
                 </div>

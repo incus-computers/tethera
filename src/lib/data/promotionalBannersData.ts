@@ -59,7 +59,7 @@ export const CANONICAL_PROMO_BANNERS: DynamicBannerSlide[] = [
     title: "ASUS ROG GeForce RTX 4080 SUPER Matrix",
     highlight: "Direct Factory Sealed Inventory • In Stock",
     description:
-      "Flagship allocation from ASUS Indonesia. Integrated liquid cooling loop with 360mm radiator ready for 60-minute pickup or express dispatch.",
+      "Flagship allocation from ASUS Indonesia with an integrated liquid cooling loop and 360mm radiator. Click & Collect is available after confirmation.",
     cta_text: "Explore ROG Hardware",
     cta_link: "/components/gpu",
     image_url:
@@ -75,9 +75,9 @@ export const CANONICAL_PROMO_BANNERS: DynamicBannerSlide[] = [
     badge: "Flagship In Stock",
     badge_type: "hot",
     title: "RTX 4070 Ti SUPER & 4080 SUPER Drop",
-    highlight: "Ready for Pickup at Mangga Dua in 60 Minutes",
+    highlight: "Click & Collect at Mangga Dua after confirmation",
     description:
-      "Direct factory-sealed stock from ASUS ROG, MSI, and Gigabyte. Reserve online with instant post-payment stock lock, or have your custom GPU setup assembled same-day.",
+      "Direct factory-sealed stock from ASUS ROG, MSI, and Gigabyte. Order online for delivery or collection once the store confirms readiness.",
     cta_text: "Shop Graphics Cards",
     cta_link: "/components/gpu",
     secondary_cta_text: "View Stock",
@@ -130,10 +130,10 @@ export const CANONICAL_PROMO_BANNERS: DynamicBannerSlide[] = [
     type: "content",
     badge: "Omnichannel Service",
     badge_type: "flagship",
-    title: "60-Minute In-Store Click & Collect",
+    title: "In-Store Click & Collect",
     highlight: "Order Online • Collect in Mangga Dua Mall",
     description:
-      "Need parts right away? Order before 4:00 PM for 60-minute pickup from our Mangga Dua Mall Store (Lt. 3 No. 36). Secure 4-digit pickup PIN sent straight to your WhatsApp and Email upon payment.",
+      "Order online and wait for pickup confirmation before visiting the Incus Store at Mangga Dua Mall (Lt. 3 No. 36). Bring your 4-digit pickup code when you collect.",
     cta_text: "Browse All Inventory",
     cta_link: "/components",
     secondary_cta_text: "Store Details",

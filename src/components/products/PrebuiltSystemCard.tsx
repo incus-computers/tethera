@@ -1,4 +1,5 @@
 "use client";
+import { PREBUILT_SERVICE_TIER } from "@/lib/storefront/pickup";
 
 import React from "react";
 import Image from "next/image";
@@ -54,11 +55,7 @@ export function PrebuiltSystemCard({
         psu: { name: rig.psu } as any,
         os: { name: rig.os } as any,
       },
-      serviceTier: {
-        name: "Standard 24h Burn-In Verification",
-        price: 0,
-        leadTime: "Ready in 60 Mins",
-      },
+      serviceTier: PREBUILT_SERVICE_TIER,
       totalPrice: activePrice,
       originalPrice: hasDiscount ? rig.price : undefined,
       wattage: 750,

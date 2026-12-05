@@ -8,6 +8,7 @@ import { AuthError } from "./errors";
 
 export type SessionKind = "customer" | "admin";
 export const SESSION_COOKIES = { customer: "tethera_customer_token", admin: "tethera_admin_token" };
+export const GUEST_CHECKOUT_COOKIE = "tethera_guest_token";
 export function tokenHash(token: string) { return createHash("sha256").update(token).digest("hex"); }
 export function authClient() {
   if (isDemoMode()) throw new AuthError("External authentication is disabled in demo mode.", 503);
@@ -82,8 +83,9 @@ export async function revokeSession(req: NextRequest, kind: SessionKind) {
     }
   }
 }
-export function clearSessionCookie(response: NextResponse, kind: SessionKind) {
-  response.cookies.set(SESSION_COOKIES[kind], "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
+export function clearSessionCookie(response: NextResponse, kind: SessionKind | "guest") {
+  const name = kind === "guest" ? GUEST_CHECKOUT_COOKIE : SESSION_COOKIES[kind];
+  response.cookies.set(name, "", { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
 }
 
 function staffOrigin(req: NextRequest) {

@@ -18,6 +18,48 @@ describe("Staff audit database writes", () => {
     pg = await bootstrapPostgres();
   });
 
+  it("retains export range and order IDs in the immutable audit log as the service role", async () => {
+    const details = {
+      period: "custom", from: "2026-12-01", to: "2026-12-02", start_at: "2026-11-30T17:00:00.000Z",
+      end_before: "2026-12-02T17:00:00.000Z", scope: "completed", batch: 1, row_count: 2, order_ids: ["order-a", "order-b"],
+    };
+    await pg.exec("set role service_role");
+    try {
+      const recorded = await pg.query("insert into public.admin_audit_logs (actor_id, actor_name, role, action, entity_type, entity_id, after_state) values ($1,$2,'SUPER_ADMIN','ORDER_HISTORY_EXPORT','order_history_export',$3,$4::jsonb) returning after_state", [
+        actor.id, actor.name, randomUUID(), JSON.stringify({ ...details, customer_email: "private@example.test" }),
+      ]);
+      expect(recorded.rows).toEqual([{ after_state: details }]);
+      const sanitised = await pg.query("select public.staff_audit_state('order_history_export', $1::jsonb) as state", [
+        JSON.stringify({ scope: "all", order_ids: ["order-a", { customer_name: "Private" }] }),
+      ]);
+      expect(sanitised.rows).toEqual([{ state: { scope: "all" } }]);
+    } finally {
+      await pg.exec("reset role");
+    }
+  });
+
+  it("enforces positive prices on publication and rolls back rejected product and variant writes", async () => {
+    const id = "fixture-price-gate";
+    const product = (p_operation: string, p_patch: object) => command("write_staff_catalog", {
+      p_entity: "product", p_operation, p_id: id, p_patch,
+    });
+    const draft = { name: "Unpriced fixture", slug: id, sku: id, brand: "Fixture", retail_price: 0 };
+    await expect(product("create", draft)).rejects.toMatchObject({ code: "PT422" });
+    await expect(product("create", { ...draft, is_active: false })).resolves.toMatchObject({ is_active: false });
+    await expect(product("update", { is_active: true })).rejects.toMatchObject({ code: "PT422" });
+    await product("update", { retail_price: 1000, is_active: true });
+    await expect(product("update", { sale_price: 0 })).rejects.toMatchObject({ code: "PT422" });
+
+    const variation = { id: id + "-variant", name: "Black", sku: id + "-variant", price: 1000, salePrice: 0, attributes: { Colour: "Black" } };
+    await expect(product("update", { name: "Failed edit", variations: [variation] })).rejects.toMatchObject({ code: "PT422" });
+    expect((await pg.query("select name from public.products where id = $1", [id])).rows).toEqual([{ name: draft.name }]);
+    await product("update", { variations: [{ ...variation, isActive: false }] });
+    await expect(product("update", { variations: [{ ...variation, isActive: true }] })).rejects.toMatchObject({ code: "PT422" });
+    await product("update", { variations: [{ ...variation, isActive: true, salePrice: 500 }] });
+    expect((await pg.query("select is_active, sale_price from public.product_variants where id = $1", [variation.id])).rows)
+      .toEqual([{ is_active: true, sale_price: "500.00" }]);
+  });
+
   it("saves banner framing with the original image and rolls back invalid crop updates", async () => {
     const staff = { ...actor, role: "SUPER_ADMIN" };
     const image_crop = { x: 25, y: 70, zoom: 1.5 };
@@ -63,12 +105,14 @@ describe("Staff audit database writes", () => {
     await pg.exec(`insert into public.products(id,sku,slug,name,brand,retail_price)
       values ('atomic-existing','ATOMIC-A','atomic-existing','Original first','Fixture',1000),
              ('atomic-last','ATOMIC-Z','atomic-last','Original last','Fixture',1000);
+      update public.products set is_active = false, sale_price = 800, cost_price = 600, warranty_months = 12 where id = 'atomic-existing';
+      update public.products set warranty_months = 18 where id = 'atomic-last';
       insert into public.store_inventory(product_id,store_id,stock_on_hand)
       values ('atomic-existing','${storeId}',10),('atomic-last','${storeId}',5);`);
     const rows = [
       { sku: "ATOMIC-A", productId: "unused-a", patch: { name: "First update", specs: { fixture: "new" } }, stock: { deltaQuantity: 2 }, stockKey: "atomic-csv-1" },
       { sku: "ATOMIC-M", productId: "atomic-created", slug: "atomic-created", patch: { name: "New row", brand: "Fixture", retail_price: 1200 } },
-      { sku: "ATOMIC-Z", productId: "unused-z", patch: { name: "Last update" }, stock: { newStockOnHand: 8, expectedStock: 4 } },
+      { sku: "ATOMIC-Z", productId: "unused-z", patch: { name: "Last update", warranty_months: 0 }, stock: { newStockOnHand: 8, expectedStock: 4 } },
     ];
     const commit = async (input: object[]) => {
       const json = JSON.stringify(input);
@@ -98,9 +142,16 @@ describe("Staff audit database writes", () => {
       await pg.exec("alter table public.admin_audit_logs drop constraint fixture_no_bulk_audit");
     }
     const receipt = await commit(valid);
-    expect(receipt.summary).toEqual({ created: 1, updated: 2, stockAdjusted: 3, total: 3 });
+    expect(receipt.summary).toEqual({ created: 1, updated: 2, stockAdjusted: 2, total: 3 });
     expect(receipt.rows.map((row: any) => row.sku)).toEqual(["ATOMIC-A", "ATOMIC-M", "ATOMIC-Z"]);
-    expect(receipt.rows.every((row: any) => row.movementId)).toBe(true);
+    expect(receipt.rows.map((row: any) => Boolean(row.movementId))).toEqual([true, false, true]);
+    expect((await pg.query("select is_active, warranty_months, cost_price from public.products where id = 'atomic-created'")).rows)
+      .toEqual([{ is_active: false, warranty_months: 0, cost_price: null }]);
+    expect((await pg.query("select id from public.store_inventory where product_id = 'atomic-created'")).rows).toEqual([]);
+    expect((await pg.query("select sale_price, cost_price, is_active, warranty_months from public.products where id = 'atomic-existing'")).rows)
+      .toEqual([{ sale_price: "800.00", cost_price: "600.00", is_active: false, warranty_months: 12 }]);
+    expect((await pg.query("select warranty_months from public.products where id = 'atomic-last'")).rows)
+      .toEqual([{ warranty_months: 0 }]);
     expect(await commit(valid)).toEqual(receipt);
     await expect(commit(rows)).rejects.toMatchObject({ code: "PT409" });
     expect((await pg.query("select stock_on_hand from public.store_inventory where product_id = 'atomic-existing'")).rows)
@@ -120,11 +171,13 @@ describe("Staff audit database writes", () => {
     const completion = await undo();
     expect((await undo()).rows).toEqual(completion.rows);
     await expect(commit(valid)).rejects.toMatchObject({ code: "PT409", message: "This import was undone. Start a new import to apply the file again." });
-    expect((await pg.query("select name, specs, is_active, stock_on_hand from public.products p join public.store_inventory i on p.id = i.product_id where sku like 'ATOMIC-%' order by sku")).rows)
-      .toEqual([{ name: "Original first", specs: {}, is_active: true, stock_on_hand: 10 },
+    expect((await pg.query("select name, specs, is_active, coalesce(stock_on_hand, 0) stock_on_hand from public.products p left join public.store_inventory i on p.id = i.product_id where sku like 'ATOMIC-%' order by sku")).rows)
+      .toEqual([{ name: "Original first", specs: {}, is_active: false, stock_on_hand: 10 },
         { name: "New row", specs: {}, is_active: false, stock_on_hand: 0 },
         { name: "Original last", specs: {}, is_active: true, stock_on_hand: 5 }]);
-    expect((await pg.query("select count(*)::int n from public.inventory_adjustment_ledger where product_id like 'atomic-%'")).rows).toEqual([{ n: 6 }]);
+    expect((await pg.query("select warranty_months from public.products where id = 'atomic-last'")).rows)
+      .toEqual([{ warranty_months: 18 }]);
+    expect((await pg.query("select count(*)::int n from public.inventory_adjustment_ledger where product_id like 'atomic-%'")).rows).toEqual([{ n: 4 }]);
     const history = await pg.query<{ imports: any[] }>("select public.list_staff_catalog_imports(0) imports");
     expect(history.rows[0].imports).toEqual(expect.arrayContaining([expect.objectContaining({ id: receipt.id, canUndo: false, rolledBackAt: expect.any(String) })]));
     const legacyId = randomUUID();

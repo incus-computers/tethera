@@ -19,6 +19,66 @@ describe("complete migrations on disposable PostgreSQL",()=>{
  it("bootstraps the exact baseline and all migrations and reports readiness",async()=>{
   expect((await pg.query<{ready:boolean}>("select public.application_schema_health() ready")).rows[0].ready).toBe(true);
  });
+ it("updates only unchanged pickup banner fields on existing installations", async () => {
+  const file = "20261205120000_pickup_banner_copy.sql";
+  const existing = await bootstrapPostgres({ beforeMigration: file });
+  try {
+   await existing.exec(`
+    update public.promotional_banners set highlight = 'Ready for Pickup at Mangga Dua in 60 Minutes',
+      description = 'Custom merchant description' where id = 'banner-3';
+    update public.promotional_banners set title = 'Custom collection banner',
+      description = 'Need parts right away? Order before 4:00 PM for 60-minute pickup from our Mangga Dua Mall Store (Lt. 3 No. 36). Secure 4-digit pickup PIN sent straight to your WhatsApp and Email upon payment.'
+      where id = 'banner-6';
+   `);
+   const migration = fs.readFileSync(`supabase/migrations/${file}`, "utf8");
+   await existing.exec(migration);
+   await existing.exec(migration);
+   const { rows } = await existing.query("select title, highlight, description from public.promotional_banners where id in ('banner-3','banner-6') order by id");
+   expect(rows).toEqual([
+    expect.objectContaining({ highlight: "Click & Collect at Mangga Dua after confirmation", description: "Custom merchant description" }),
+    expect.objectContaining({ title: "Custom collection banner", description: expect.stringContaining("wait for pickup confirmation") }),
+   ]);
+  } finally {
+   await existing.close();
+  }
+ }, 30_000);
+ it("reports ready only after the warranty submission and item-list migrations are installed", async () => {
+  const claimsMigration = "20261203090000_customer_warranty_claims.sql";
+  const beforeWarranty = await bootstrapPostgres({ beforeMigration: claimsMigration });
+  const ready = async () => (await beforeWarranty.query<{ ready: boolean }>("select public.application_schema_health() ready")).rows[0].ready;
+  const apply = (file: string) => beforeWarranty.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
+  try {
+   expect(await ready()).toBe(true);
+   // Install the new check on the historical schema to test the missing-feature state.
+   await apply("20261205100000_warranty_schema_readiness.sql");
+   expect(await ready()).toBe(false);
+   await apply(claimsMigration);
+   expect(await ready()).toBe(false);
+   await apply("20261204140000_item_warranty_claims.sql");
+   expect(await ready()).toBe(true);
+  } finally {
+   await beforeWarranty.close();
+  }
+ }, 30_000);
+ it.each([
+  ["missing claim RPC", "alter function public.submit_warranty_claim(text,text,text,integer,text) rename to temporarily_missing_warranty_claim",
+   "alter function public.temporarily_missing_warranty_claim(text,text,text,integer,text) rename to submit_warranty_claim"],
+  ["missing warranty column", "alter table public.return_requests rename column warranty_quantity to temporarily_missing_quantity",
+   "alter table public.return_requests rename column temporarily_missing_quantity to warranty_quantity"],
+  ["lost service grant", "revoke execute on function public.read_customer_warranty_items(text,integer,integer) from service_role",
+   "grant execute on function public.read_customer_warranty_items(text,integer,integer) to service_role"],
+  ["exposed claim RPC", "grant execute on function public.submit_warranty_claim(text,text,text,integer,text) to authenticated",
+   "revoke execute on function public.submit_warranty_claim(text,text,text,integer,text) from authenticated"],
+  ["exposed warranty column", "grant select(warranty_quantity) on public.return_requests to anon",
+   "revoke select(warranty_quantity) on public.return_requests from anon"],
+ ])("rejects %s even with the readiness migration recorded", async (_scenario, change, restore) => {
+  await pg.transaction(async tx => {
+   await tx.exec(change);
+   expect((await tx.query<{ready:boolean}>("select public.application_schema_health() ready")).rows[0].ready).toBe(false);
+   await tx.exec(restore);
+   expect((await tx.query<{ready:boolean}>("select public.application_schema_health() ready")).rows[0].ready).toBe(true);
+  });
+ });
  it("deletes empty custom categories and protects built-ins and product assignments", async () => {
   await pg.exec(`
     insert into public.categories (id, name, slug, sort_order) values

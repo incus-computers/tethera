@@ -5,6 +5,7 @@ import { getServerSupabase } from "@/lib/db/client";
 import { DatabaseError } from "@/lib/db/errors";
 import { demoTransaction } from "@/lib/inventory/demoTransaction";
 import { BackgroundJob,JobKind,JobStatus,JobError } from "./types";
+import { assertCurrentPickupNotice, isPickupNotice } from "./pickupNotice";
 export const jobs=new BaseRepository<BackgroundJob>("background_jobs");
 export const jobEvents=new BaseRepository<any>("background_job_events");
 export async function jobRpc(name:string,args:Record<string,unknown>){
@@ -33,9 +34,26 @@ export async function claimJob():Promise<BackgroundJob|null>{
  });
 }
 async function leased(job:BackgroundJob){const current=await jobs.findById(job.id);if(!current||current.status!=="running"||current.lease_token!==job.lease_token||Date.parse(current.lease_until||"")<=Date.now())throw new JobError("lease_lost","review");return current;}
-export async function startRemote(job:BackgroundJob,request:any):Promise<BackgroundJob>{
- if(getServerSupabase())return jobRpc("start_background_request",{p_id:job.id,p_token:job.lease_token,p_request:request});
- return demoTransaction(async()=>{const current=await leased(job);if(current.request&&JSON.stringify(current.request)!==JSON.stringify(request))throw new JobError("request_changed","review");return (await jobs.update(job.id,{request,remote_started_at:current.remote_started_at||new Date().toISOString()}))!;});
+export async function startRemote(job: BackgroundJob, request: any): Promise<BackgroundJob> {
+ if (getServerSupabase()) {
+  try {
+   return await jobRpc("start_background_request", { p_id: job.id, p_token: job.lease_token, p_request: request });
+  } catch (error) {
+   if (error instanceof DatabaseError && error.code === "PT410") {
+    throw new JobError("pickup_no_longer_ready", job.remote_started_at ? "review" : "cancelled");
+   }
+   throw error;
+  }
+ }
+ return demoTransaction(async () => {
+  const current = await leased(job);
+  if (isPickupNotice(current)) {
+   const { ordersRepository } = await import("@/lib/db/repositories/orders.repository");
+   assertCurrentPickupNotice(current, await ordersRepository.findById(current.payload.orderId));
+  }
+  if (current.request && JSON.stringify(current.request) !== JSON.stringify(request)) throw new JobError("request_changed", "review");
+  return (await jobs.update(job.id, { request, remote_started_at: current.remote_started_at || new Date().toISOString() }))!;
+ });
 }
 export async function finishJob(job:BackgroundJob,status:JobStatus,code:string|null=null,providerId:string|null=null){
  if(getServerSupabase())return jobRpc("finish_background_job",{p_id:job.id,p_token:job.lease_token,p_status:status,p_code:code,p_provider_id:providerId});

@@ -1,6 +1,6 @@
 "use client";
 import { IncusLogo } from "@/components/navigation/IncusLogo";
-import { usePagedCollection, CollectionControls } from "@/components/ui/CollectionPager";
+import { usePagedCollection, CollectionControls, PageButtons } from "@/components/ui/CollectionPager";
 import { MEDIA_ACCEPT } from "@/lib/media/policy";
 
 import { BackgroundJobsPanel } from "@/components/admin/BackgroundJobsPanel";
@@ -65,6 +65,8 @@ import {
 } from "lucide-react";
 import { useAdminStore } from "@/lib/store/useAdminStore";
 import { formatRupiah } from "@/lib/utils/currency";
+import { pickupReadyConfirmation } from "@/lib/utils/orderWorkflow";
+import { formatReportAmount, summarizeProductSales, summarizeSalesReport, type ReportLine, type SalesReportData } from "@/lib/admin/salesReport";
 import { Product, Order, Promotion, DynamicBannerSlide, CustomerProfileRow } from "@/lib/db/types";
 import { AdminProductCreator } from "@/components/admin/AdminProductEditor";
 import { OrderDispatchDialog, type DispatchOrder } from "@/components/admin/OrderDispatchDialog";
@@ -202,8 +204,7 @@ export default function AdminPortalPage() {
   const [analyticsCategoryFilter, setAnalyticsCategoryFilter] = useState("all");
   const [analyticsSortBy, setAnalyticsSortBy] = useState<string>("weeklyGrossProfit");
   const [analyticsSortOrder, setAnalyticsSortOrder] = useState<"desc" | "asc">("desc");
-  const [analyticsTimeframe, setAnalyticsTimeframe] = useState<"7d" | "30d" | "all">("7d");
-  const [selectedItemAnalytics, setSelectedItemAnalytics] = useState<any | null>(null);
+  const [selectedAnalyticsId, setSelectedAnalyticsId] = useState<string | null>(null);
 
   // Column Resizing Handler
   const handleColResizeStart = (colKey: string, e: React.MouseEvent) => {
@@ -401,273 +402,50 @@ export default function AdminPortalPage() {
     };
   }, [orders, products]);
 
-  // Analytics & Profit Intelligence Calculation Engine
-  const analyticsData = useMemo(() => {
-    const now = new Date();
-    const ms7d = 7 * 24 * 60 * 60 * 1000;
-    const ms14d = 14 * 24 * 60 * 60 * 1000;
+  const reportQuery = new URLSearchParams();
+  if (activeTab === "analytics") {
+    for (const product of products) reportQuery.append("product", product.id);
+  }
+  const reportUrl = "/api/admin/orders/sales-report?" + reportQuery.toString();
+  const [reportRevision, setReportRevision] = useState(0);
+  const reportKey = JSON.stringify([user?.id, reportUrl, reportRevision]);
+  const [salesReportState, setSalesReportState] = useState<{ key: string; report?: SalesReportData }>({ key: "" });
+  const report = salesReportState.key === reportKey ? salesReportState.report : undefined;
+  const showSales = isAuthenticated && (activeTab === "overview" || activeTab === "analytics");
+  useEffect(() => {
+    if (!showSales) return;
+    const controller = new AbortController();
+    fetch(reportUrl, { signal: controller.signal, cache: "no-store" })
+      .then(response => {
+        if (!response.ok) throw new Error("Sales figures are unavailable.");
+        return response.json() as Promise<SalesReportData>;
+      })
+      .then(report => {
+        if (!controller.signal.aborted) setSalesReportState({ key: reportKey, report });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSalesReportState({ key: reportKey });
+      });
+    return () => controller.abort();
+  }, [reportUrl, reportKey, showSales]);
 
-    const t7d = now.getTime() - ms7d;
-    const t14d = now.getTime() - ms14d;
-
-    // Filter out cancelled orders for sales computations
-    const validOrders = orders.filter((o) => o.status !== "cancelled");
-
-    // Orders in last 7 days vs previous 7 days
-    const orders7d = validOrders.filter((o) => new Date(o.created_at).getTime() >= t7d);
-    const ordersPrev7d = validOrders.filter((o) => {
-      const t = new Date(o.created_at).getTime();
-      return t >= t14d && t < t7d;
-    });
-
-    const calcOrderEconomics = (ord: any) => {
-      let rev = 0;
-      let profit = 0;
-      let units = 0;
-      if (ord.items && Array.isArray(ord.items) && ord.items.length > 0) {
-        for (const it of ord.items) {
-          const qty = it.quantity || 1;
-          const uPrice = it.unit_price || it.product?.retail_price || 0;
-          const uCost =
-            it.product?.cost_price ??
-            (it.product?.retail_price ? Math.round(it.product.retail_price * 0.82) : Math.round(uPrice * 0.82));
-          rev += uPrice * qty;
-          profit += (uPrice - uCost) * qty;
-          units += qty;
-        }
-      } else {
-        rev = ord.total || ord.subtotal || 0;
-        profit = Math.round(rev * 0.18);
-        units = 1;
-      }
-      return { rev, profit, units };
-    };
-
-    // Weekly aggregate (last 7 days)
-    let weeklySales = 0;
-    let weeklyGrossProfit = 0;
-    let weeklyUnits = 0;
-    for (const o of orders7d) {
-      const { rev, profit, units } = calcOrderEconomics(o);
-      weeklySales += rev;
-      weeklyGrossProfit += profit;
-      weeklyUnits += units;
-    }
-
-    // Previous 7 days aggregate for comparison
-    let prevWeeklySales = 0;
-    let prevWeeklyGrossProfit = 0;
-    for (const o of ordersPrev7d) {
-      const { rev, profit } = calcOrderEconomics(o);
-      prevWeeklySales += rev;
-      prevWeeklyGrossProfit += profit;
-    }
-
-    const weeklyOrdersCount = orders7d.length;
-    const weeklyAov = weeklyOrdersCount > 0 ? Math.round(weeklySales / weeklyOrdersCount) : 0;
-    const weeklyMarginPct = weeklySales > 0 ? Math.round((weeklyGrossProfit / weeklySales) * 100) : 18;
-
-    const salesGrowthPct =
-      prevWeeklySales > 0 ? Math.round(((weeklySales - prevWeeklySales) / prevWeeklySales) * 100) : 0;
-    const profitGrowthPct =
-      prevWeeklyGrossProfit > 0
-        ? Math.round(((weeklyGrossProfit - prevWeeklyGrossProfit) / prevWeeklyGrossProfit) * 100)
-        : 0;
-
-    // Lifetime totals
-    let lifetimeSales = 0;
-    let lifetimeGrossProfit = 0;
-    let lifetimeUnits = 0;
-    for (const o of validOrders) {
-      const { rev, profit, units } = calcOrderEconomics(o);
-      lifetimeSales += rev;
-      lifetimeGrossProfit += profit;
-      lifetimeUnits += units;
-    }
-
-    // 7-Day Day-by-Day Series
-    const daysMap: Record<
-      string,
-      { dateStr: string; label: string; revenue: number; profit: number; orders: number; units: number }
-    > = {};
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      const key = d.toISOString().split("T")[0];
-      const dayName =
-        i === 0
-          ? "Today"
-          : i === 1
-          ? "Yesterday"
-          : d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-      daysMap[key] = {
-        dateStr: key,
-        label: dayName,
-        revenue: 0,
-        profit: 0,
-        orders: 0,
-        units: 0,
-      };
-    }
-
-    for (const o of orders7d) {
-      const key = new Date(o.created_at).toISOString().split("T")[0];
-      if (daysMap[key]) {
-        const { rev, profit, units } = calcOrderEconomics(o);
-        daysMap[key].revenue += rev;
-        daysMap[key].profit += profit;
-        daysMap[key].orders += 1;
-        daysMap[key].units += units;
-      }
-    }
-
-    const dailyBreakdown = Object.values(daysMap);
-
-    // Per-Product Aggregations
-    const productSalesMap: Record<
-      string,
-      {
-        weeklyUnits: number;
-        weeklyRevenue: number;
-        weeklyProfit: number;
-        lifetimeUnits: number;
-        lifetimeRevenue: number;
-        lifetimeProfit: number;
-        orders: Array<{ order: any; item: any; unitCost: number; unitProfit: number }>;
-        dailySales7D: Record<string, { units: number; revenue: number; profit: number }>;
-      }
-    > = {};
-
-    for (const p of products) {
-      const dailyInit: Record<string, { units: number; revenue: number; profit: number }> = {};
-      for (const d of dailyBreakdown) {
-        dailyInit[d.dateStr] = { units: 0, revenue: 0, profit: 0 };
-      }
-      productSalesMap[p.id] = {
-        weeklyUnits: 0,
-        weeklyRevenue: 0,
-        weeklyProfit: 0,
-        lifetimeUnits: 0,
-        lifetimeRevenue: 0,
-        lifetimeProfit: 0,
-        orders: [],
-        dailySales7D: dailyInit,
-      };
-    }
-
-    for (const o of validOrders) {
-      const is7d = new Date(o.created_at).getTime() >= t7d;
-      const dateKey = new Date(o.created_at).toISOString().split("T")[0];
-
-      if (o.items && Array.isArray(o.items)) {
-        for (const it of o.items) {
-          const prodId = it.product_id;
-          if (!prodId) continue;
-
-          if (!productSalesMap[prodId]) {
-            const dailyInit: Record<string, { units: number; revenue: number; profit: number }> = {};
-            for (const d of dailyBreakdown) {
-              dailyInit[d.dateStr] = { units: 0, revenue: 0, profit: 0 };
-            }
-            productSalesMap[prodId] = {
-              weeklyUnits: 0,
-              weeklyRevenue: 0,
-              weeklyProfit: 0,
-              lifetimeUnits: 0,
-              lifetimeRevenue: 0,
-              lifetimeProfit: 0,
-              orders: [],
-              dailySales7D: dailyInit,
-            };
-          }
-
-          const qty = it.quantity || 1;
-          const uPrice = it.unit_price || it.product?.retail_price || 0;
-          const uCost =
-            it.product?.cost_price ??
-            (it.product?.retail_price ? Math.round(it.product.retail_price * 0.82) : Math.round(uPrice * 0.82));
-          const uProfit = uPrice - uCost;
-          const lineRev = uPrice * qty;
-          const lineProfit = uProfit * qty;
-
-          const stat = productSalesMap[prodId];
-          stat.lifetimeUnits += qty;
-          stat.lifetimeRevenue += lineRev;
-          stat.lifetimeProfit += lineProfit;
-          stat.orders.push({ order: o, item: it, unitCost: uCost, unitProfit: uProfit });
-
-          if (is7d) {
-            stat.weeklyUnits += qty;
-            stat.weeklyRevenue += lineRev;
-            stat.weeklyProfit += lineProfit;
-            if (stat.dailySales7D[dateKey]) {
-              stat.dailySales7D[dateKey].units += qty;
-              stat.dailySales7D[dateKey].revenue += lineRev;
-              stat.dailySales7D[dateKey].profit += lineProfit;
-            }
-          }
-        }
-      }
-    }
-
-    const enrichedProducts = products.map((p) => {
-      const stats = productSalesMap[p.id] || {
-        weeklyUnits: 0,
-        weeklyRevenue: 0,
-        weeklyProfit: 0,
-        lifetimeUnits: 0,
-        lifetimeRevenue: 0,
-        lifetimeProfit: 0,
-        orders: [],
-        dailySales7D: {},
-      };
-
-      const costPrice = p.cost_price ?? Math.round(p.retail_price * 0.82);
-      const unitGrossProfit = p.retail_price - costPrice;
-      const marginPct = p.retail_price > 0 ? Math.round((unitGrossProfit / p.retail_price) * 100) : 0;
-
-      const dailyRunRate = stats.weeklyUnits / 7;
-      const daysOfSupply =
-        dailyRunRate > 0 ? Math.round(p.stock_on_hand / dailyRunRate) : p.stock_on_hand > 0 ? 999 : 0;
-
+  const analyticsData = useMemo(() => report ? summarizeSalesReport(report) : null, [report]);
+  const enrichedProducts = useMemo(() => {
+    if (!report || activeTab !== "analytics") return [];
+    return products.map(product => {
+      const sales = summarizeProductSales(report, product.id);
       return {
-        ...p,
-        cost_price: costPrice,
-        unitGrossProfit,
-        marginPct,
-        weeklyUnits: stats.weeklyUnits,
-        weeklyRevenue: stats.weeklyRevenue,
-        weeklyGrossProfit: stats.weeklyProfit,
-        lifetimeUnits: stats.lifetimeUnits,
-        lifetimeRevenue: stats.lifetimeRevenue,
-        lifetimeGrossProfit: stats.lifetimeProfit,
-        ordersCount: stats.orders.length,
-        orders: stats.orders,
-        dailySales7D: stats.dailySales7D,
-        daysOfSupply,
+        ...product,
+        ...sales,
+        daysOfSupply: sales.weeklyUnits > 0 ? Math.round((product.stock_on_hand || 0) * 7 / sales.weeklyUnits) : null,
       };
     });
-
-    return {
-      weeklySales,
-      weeklyGrossProfit,
-      weeklyUnits,
-      weeklyOrdersCount,
-      weeklyAov,
-      weeklyMarginPct,
-      salesGrowthPct,
-      profitGrowthPct,
-      lifetimeSales,
-      lifetimeGrossProfit,
-      lifetimeUnits,
-      lifetimeOrdersCount: validOrders.length,
-      dailyBreakdown,
-      enrichedProducts,
-    };
-  }, [orders, products]);
+  }, [report, products, activeTab]);
+  const selectedItemAnalytics = enrichedProducts.find(product => product.id === selectedAnalyticsId);
 
   // Filtered & Sorted Products for Draggable Analytics Table
   const sortedAndFilteredProducts = useMemo(() => {
-    let list = [...analyticsData.enrichedProducts];
+    let list = [...enrichedProducts];
 
     if (analyticsSearch.trim()) {
       const q = analyticsSearch.toLowerCase();
@@ -693,6 +471,7 @@ export default function AdminPortalPage() {
         return analyticsSortOrder === "asc" ? valA.localeCompare(valB) : valB.localeCompare(valA);
       }
 
+      if (valA == null || valB == null) return Number(valA == null) - Number(valB == null);
       const numA = typeof valA === "number" ? valA : 0;
       const numB = typeof valB === "number" ? valB : 0;
       return analyticsSortOrder === "asc" ? numA - numB : numB - numA;
@@ -700,7 +479,7 @@ export default function AdminPortalPage() {
 
     return list;
   }, [
-    analyticsData.enrichedProducts,
+    enrichedProducts,
     analyticsSearch,
     analyticsCategoryFilter,
     analyticsSortBy,
@@ -724,7 +503,10 @@ export default function AdminPortalPage() {
     try {
       const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
 
-      if(refreshCollections)await Promise.all([orderPage.reload(),completedOrderPage.reload(),refreshProductPages(),customerPage.reload()]);
+      if (refreshCollections) {
+        setReportRevision(value => value + 1);
+        await Promise.all([orderPage.reload(), completedOrderPage.reload(), refreshProductPages(), customerPage.reload()]);
+      }
 
       // 3. Load Promotions & Banners
       const resPromos = await fetch("/api/admin/promotions", { headers });
@@ -953,6 +735,7 @@ export default function AdminPortalPage() {
   // ORDER STAGES MANAGEMENT & REJECTION
   // --------------------------------------------------------------------------
   const advanceOrderStage = async (orderId: string, nextStatus: string, expectedStatus: string) => {
+    if (nextStatus === "ready_for_pickup" && !window.confirm(pickupReadyConfirmation)) return;
     if (nextStatus === "collected") {
       window.open(`/admin/orders/${encodeURIComponent(orderId)}#pickup-handoff`, "_blank", "noopener,noreferrer");
       return;
@@ -1502,7 +1285,12 @@ export default function AdminPortalPage() {
 
           {activeTab === "orders" && !showCompletedOrders && <CollectionControls refine orders meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
           {activeTab === "crm" && <CollectionControls refine meta={customerPage.meta} query={customerPage.query} onQuery={customerPage.setQuery} loading={customerPage.loading} error={customerPage.error} />}
-          {(activeTab === "overview" || activeTab === "analytics") && (orderPage.meta.total>orders.length || productPage.meta.total>products.length) && <p role="status" className="mb-4 text-sm text-amber-300">This overview covers the loaded pages of orders and products. Use their lists to search or review other pages.</p>}
+          {activeTab === "overview" && (orderPage.meta.total > orders.length || productPage.meta.total > products.length) && <p role="status" className="mb-4 text-sm text-amber-300">The order and stock lists reflect the loaded pages. Sales totals cover the full order history.</p>}
+          {showSales && !report && (
+            <p role="status" className="mb-4 text-sm text-slate-400">
+              {salesReportState.key === reportKey ? "Sales figures are unavailable. Use Refresh to try again." : "Loading sales figures?"}
+            </p>
+          )}
           {/* Active Tab View with Flux Smooth Transition */}
           <div key={activeTab} className="flux-animate-fade flux-animate-slide-up">
             {/* Tab 0: Overview */}
@@ -1531,6 +1319,7 @@ export default function AdminPortalPage() {
                 completedHistory={completedOrderPage}
                 showCompleted={showCompletedOrders}
                 onShowCompleted={setShowCompletedOrders}
+                canExport={isSuperAdmin}
                 canRevert={user?.role === "SUPER_ADMIN"}
                 onReverted={() => { void orderPage.reload(); }}
                 onInspectOrder={(ord) => setSelectedOrderForDrawer(ord)}
@@ -1603,7 +1392,16 @@ export default function AdminPortalPage() {
             )}
 
             {/* Tab 5: Sales & Profit Intelligence */}
-            {activeTab === "analytics" && (
+            {activeTab === "analytics" && (productPage.meta.totalPages > 1 || productPage.error) && (
+              <div className="mb-4">
+                {productPage.error && <p role="alert">{productPage.error}</p>}
+                <PageButtons meta={productPage.meta} loading={productPage.loading} onPage={page => {
+                  setSelectedAnalyticsId(null);
+                  productPage.setQuery(query => ({ ...query, page }));
+                }} />
+              </div>
+            )}
+            {activeTab === "analytics" && analyticsData && (
               <FluxAnalyticsTab
                 products={products}
                 analyticsData={analyticsData}
@@ -1619,7 +1417,7 @@ export default function AdminPortalPage() {
                 setAnalyticsSortBy={setAnalyticsSortBy}
                 analyticsSortOrder={analyticsSortOrder}
                 setAnalyticsSortOrder={setAnalyticsSortOrder}
-                setSelectedItemAnalytics={setSelectedItemAnalytics}
+                setSelectedItemAnalytics={item => setSelectedAnalyticsId(item.id)}
                 formatRupiah={formatRupiah}
                 categories={[...HARDWARE_CATEGORIES]}
               />
@@ -1632,7 +1430,16 @@ export default function AdminPortalPage() {
       <FluxOrderDrawer
         canRevert={user?.role === "SUPER_ADMIN"}
         onReverted={() => { setSelectedOrderForDrawer(null); void orderPage.reload(); }}
-        onRefundStatus={(id,status)=>{void orderPage.reload();setOrders(prev=>prev.map(order=>order.id===id?{...order,status:status as any}:order));setSelectedOrderForDrawer((prev:any)=>prev?.id===id?{...prev,status}:prev);}}
+        onRefundStatus={(id, status, handoff) => {
+          setReportRevision(value => value + 1);
+          void orderPage.reload();
+          const withStatus = (order: Order) => ({
+            ...order, status: status as Order["status"],
+            ...(handoff !== undefined && { courier_info: { ...order.courier_info!, insurance_handoff: handoff } }),
+          });
+          setOrders(previous => previous.map(order => order.id === id ? withStatus(order) : order));
+          setSelectedOrderForDrawer((previous: Order | null) => previous?.id === id ? withStatus(previous) : previous);
+        }}
         canDispatch={user?.role==="SUPER_ADMIN"||user?.role==="FULFILLMENT_OPERATOR"}
         canManageReturns={user?.role==="SUPER_ADMIN"}
         canInspectReturns={user?.role==="SUPER_ADMIN"||user?.role==="FULFILLMENT_OPERATOR"}
@@ -2104,7 +1911,7 @@ export default function AdminPortalPage() {
       {/* ====================================================================== */}
       {/* MODAL 8: ITEM DETAILED SALES DASHBOARD MODAL                           */}
       {/* ====================================================================== */}
-      {selectedItemAnalytics && (
+      {selectedItemAnalytics && analyticsData && activeTab === "analytics" && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-6 space-y-6 my-8 shadow-2xl max-h-[90vh] flex flex-col">
             {/* Modal Header */}
@@ -2148,7 +1955,7 @@ export default function AdminPortalPage() {
 
               <button
                 type="button"
-                onClick={() => setSelectedItemAnalytics(null)}
+                onClick={() => setSelectedAnalyticsId(null)}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition"
                 aria-label="Close dashboard"
               >
@@ -2186,8 +1993,8 @@ export default function AdminPortalPage() {
                     <span>Estimated Days of Supply</span>
                   </div>
                   <div className="text-base font-bold text-emerald-400 ">
-                    {selectedItemAnalytics.daysOfSupply === 999
-                      ? "Ample Supply"
+                    {selectedItemAnalytics.daysOfSupply == null
+                      ? "No recent sales"
                       : `${selectedItemAnalytics.daysOfSupply} days remaining`}
                   </div>
                 </div>
@@ -2211,18 +2018,17 @@ export default function AdminPortalPage() {
 
                   {/* Estimated Cost (COGS) */}
                   <div>
-                    <span className="text-xs text-slate-400">Wholesale Cost (COGS)</span>
+                    <span className="text-xs text-slate-400">7D Average Unit Cost</span>
                     <div className="text-base font-bold text-slate-300  mt-1">
-                      {formatRupiah(selectedItemAnalytics.cost_price)}
+                      {formatReportAmount(selectedItemAnalytics.unitCost)}
                     </div>
-                    <span className="text-[11px] text-slate-500 mt-0.5 block">Distributor base</span>
                   </div>
 
                   {/* Gross Profit per Unit */}
                   <div>
-                    <span className="text-xs text-slate-400">Profit Per Unit</span>
+                    <span className="text-xs text-slate-400">7D Average Profit Per Unit</span>
                     <div className="text-base font-bold text-emerald-400  mt-1">
-                      {formatRupiah(selectedItemAnalytics.unitGrossProfit)}
+                      {formatReportAmount(selectedItemAnalytics.unitGrossProfit)}
                     </div>
                     <span className="text-[11px] text-emerald-500/80 mt-0.5 block">Per-sale margin</span>
                   </div>
@@ -2231,7 +2037,7 @@ export default function AdminPortalPage() {
                   <div>
                     <span className="text-xs text-slate-400">Gross Margin %</span>
                     <div className="text-base font-bold text-cyan-400  mt-1">
-                      {selectedItemAnalytics.marginPct}%
+                      {selectedItemAnalytics.marginPct == null ? "Unavailable" : `${selectedItemAnalytics.marginPct}%`}
                     </div>
                     <span className="text-[11px] text-cyan-500/80 mt-0.5 block">Return on sales</span>
                   </div>
@@ -2242,14 +2048,14 @@ export default function AdminPortalPage() {
               <div className="space-y-3 pb-6 border-b border-slate-800/80">
                 <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                   <BarChart3 className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Sales Volume &amp; Profit Comparison</span>
+                  <span>Merchandise Sales Before Refunds</span>
                 </h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                   {/* 7D Revenue */}
                   <div>
-                    <span className="text-xs text-slate-400">7D Gross Revenue</span>
+                    <span className="text-xs text-slate-400">7D Merchandise Sales</span>
                     <div className="text-base font-bold text-cyan-400  mt-1">
-                      {formatRupiah(selectedItemAnalytics.weeklyRevenue)}
+                      {formatReportAmount(selectedItemAnalytics.weeklyRevenue)}
                     </div>
                     <span className="text-[11px] text-slate-400 mt-0.5 block">
                       {selectedItemAnalytics.weeklyUnits} unit(s) in last 7 days
@@ -2260,16 +2066,16 @@ export default function AdminPortalPage() {
                   <div>
                     <span className="text-xs text-slate-400">7D Gross Profit</span>
                     <div className="text-base font-bold text-emerald-400  mt-1">
-                      {formatRupiah(selectedItemAnalytics.weeklyGrossProfit)}
+                      {formatReportAmount(selectedItemAnalytics.weeklyGrossProfit)}
                     </div>
                     <span className="text-[11px] text-emerald-500/80 mt-0.5 block">Weekly net profit contribution</span>
                   </div>
 
                   {/* Lifetime Revenue */}
                   <div>
-                    <span className="text-xs text-slate-400">Lifetime Revenue</span>
+                    <span className="text-xs text-slate-400">Lifetime Merchandise Sales</span>
                     <div className="text-base font-bold text-slate-200  mt-1">
-                      {formatRupiah(selectedItemAnalytics.lifetimeRevenue)}
+                      {formatReportAmount(selectedItemAnalytics.lifetimeRevenue)}
                     </div>
                     <span className="text-[11px] text-slate-400 mt-0.5 block">
                       {selectedItemAnalytics.lifetimeUnits} unit(s) all-time
@@ -2280,7 +2086,7 @@ export default function AdminPortalPage() {
                   <div>
                     <span className="text-xs text-slate-400">Lifetime Gross Profit</span>
                     <div className="text-base font-bold text-emerald-400  mt-1">
-                      {formatRupiah(selectedItemAnalytics.lifetimeGrossProfit)}
+                      {formatReportAmount(selectedItemAnalytics.lifetimeGrossProfit)}
                     </div>
                     <span className="text-[11px] text-emerald-500/80 mt-0.5 block">Total historical profit</span>
                   </div>
@@ -2325,12 +2131,12 @@ export default function AdminPortalPage() {
                             </td>
                             <td className="py-2 px-3">
                               <span className={hasSales ? "text-white font-medium" : "text-slate-600"}>
-                                {formatRupiah(dayData.revenue)}
+                                {formatReportAmount(dayData.revenue)}
                               </span>
                             </td>
                             <td className="py-2 px-3">
                               <span className={hasSales ? "text-emerald-400 font-semibold" : "text-slate-600"}>
-                                {formatRupiah(dayData.profit)}
+                                {formatReportAmount(dayData.profit)}
                               </span>
                             </td>
                             <td className="py-2 px-3 font-sans w-36">
@@ -2361,7 +2167,7 @@ export default function AdminPortalPage() {
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                     <ShoppingBag className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Customer Orders Featuring This SKU ({selectedItemAnalytics.orders.length})</span>
+                    <span>Recent Paid Order Lines ({selectedItemAnalytics.orders.length})</span>
                   </h4>
                   {selectedItemAnalytics.orders.length > 0 && (
                     <span className="text-[11px] text-slate-400">
@@ -2375,7 +2181,7 @@ export default function AdminPortalPage() {
                     <Package className="w-6 h-6 mx-auto mb-1.5 text-slate-600" />
                     <p className="font-medium text-slate-300 text-xs">No orders recorded for this item yet</p>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      New customer checkouts containing this product will automatically appear here.
+                      Paid order lines containing this product will appear here.
                     </p>
                   </div>
                 ) : (
@@ -2395,20 +2201,21 @@ export default function AdminPortalPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/80  text-[11px]">
-                        {selectedItemAnalytics.orders.map((record: any, idx: number) => {
+                        {selectedItemAnalytics.orders.map((record: ReportLine) => {
                           const ord = record.order;
                           const it = record.item;
-                          const lineRev = (it.unit_price || 0) * (it.quantity || 1);
-                          const lineProfit = record.unitProfit * (it.quantity || 1);
+                          const lineRev = record.revenue;
+                          const lineProfit = record.profit;
 
                           return (
-                            <tr key={`${ord.id}-${idx}`} className="hover:bg-slate-800/30">
+                            <tr key={it.id} className="hover:bg-slate-800/30">
                               <td className="py-2 px-3 text-cyan-300 font-semibold">
                                 #{ord.order_number || ord.id.slice(0, 8)}
                               </td>
                               <td className="py-2 px-3 text-slate-400 font-sans">
-                                {ord.created_at
-                                  ? new Date(ord.created_at).toLocaleDateString("en-US", {
+                                {ord.paid_at
+                                  ? new Date(ord.paid_at).toLocaleDateString("en-US", {
+                                      timeZone: "Asia/Jakarta",
                                       month: "short",
                                       day: "numeric",
                                     })
@@ -2418,31 +2225,26 @@ export default function AdminPortalPage() {
                                 <div className="text-white font-medium truncate max-w-[120px]">
                                   {ord.customer_name}
                                 </div>
-                                <div className="text-[10px] text-slate-500 truncate max-w-[120px]">
-                                  {ord.customer_email}
-                                </div>
                               </td>
                               <td className="py-2 px-3 text-white font-bold">{it.quantity || 1}</td>
                               <td className="py-2 px-3 text-slate-300">{formatRupiah(it.unit_price || 0)}</td>
-                              <td className="py-2 px-3 text-cyan-300 font-medium">{formatRupiah(lineRev)}</td>
-                              <td className="py-2 px-3 text-emerald-400 font-bold">{formatRupiah(lineProfit)}</td>
+                              <td className="py-2 px-3 text-cyan-300 font-medium">{formatReportAmount(lineRev)}</td>
+                              <td className="py-2 px-3 text-emerald-400 font-bold">{formatReportAmount(lineProfit)}</td>
                               <td className="py-2.5 px-3 font-sans">
                                 <span className="text-xs uppercase  text-slate-300">
                                   {ord.status}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-right font-sans">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedItemAnalytics(null);
-                                    setActiveTab("orders");
-                                  }}
+                                <Link
+                                  href={`/admin/orders/${encodeURIComponent(ord.id)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
                                   className="min-h-[44px] px-2 text-cyan-400 hover:text-cyan-300 text-xs font-medium inline-flex items-center gap-1"
                                 >
                                   <span>View</span>
                                   <ArrowRight className="w-3 h-3" />
-                                </button>
+                                </Link>
                               </td>
                             </tr>
                           );
@@ -2465,7 +2267,7 @@ export default function AdminPortalPage() {
 
               <button
                 type="button"
-                onClick={() => setSelectedItemAnalytics(null)}
+                onClick={() => setSelectedAnalyticsId(null)}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors"
               >
                 Close Dashboard

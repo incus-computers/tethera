@@ -5,11 +5,12 @@ import { BENCH_TEST_RESULTS, type BenchTest } from "@/lib/refunds/benchTest";
 
 type Item = { id: string; name: string; variant?: string | null };
 
-export function ReturnBenchTests({ rmaId, reason, items, tests, canInspect, onSaved }: {
+export function ReturnBenchTests({ rmaId, reason, items, tests, claimedItemId, canInspect, onSaved }: {
   rmaId: string;
   reason: string;
   items: Item[];
   tests: BenchTest[];
+  claimedItemId?: string | null;
   canInspect: boolean;
   onSaved: (test: BenchTest) => void;
 }) {
@@ -18,6 +19,7 @@ export function ReturnBenchTests({ rmaId, reason, items, tests, canInspect, onSa
   const [error, setError] = useState("");
   const attempt = useRef<{ key: string; body: string } | null>(null);
   const itemName = (item: Item) => item.variant ? `${item.name} · ${item.variant}` : item.name;
+  const claimedItem = items.find(item => item.id === claimedItemId);
   const inputClass = "block w-full min-h-[44px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs";
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -69,12 +71,16 @@ export function ReturnBenchTests({ rmaId, reason, items, tests, canInspect, onSa
       {message && <p role="status" className="text-emerald-300">{message}</p>}
       {canInspect && items.length > 0 && <form aria-label="Record a bench test" onSubmit={save}>
         <fieldset disabled={busy} className="space-y-3">
-          <label className="block space-y-1">Item tested
+          {claimedItem ? <div className="space-y-1">
+            <span className="block">Item tested</span>
+            <strong className="block">{itemName(claimedItem)}</strong>
+            <input type="hidden" name="orderItemId" value={claimedItem.id} />
+          </div> : <label className="block space-y-1">Item tested
             <select name="orderItemId" aria-label="Item tested" className={inputClass} defaultValue="" required>
               <option value="">Select an order item</option>
               {items.map(item => <option key={item.id} value={item.id}>{itemName(item)}</option>)}
             </select>
-          </label>
+          </label>}
           <label className="block space-y-1">Reported fault
             <textarea name="reportedFault" aria-label="Reported fault" className={inputClass} rows={2} defaultValue={reason} maxLength={1000} required />
           </label>

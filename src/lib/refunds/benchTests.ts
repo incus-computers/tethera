@@ -65,6 +65,9 @@ export async function recordReturnBenchTest(body: unknown, key: unknown, actor: 
     if (!items.some(item => item.id === details.order_item_id && item.product_id)) {
       throw new RefundError("This item does not belong to the return order.", 404);
     }
+    if (rma.warranty_order_item_id && details.order_item_id !== rma.warranty_order_item_id) {
+      throw new RefundError("Record the bench test for the item named in this warranty claim.");
+    }
     const saved = await benchTests.create({
       id, order_id: rma.order_id, ...details, recorded_at: new Date().toISOString(),
       recorded_by: actor.id, recorded_by_name: actor.name,

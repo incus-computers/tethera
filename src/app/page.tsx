@@ -250,7 +250,7 @@ export default function HomePage() {
   const activePrebuilts = useMemo(
     () => resolveActivePrebuilts(
       featuredPrebuiltIds,
-      prebuiltsLoading || prebuiltCatalogError ? PREBUILT_SYSTEMS : prebuiltCatalog,
+      prebuiltCatalog.length === 0 && (prebuiltsLoading || prebuiltCatalogError) ? PREBUILT_SYSTEMS : prebuiltCatalog,
       4,
     ),
     [featuredPrebuiltIds, prebuiltCatalog, prebuiltsLoading, prebuiltCatalogError]
@@ -393,7 +393,7 @@ export default function HomePage() {
             {name}
           </h2>
           <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Assembled, stress-tested, and ready for same-day Click &amp; Collect pickup.
+            Assembled and stress-tested, with Click &amp; Collect available after confirmation.
           </p>
         </div>
         <Link

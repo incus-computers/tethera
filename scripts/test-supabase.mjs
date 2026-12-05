@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
+const readinessVersion = "20261205110000_shipping_reconciliation_candidates";
+
 if (!process.argv.includes("--connected")) {
   console.log("No connected database was accessed. To run a read-only readiness check intentionally: npm run db:check -- --connected");
   console.log("Pending migrations are listed in docs/deployment-checklist.md.");
@@ -24,8 +26,8 @@ if (!process.argv.includes("--connected")) {
           global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10000) }) },
         });
         const { data, error } = await database.rpc("application_schema_health");
-        const version = await database.from("application_schema_versions").select("version").eq("version", "20261123090000_revert_order_advance").maybeSingle();
-        if (error || data !== true || version.error || version.data?.version !== "20261123090000_revert_order_advance") {
+        const version = await database.from("application_schema_versions").select("version").eq("version", readinessVersion).maybeSingle();
+        if (error || data !== true || version.error || version.data?.version !== readinessVersion) {
           console.error("Database schema is not ready. Review pending migrations in docs/deployment-checklist.md.");
           process.exitCode = 1;
         } else {

@@ -4,11 +4,41 @@ import { translate } from "@/lib/i18n/messages";
 import { formatIndonesiaDate } from "@/lib/i18n/indonesia";
 import type { StoreLocale, StorefrontProfile } from "@/lib/storefront/types";
 import { useThemeStore } from "@/lib/store/useThemeStore";
+import { customerSignOutKey, useAuthStore } from "@/lib/store/useAuthStore";
 import { themeStorageKeys } from "@/lib/theme";
 const Context = createContext({ locale: "en" as StoreLocale, profile: null as StorefrontProfile | null, refreshProfile:async():Promise<StorefrontProfile|null>=>null });
 export function StorefrontProvider({ children }: { children: ReactNode }) {
   const locale: StoreLocale = "en";
   const [profile, setProfile] = useState<StorefrontProfile | null>(null);
+  useEffect(() => {
+    let lastSignOut: string | null = null;
+    function syncSignOut(event?: StorageEvent) {
+      if (event && event.key !== customerSignOutKey) return;
+      try {
+        const marker = localStorage.getItem(customerSignOutKey);
+        if (marker && marker !== lastSignOut) {
+          lastSignOut = marker;
+          useAuthStore.getState().finishSignOut();
+        }
+      } catch { /* Browser storage is optional. */ }
+    }
+    function restoreTab(event: PageTransitionEvent) {
+      if (event.persisted) syncSignOut();
+    }
+    try { lastSignOut = localStorage.getItem(customerSignOutKey); } catch { /* Browser storage is optional. */ }
+    const unsubscribe = useAuthStore.subscribe((state, previous) => {
+      if (state.signOutVersion !== previous.signOutVersion) {
+        try { lastSignOut = localStorage.getItem(customerSignOutKey); } catch { /* Browser storage is optional. */ }
+      }
+    });
+    window.addEventListener("storage", syncSignOut);
+    window.addEventListener("pageshow", restoreTab);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("storage", syncSignOut);
+      window.removeEventListener("pageshow", restoreTab);
+    };
+  }, []);
   useEffect(() => {
     const { initTheme, syncTheme } = useThemeStore.getState();
     initTheme();

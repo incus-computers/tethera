@@ -7,7 +7,7 @@ import { orderExportDateTime } from "./exportDates";
 
 const columns = ["id", "order_number", "created_at", "customer_name", "status", "fulfillment_type", "payment_method",
   "paid_at", "subtotal", "assembly_fee", "shipping_fee", "discount_amount", "tax_amount", "total"] as const;
-type OrderExportRow = Pick<Order, (typeof columns)[number]>;
+export type OrderExportRow = Pick<Order, (typeof columns)[number]>;
 const batchSize = 500;
 
 export const orderHistoryCsvHeader = encodeCsvRow([

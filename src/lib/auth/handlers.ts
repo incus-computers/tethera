@@ -20,7 +20,10 @@ export function authHandler(action: Action) {
       if (action.endsWith("logout")) {
         const kind=action==="admin-logout"?"admin":"customer";
         await revokeSession(req,kind);
-        const response=NextResponse.json({success:true}); clearSessionCookie(response,kind); return response;
+        const response = NextResponse.json({success:true}, {headers:{"Cache-Control":"no-store"}});
+        clearSessionCookie(response, kind);
+        if (kind === "customer") clearSessionCookie(response, "guest");
+        return response;
       }
       let body: any;
       try { body=await req.json(); } catch { throw new AuthError("Invalid JSON body.",400); }

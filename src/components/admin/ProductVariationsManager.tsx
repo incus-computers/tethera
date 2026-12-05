@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import { ProductVariation } from "../../lib/db/types";
 import { formatRupiah } from "../../lib/utils/currency";
 import { MAX_CATALOG_IDR, MAX_QUANTITY, rupiah, wholeNumber } from "@/lib/admin/input";
-import { checkSalePrice } from "@/lib/admin/productInput";
+import { checkPublishedPrice, checkSalePrice } from "@/lib/admin/productInput";
+import { CPU_PACKAGING_ATTRIBUTE, CPU_PACKAGING_OPTIONS } from "@/lib/data/hardwareSpecs";
 import { Plus, Trash2, Edit2, Check, X, Layers, AlertCircle, Tag, Image as ImageIcon } from "lucide-react";
 
 interface ProductVariationsManagerProps {
@@ -13,6 +14,7 @@ interface ProductVariationsManagerProps {
   onChange: (variations: ProductVariation[]) => void;
   parentImages?: string[];
   inventoryManagedSeparately?: boolean;
+  isCpu?: boolean;
 }
 
 export function ProductVariationsManager({
@@ -21,7 +23,9 @@ export function ProductVariationsManager({
   onChange,
   parentImages = [],
   inventoryManagedSeparately = false,
+  isCpu = false,
 }: ProductVariationsManagerProps) {
+  const defaultAttribute = { key: isCpu ? CPU_PACKAGING_ATTRIBUTE : "Colour", value: "" };
   const [isEditing, setIsEditing] = useState(false);
   const [editVarId, setEditVarId] = useState<string | null>(null);
 
@@ -35,7 +39,7 @@ export function ProductVariationsManager({
   const [formSalePrice, setFormSalePrice] = useState<number | null>(null);
   const [formStock, setFormStock] = useState<number>(inventoryManagedSeparately ? 0 : 10);
   const [formAttributes, setFormAttributes] = useState<{ key: string; value: string }[]>([
-    { key: "Colour", value: "" },
+    defaultAttribute,
   ]);
   const [formImage, setFormImage] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -50,7 +54,7 @@ export function ProductVariationsManager({
     setFormPrice("");
     setFormSalePrice(null);
     setFormStock(inventoryManagedSeparately ? 0 : 10);
-    setFormAttributes([{ key: "Colour", value: "" }]);
+    setFormAttributes([defaultAttribute]);
     setFormImage(null);
     setFormError(null);
     setIsEditing(false);
@@ -77,7 +81,7 @@ export function ProductVariationsManager({
       key,
       value: String(value),
     }));
-    setFormAttributes(attrs.length > 0 ? attrs : [{ key: "Colour", value: "" }]);
+    setFormAttributes(attrs.length > 0 ? attrs : [defaultAttribute]);
     setFormError(null);
     setIsEditing(true);
   };
@@ -137,9 +141,10 @@ export function ProductVariationsManager({
     const details = { sku, barcode: barcode || null, revision: revision || null, isActive: formActive };
     let price: number;
     try {
-      price = rupiah(formPrice, "Variation price");
+      price = rupiah(!formActive && formPrice === "" ? 0 : formPrice, "Variation price");
       if (formSalePrice !== null) rupiah(formSalePrice, "Variation sale price");
       checkSalePrice(price, formSalePrice, "Variation sale price");
+      checkPublishedPrice(formActive, price, formSalePrice, "variation");
       wholeNumber(formStock, "Variation stock", MAX_QUANTITY);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Check the variation price and stock.");
@@ -386,13 +391,26 @@ export function ProductVariationsManager({
                     />
                   </div>
                   <div className="flex-1">
-                    <input
+                    {isCpu && attr.key.trim().toLowerCase() === CPU_PACKAGING_ATTRIBUTE.toLowerCase() ? (
+                      <select
+                        aria-label="CPU packaging"
+                        value={attr.value}
+                        onChange={(e) => handleAttributeChange(idx, "value", e.target.value)}
+                        className="w-full bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-zinc-100 min-h-[44px]"
+                      >
+                        <option value="">Select packaging</option>
+                        {attr.value && !CPU_PACKAGING_OPTIONS.some((choice) => choice === attr.value) && (
+                          <option>{attr.value}</option>
+                        )}
+                        {CPU_PACKAGING_OPTIONS.map((choice) => <option key={choice}>{choice}</option>)}
+                      </select>
+                    ) : <input
                       type="text"
                       placeholder="Value (e.g. White or 32GB)"
                       value={attr.value}
                       onChange={(e) => handleAttributeChange(idx, "value", e.target.value)}
                       className="w-full bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-xs text-zinc-100 min-h-[44px] focus:outline-none focus:border-zinc-400 transition-colors"
-                    />
+                    />}
                   </div>
                   {formAttributes.length > 1 && (
                     <button
@@ -412,7 +430,7 @@ export function ProductVariationsManager({
             {/* Quick Suggestions for Dimension Keys */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-xs text-zinc-400 font-medium">Quick Dimensions:</span>
-              {["Colour", "Capacity", "Speed", "Size"].map((suggest) => (
+              {(isCpu ? [CPU_PACKAGING_ATTRIBUTE, "Colour", "Capacity", "Speed", "Size"] : ["Colour", "Capacity", "Speed", "Size"]).map((suggest) => (
                 <button
                   key={suggest}
                   type="button"

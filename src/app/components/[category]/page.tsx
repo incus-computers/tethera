@@ -9,6 +9,7 @@ import {
   ComponentItem,
 } from "../../../lib/data/mockHardware";
 import { useComponentCatalog } from "@/lib/data/useComponentCatalog";
+import { CatalogLoadNotice } from "@/components/products/CatalogLoadNotice";
 import { useProductCategories } from "@/lib/data/useProductCategories";
 import { RAM_TYPES } from "@/lib/data/hardwareSpecs";
 import { useCartStore } from "../../../lib/store/useCartStore";
@@ -123,7 +124,7 @@ export default function CategoryProductsPage() {
   const { categories, loading: categoriesLoading, failed: categoriesFailed } = useProductCategories(!builtIn);
   const saved = builtIn ? undefined : categories.find(category => category.slug === categorySlug);
   const categoryMeta = builtIn ?? (saved && { name: saved.name, slot: saved.pc_builder_slot, description: "" });
-  const { items: categoryItems, loading, error: catalogError } = useComponentCatalog(builtIn?.slot ?? null, saved);
+  const { items: categoryItems, loading, loadingMore, error: catalogError, retry } = useComponentCatalog(builtIn?.slot ?? null, saved);
   const { addStandardItem, openCart } = useCartStore();
 
   const [selectedBrand, setSelectedBrand] = useState("All");
@@ -842,8 +843,9 @@ export default function CategoryProductsPage() {
         {filtered.length === 0 ? (
           <div className="text-center py-16 bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 p-8 space-y-3">
             <p className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              {loading ? "Loading products…" : catalogError ? "Products are temporarily unavailable" : "No products found"}
+              {loading || loadingMore ? "Loading products…" : catalogError ? "Catalogue results incomplete" : "No products found"}
             </p>
+            {!loading && !loadingMore && !catalogError && <>
             <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
               We could not find any products matching your current filters and search criteria.
             </p>
@@ -855,6 +857,7 @@ export default function CategoryProductsPage() {
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Filters</span>
             </button>
+            </>}
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2.5 sm:gap-5">
@@ -965,11 +968,12 @@ export default function CategoryProductsPage() {
           </div>
         )}
 
-        {visibleCount >= totalFiltered && totalFiltered > 0 && (
+        {!loadingMore && !catalogError && visibleCount >= totalFiltered && totalFiltered > 0 && (
           <div className="py-6 text-center text-xs font-medium text-slate-400 dark:text-zinc-500">
             Showing all {totalFiltered} products
           </div>
         )}
+        <CatalogLoadNotice loadingMore={loadingMore && totalFiltered > 0} error={catalogError} retry={retry} />
       </div>
     </div>
   );

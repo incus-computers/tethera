@@ -7,6 +7,13 @@ import path from "path";
 import WorkstationsPage from "../src/app/prebuilts/workstations/page";
 import { PREBUILT_SYSTEMS } from "../src/lib/data/mockHardware";
 
+vi.mock("@/lib/data/usePrebuiltCatalog", async () => {
+  const { PREBUILT_SYSTEMS } = await import("@/lib/data/mockHardware");
+  return {
+    usePrebuiltCatalog: () => ({ items: PREBUILT_SYSTEMS, loading: false, loadingMore: false, error: false, retry: vi.fn() }),
+  };
+});
+
 // Mock next/image for static markup rendering in tests
 vi.mock("next/image", () => ({
   default: ({ src, alt, fill, className, priority, ...rest }: any) => {

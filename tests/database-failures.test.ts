@@ -135,8 +135,16 @@ describe("fail-closed database boundary",()=>{
  it("reports readiness separately from migration/configuration failure",async()=>{
   process.env.APP_ENV="demo";expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(200);
   live();jsonFetch(false);expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(503);
-  jsonFetch(true);expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(503); // an older readiness RPC cannot confirm the new migration
-  vi.stubGlobal("fetch",vi.fn(async(input:unknown)=>new Response(JSON.stringify(String(input).includes("/rpc/")?true:{version:"20261123090000_revert_order_advance"}),{status:200,headers:{"Content-Type":"application/json"}})));
+  const mockSchemaVersion = (version: string) => vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/application_schema_versions")) {
+      expect(url.searchParams.get("version")).toBe("eq.20261205110000_shipping_reconciliation_candidates");
+    }
+    return Response.json(url.pathname.endsWith("/rpc/application_schema_health") ? true : { version });
+  }));
+  mockSchemaVersion("20261205100000_warranty_schema_readiness");
+  expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(503);
+  mockSchemaVersion("20261205110000_shipping_reconciliation_candidates");
   expect((await healthGET(new NextRequest("http://localhost:3000/api/health"))).status).toBe(200);
   jsonFetch({code:"PGRST202",message:"private missing function"},404);
   const failed=await healthGET(new NextRequest("http://localhost:3000/api/health"));expect(failed.status).toBe(503);expect(await failed.json()).toEqual({status:"unavailable"});

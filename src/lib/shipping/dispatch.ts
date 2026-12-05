@@ -11,6 +11,7 @@ import { TETHERA_WAREHOUSE_ORIGIN } from "./biteship";
 import { shippingConfig,ShippingError,shippingRequest,shipmentEvidence,retrieveShipment } from "./gateway";
 import { declaredValue } from "./packages";
 import { getCheckoutCourier } from "./orderCourier";
+import { getInsuranceHandoff, shipmentInsuranceHandoff } from "./insuranceHandoff";
 export type ShippingOperation={id:string;order_id:string;fulfillment_id:string;reference_id:string;provider_id?:string|null;request_key?:string|null;fingerprint?:string|null;environment:string;request:any;state:"creating"|"booked"|"review";shipment_status?:string|null;progress:number;evidence?:any;updated_at:string};
 export const shippingOperations=new BaseRepository<ShippingOperation>("shipping_operations");
 const events=new BaseRepository<any>("shipping_events"),costs=new BaseRepository<any>("shipping_carrier_costs");
@@ -70,27 +71,103 @@ export async function prepareDispatch(orderId:string,options:any,actor:AuditActo
   return {success:true,may_create:true,operation};
  });
 }
-export async function applyShipment(operation:ShippingOperation,evidence:any){
- if(!isDemoMode())return rpc("apply_shipping_evidence",{p_operation_id:operation.id,p_evidence:evidence});
- return demoTransaction(async()=>{
-  const fresh=(await shippingOperations.findById(operation.id))!,order=(await db.orders.findById(fresh.order_id))!;
-  if(evidence.reference_id!==fresh.reference_id || !evidence.provider_id || (fresh.provider_id&&evidence.provider_id!==fresh.provider_id))throw new ShippingError("Shipment identity mismatch.",409);
-  const ranks:Record<string,number>={confirmed:0,scheduled:0,allocated:1,picking_up:2,picked:3,in_transit:4,dropping_off:5,delivered:6,cancelled:7,rejected:7,failed:7,returned:7};
-  const rank=ranks[evidence.status];if(rank===undefined)throw new ShippingError("Unsupported shipment status.",409);
-  const key=createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
-  if(await events.findOne({operation_id:fresh.id,event_key:key}))return finalizeDemoShipment(fresh,order,evidence,true);
-  await events.create({operation_id:fresh.id,event_key:key,evidence,created_at:new Date().toISOString()});
-  if(evidence.carrier_cost!=null && !await costs.findOne({operation_id:fresh.id,carrier_cost:evidence.carrier_cost}))await costs.create({operation_id:fresh.id,carrier_cost:evidence.carrier_cost,created_at:new Date().toISOString()});
-  if(fresh.progress>=6 || rank<fresh.progress)return finalizeDemoShipment(fresh,order,evidence);
-  if(!order.paid_at || ["cancelled","refunded","partially_refunded","collected","finished"].includes(order.status)){const updated=await shippingOperations.update(fresh.id,{state:"review",provider_id:evidence.provider_id,evidence});return {success:true,review:true,operation:updated,order};}
-  const updated=await shippingOperations.update(fresh.id,{state:rank===7?"review":"booked",provider_id:evidence.provider_id,evidence,progress:rank,shipment_status:evidence.status,updated_at:new Date().toISOString()});
-  await db.fulfillments.update(fresh.fulfillment_id,{waybill_id:evidence.waybill_id||null,tracking_url:evidence.tracking_url||null,status:rank===6?"delivered":rank===7?"failed":rank>=3?"shipped":"processing",...(rank===6?{delivered_at:new Date().toISOString()}:{}),...(rank>=3&&rank<=6?{shipped_at:new Date().toISOString()}:{})});
-  const courier:any={...order.courier_info,provider:"biteship",biteship_order_id:evidence.provider_id,status:evidence.status,dispatched_at:order.courier_info?.dispatched_at||new Date().toISOString()};
-  for(const key of ["waybill_id","tracking_id","tracking_url","driver_name","driver_phone","vehicle_plate"])if(evidence[key]!=null)courier[key]=evidence[key];
-  const changed=await db.orders.updateStage(order.id,rank===6?"delivery_arrived":rank===7?"courier_failed":rank>=3?"on_delivery":"finding_courier",courier);
-  return finalizeDemoShipment(updated!,changed!,evidence);
- });
+const closedShippingOrders = ["cancelled", "refunded", "partially_refunded", "collected", "finished", "completed", "delivered"];
+const terminalCarrierStatuses = ["delivered", "cancelled", "rejected", "failed", "returned"];
+
+export async function applyShipment(operation: ShippingOperation, evidence: any) {
+  if (!isDemoMode()) return rpc("apply_shipping_evidence", { p_operation_id: operation.id, p_evidence: evidence });
+  return demoTransaction(async () => {
+    const fresh = (await shippingOperations.findById(operation.id))!;
+    const order = (await db.orders.findById(fresh.order_id))!;
+    if (evidence.reference_id !== fresh.reference_id || !evidence.provider_id ||
+      (fresh.provider_id && evidence.provider_id !== fresh.provider_id)) {
+      throw new ShippingError("Shipment identity mismatch.", 409);
+    }
+    const ranks: Record<string, number> = {
+      confirmed: 0, scheduled: 0, allocated: 1, picking_up: 2, picked: 3, in_transit: 4, dropping_off: 5,
+      delivered: 6, cancelled: 7, rejected: 7, failed: 7, returned: 7,
+    };
+    const rank = Object.hasOwn(ranks, evidence.status) ? ranks[evidence.status] : undefined;
+    if (rank === undefined) throw new ShippingError("Unsupported shipment status.", 409);
+    const key = createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+    if (await events.findOne({ operation_id: fresh.id, event_key: key })) return { success: true, replayed: true, operation: fresh, order };
+    const now = new Date().toISOString();
+    await events.create({ operation_id: fresh.id, event_key: key, evidence, created_at: now });
+    if (evidence.carrier_cost != null && !await costs.findOne({ operation_id: fresh.id, carrier_cost: evidence.carrier_cost })) {
+      await costs.create({ operation_id: fresh.id, carrier_cost: evidence.carrier_cost, created_at: now });
+    }
+
+    const terminal = terminalCarrierStatuses.includes(fresh.shipment_status ?? "");
+    if (rank < fresh.progress || (terminal && evidence.status !== fresh.shipment_status)) {
+      return { success: true, replayed: false, operation: fresh, order };
+    }
+    const blockedOrder = !order.paid_at || closedShippingOrders.includes(order.status);
+    if (blockedOrder && !terminal) {
+      const updated = await shippingOperations.update(fresh.id, { state: "review", provider_id: evidence.provider_id, evidence, updated_at: now });
+      return { success: true, review: true, operation: updated, order };
+    }
+
+    const fulfillment = (await db.fulfillments.findById(fresh.fulfillment_id))!;
+    const packageSnapshot = fulfillment.package_snapshot;
+    const expected = fresh.request.courier_insurance ?? null;
+    const confirmed = evidence.insured_value ?? packageSnapshot?.insurance_confirmed ?? null;
+    const shippedAt = fulfillment.shipped_at ?? (rank >= 3 && rank <= 6 ? now : null);
+    const pickedUp = Boolean(shippedAt) || ["shipped", "in_transit", "delivered"].includes(fulfillment.status);
+    const handoff = shipmentInsuranceHandoff(evidence.status, pickedUp, expected, confirmed);
+    const updated = await shippingOperations.update(fresh.id, {
+      state: rank === 7 || handoff || blockedOrder ? "review" : "booked", provider_id: evidence.provider_id,
+      evidence, progress: rank, shipment_status: evidence.status, updated_at: now,
+    });
+    await db.fulfillments.update(fresh.fulfillment_id, {
+      waybill_id: evidence.waybill_id ?? fulfillment.waybill_id ?? null,
+      tracking_url: evidence.tracking_url ?? fulfillment.tracking_url ?? null,
+      status: rank === 6 ? "delivered" : rank === 7 ? "failed" : rank >= 3 ? "shipped" : "processing",
+      shipped_at: shippedAt,
+      delivered_at: fulfillment.delivered_at ?? (rank === 6 ? now : null),
+      package_snapshot: {
+        ...packageSnapshot, insurance_requested: expected, insurance_confirmed: confirmed,
+        insurance_fee: evidence.insurance_fee ?? packageSnapshot?.insurance_fee ?? null,
+        insurance_status: expected > 0 && expected === confirmed ? "confirmed" : "review",
+        insurance_handoff: handoff,
+        insurance_incident_at: packageSnapshot?.insurance_incident_at ?? (handoff === "pickup_review" ? now : null),
+      },
+      updated_at: now,
+    });
+    const courier = {
+      ...order.courier_info, provider: "biteship" as const, biteship_order_id: evidence.provider_id,
+      status: evidence.status, dispatched_at: order.courier_info?.dispatched_at ?? (!handoff ? shippedAt ?? undefined : undefined),
+      ...Object.fromEntries(["waybill_id", "tracking_id", "tracking_url", "driver_name", "driver_phone", "vehicle_plate"]
+        .filter(key => evidence[key] != null).map(key => [key, evidence[key]])),
+    } as NonNullable<Order["courier_info"]>;
+    const changed = await updateDemoShippingProgress(order, courier);
+    return { success: true, replayed: false, operation: updated, order: changed };
+  });
 }
+
+async function updateDemoShippingProgress(order: Order, courier: NonNullable<Order["courier_info"]>) {
+  const shipments = await db.fulfillments.findMany({ order_id: order.id });
+  const handoffs = shipments.map(fulfillment => getInsuranceHandoff(fulfillment.package_snapshot));
+  courier.insurance_handoff = handoffs.includes("pickup_review") ? "pickup_review" : handoffs.includes("hold") ? "hold" : null;
+  if (!order.paid_at || closedShippingOrders.includes(order.status)) return db.orders.updateStage(order.id, order.status, courier);
+  if (courier.insurance_handoff) return db.orders.updateStage(order.id, "finding_courier", courier);
+
+  const shipped = ["shipped", "in_transit", "delivered"];
+  const rows = await allocations.findMany();
+  const lines = (await db.orders.getOrderWithItems(order.id)).items.filter(line => line.product_id);
+  const covers = (statuses: string[]) => {
+    const matching = new Set(shipments.filter(fulfillment => statuses.includes(fulfillment.status)).map(fulfillment => fulfillment.id));
+    return lines.length > 0 && lines.every(line => rows
+      .filter(row => row.order_item_id === line.id && matching.has(row.fulfillment_id))
+      .reduce((sum, row) => sum + row.quantity, 0) >= line.quantity);
+  };
+  const status = covers(["delivered"]) ? "delivery_arrived"
+    : shipments.some(fulfillment => ["failed", "cancelled"].includes(fulfillment.status)) ? "courier_failed"
+    : covers(shipped) ? "on_delivery"
+    : shipments.some(fulfillment => shipped.includes(fulfillment.status)) ? "partially_fulfilled"
+    : "finding_courier";
+  return db.orders.updateStage(order.id, status, courier);
+}
+
 export async function reconcileShipment(operation:ShippingOperation,providerId?:string){
  if(!isDemoMode()&&operation.environment!==shippingConfig().mode)throw new ShippingError("Shipping environment mismatch.",409);
  const id=operation.provider_id||providerId;
@@ -112,26 +189,23 @@ export async function bookPreparedShipment(operation:ShippingOperation){
  const evidence=shipmentEvidence(await shippingRequest("/orders",providerRequest),operation.reference_id);
  return applyShipment(operation,evidence);
 }
-async function finalizeDemoShipment(operation:ShippingOperation,order:Order,evidence:any,replayed=false){
- let fresh=operation;
- const fulfillment=(await db.fulfillments.findById(operation.fulfillment_id))!,expected=operation.request.courier_insurance;
- if(expected!=null){
-  const confirmed=evidence.insured_value??fulfillment.package_snapshot?.insurance_confirmed??null;
-  await db.fulfillments.update(fulfillment.id,{package_snapshot:{...fulfillment.package_snapshot,insurance_requested:expected,insurance_confirmed:confirmed,insurance_fee:evidence.insurance_fee??fulfillment.package_snapshot?.insurance_fee??null,insurance_status:expected===confirmed?"confirmed":"review"}});
-  if(expected>0 && expected!==confirmed)fresh=(await shippingOperations.update(operation.id,{state:"review"}))!;
-  else if(operation.state==="review" && order.paid_at && !["failed","rejected","cancelled","returned"].includes(operation.shipment_status||"") && !["cancelled","refunded","partially_refunded","finished","collected"].includes(order.status))fresh=(await shippingOperations.update(operation.id,{state:"booked"}))!;
- }
- if(order.paid_at && !["cancelled","refunded","partially_refunded","finished","collected"].includes(order.status)){
-  const shipments=await db.fulfillments.findMany({order_id:order.id}),rows=await allocations.findMany(),lines=(await db.orders.getOrderWithItems(order.id)).items.filter(line=>line.product_id);
-  const covered=(statuses:string[])=>lines.length>0&&lines.every(line=>rows.filter(row=>row.order_item_id===line.id&&shipments.some(f=>f.id===row.fulfillment_id&&statuses.includes(f.status))).reduce((n,row)=>n+row.quantity,0)>=line.quantity);
-  const status=covered(["delivered"])?"delivery_arrived":shipments.some(f=>["failed","cancelled"].includes(f.status))?"courier_failed":shipments.some(f=>["shipped","in_transit","delivered"].includes(f.status))?(covered(["shipped","in_transit","delivered"])?"on_delivery":"partially_fulfilled"):"finding_courier";
-  order=(await db.orders.update(order.id,{status}))!;
- }
- return {success:true,replayed,operation:fresh,order};
-}
+export async function reconcileShipping(limit = 50) {
+  const client = getServerSupabase();
+  if (!client) return [];
+  shippingConfig();
+  const { data, error } = await client.rpc("shipping_reconciliation_candidates", { p_limit: limit });
+  if (error) throw new DatabaseError("reconcileShipping", "shipping_operations", error.code);
 
-export async function reconcileShipping(limit=50){
- const client=getServerSupabase();if(!client)return [];
- shippingConfig();const {data,error}=await client.from("shipping_operations").select("*").in("state",["creating","booked","review"]).order("updated_at",{ascending:true}).limit(limit);if(error)throw new DatabaseError("reconcileShipping","shipping_operations",error.code);
- const results=[];for(const operation of data||[]){try{const r=await reconcileShipment(operation);results.push({id:operation.id,success:true,state:r.operation?.state});}catch{results.push({id:operation.id,success:false});}const touched=await client.from("shipping_operations").update({updated_at:new Date().toISOString()}).eq("id",operation.id);if(touched.error)throw new DatabaseError("shippingCheckpoint","shipping_operations",touched.error.code);}return results;
+  const results: { id: string; success: boolean; state?: ShippingOperation["state"] }[] = [];
+  for (const operation of (data ?? []) as ShippingOperation[]) {
+    try {
+      const result = await reconcileShipment(operation);
+      results.push({ id: operation.id, success: true, state: result.operation?.state });
+    } catch {
+      results.push({ id: operation.id, success: false });
+    }
+    const touched = await client.from("shipping_operations").update({ updated_at: new Date().toISOString() }).eq("id", operation.id);
+    if (touched.error) throw new DatabaseError("shippingCheckpoint", "shipping_operations", touched.error.code);
+  }
+  return results;
 }

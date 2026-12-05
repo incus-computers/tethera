@@ -77,7 +77,9 @@ describe("verified authentication boundaries",()=>{
  });
  it("revokes logout on the server even if the old cookie is replayed",async()=>{
   const cookie=await loginCookie("alex.gamer@example.com");
-  expect((await authHandler("logout")(req("auth/logout","POST",{},cookie))).status).toBe(200);
+  const response = await authHandler("logout")(req("auth/logout","POST",{},cookie));
+  expect(response.status).toBe(200);
+  expect(response.cookies.get("tethera_guest_token")).toMatchObject({ value:"", maxAge:0, httpOnly:true, path:"/" });
   expect((await authHandler("me")(req("auth/me","GET",undefined,cookie))).status).toBe(401);
  });
  it("rejects expired server sessions",async()=>{

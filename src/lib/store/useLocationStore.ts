@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { DeliveryLocation, ShippingRateOption } from "../shipping/types";
-import { POPULAR_LOCATIONS, FLAGSHIP_ORIGIN } from "../shipping/distance";
 import { validCustomerLocation } from "../shipping/locationValidation";
 
 interface LocationState {
@@ -78,10 +77,12 @@ export const useLocationStore = create<LocationState>((set, get) => {
     closeLocationModal: () => set({ isLocationModalOpen: false }),
     clearLocation: () => {
       if (typeof window !== "undefined") {
-        localStorage.removeItem("tethera_user_location");
-        localStorage.removeItem("tethera_user_location_v2");
+        try {
+          localStorage.removeItem("tethera_user_location");
+          localStorage.removeItem("tethera_user_location_v2");
+        } catch { /* Storage can be blocked by the browser. */ }
       }
-      set({ userLocation: null, selectedRate: null });
+      set({ userLocation: null, selectedRate: null, recentLocations: [], isLocationModalOpen: false });
     },
   };
 });

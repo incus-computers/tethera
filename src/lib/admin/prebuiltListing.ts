@@ -1,7 +1,8 @@
 import "server-only";
 import { readBuilderSelections } from "@/lib/builder/catalog";
+import { requiredBuildSlots } from "@/lib/builder/buildRequirements";
+import { includesCpuCooler } from "@/lib/data/hardwareSpecs";
 import {
-  REQUIRED_SLOTS,
   resolveBuilderParts,
   replacementIssues,
 } from "@/lib/builder/configuration";
@@ -62,7 +63,8 @@ export async function preparePrebuiltListing(
       "builderParts",
       "A selected component or variant is unavailable or belongs to a different slot.",
     );
-  const missing = REQUIRED_SLOTS.filter((slot) => !slots[slot]);
+  const bundledCooler = includesCpuCooler(slots.cpu?.specs, slots.cpu?.selectedAttributes);
+  const missing = requiredBuildSlots(bundledCooler).filter((slot) => !slots[slot]);
   if (missing.length)
     throw new AdminInputError(
       "builderParts",
@@ -94,7 +96,7 @@ export async function preparePrebuiltListing(
     ...Object.fromEntries(
       PREBUILT_COMPONENTS.map(([slot, label]) => [
         label,
-        slots[slot]?.name ?? "",
+        slots[slot]?.name ?? (slot === "cooler" && bundledCooler ? "Included with the boxed CPU" : ""),
       ]),
     ),
   };
