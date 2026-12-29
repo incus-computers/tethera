@@ -6,11 +6,19 @@ export async function middleware(req: NextRequest) {
   const nonce = btoa(crypto.randomUUID()), csp = contentSecurityPolicy(nonce, process.env.NODE_ENV !== "production");
   const headers = new Headers(req.headers);
   headers.set("x-nonce", nonce); headers.set("Content-Security-Policy", csp);
-  const budgeted = req.nextUrl.pathname.startsWith("/api/") || req.nextUrl.pathname === "/_next/image";
+  const isHealth = req.nextUrl.pathname === "/api/health";
+  const budgeted = !isHealth && (req.nextUrl.pathname.startsWith("/api/") || req.nextUrl.pathname === "/_next/image");
   const denied = budgeted ? await requestBudgetDenial(req) : null;
   const response = denied ?? NextResponse.next({ request: { headers } });
-  applySecurityHeaders(response.headers, csp, req.nextUrl.protocol);
-  if (!budgeted) response.headers.set("Cache-Control", "private, no-store");
+  const allowCamera =
+    req.nextUrl.pathname === "/admin" ||
+    req.nextUrl.pathname.startsWith("/admin/") ||
+    req.nextUrl.pathname === "/returns/request" ||
+    req.nextUrl.pathname === "/account";
+  applySecurityHeaders(response.headers, csp, req.nextUrl.protocol, req.headers.get("x-forwarded-proto"), {
+    allowCamera,
+  });
+  if (!budgeted && !isHealth) response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 // Next.js buffers request bodies for middleware. The upload handler applies its own HTTP protections.

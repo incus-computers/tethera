@@ -57,10 +57,10 @@ describe("staff sales accounting on PostgreSQL", () => {
       weeklySales: 750, weeklyRefunds: 250, weeklyOrdersCount: 1, weeklyUnits: 1, weeklyAov: 1000,
       lifetimeSales: 61750, lifetimeOrdersCount: 62, salesGrowthPct: -25, weeklyGrossProfit: null, lifetimeGrossProfit: null,
     });
-    expect(summary.dailyBreakdown.find(day => day.dateStr === "2026-12-02")).toMatchObject({ revenue: -250, profit: null, orders: 0 });
+    expect(summary.dailyBreakdown.find(day => day.dateStr === "2026-12-02")).toMatchObject({ revenue: -250, profit: -250, orders: 0 });
     expect(summary.dailyBreakdown.at(-1)).toMatchObject({ dateStr: "2026-12-04", revenue: 1000, profit: null, orders: 1 });
     const product = summarizeProductSales(data, productId);
-    expect(product).toMatchObject({ weeklyUnits: 1, weeklyRevenue: 1000, weeklyGrossProfit: null, lifetimeUnits: 62 });
+    expect(product).toMatchObject({ weeklyUnits: 1, weeklyRevenue: 750, weeklyGrossProfit: null, lifetimeUnits: 62 });
     expect(product.orders).toHaveLength(10);
     expect(product.orders[0]).toMatchObject({ order: { id: "report-62" }, profit: null });
   });

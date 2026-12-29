@@ -3,6 +3,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { uuid_ossp } from "@electric-sql/pglite/contrib/uuid_ossp";
 import { bootstrapPostgres } from "./support/postgres";
+import { abusePolicy } from "../src/lib/operations/abuse";
 import fs from "node:fs";
 import ts from "typescript";
 let pg: Awaited<ReturnType<typeof bootstrapPostgres>>;
@@ -39,6 +40,34 @@ describe("service-only shared budgets and privacy state",()=>{
       await expect(pg.transaction(async tx=>{await tx.exec(`set local role ${role}`);await tx.exec("select * from public.privacy_requests");})).rejects.toMatchObject({code:"42501"});
       await expect(pg.transaction(async tx=>{await tx.exec(`set local role ${role}`);await tx.exec("select public.submit_privacy_request('privacy-owner','erasure','forged')");})).rejects.toMatchObject({code:"42501"});
     }
+  });
+  it("accepts every scope returned by abusePolicy in consume_api_budget",async()=>{
+    const routes:[string,string][]=[
+      ["/api/auth/login","POST"],
+      ["/api/shipping/rates","POST"],
+      ["/api/orders/invoice/send","POST"],
+      ["/api/checkout/midtrans/status","GET"],
+      ["/api/webhooks/midtrans","POST"],
+      ["/api/internal/operations","GET"],
+      ["/api/builder/builds","GET"],
+      ["/api/builder/builds","POST"],
+      ["/api/admin/upload","POST"],
+      ["/api/account/privacy","POST"],
+      ["/api/products","GET"],
+      ["/api/cart","POST"],
+    ];
+    const policies=routes.map(([path,method])=>abusePolicy(path,method));
+    const testedScopes=new Set(policies.map(p=>p.scope));
+    const abuseSource=fs.readFileSync("src/lib/operations/abuse.ts","utf8");
+    const declaredScopes=Array.from(abuseSource.matchAll(/scope:\s*"([^"]+)"/g),m=>m[1]);
+    for(const scope of declaredScopes)expect(testedScopes.has(scope)).toBe(true);
+    for(let index=0;index<policies.length;index++){
+      const policy=policies[index];
+      const key=index.toString(16).padStart(64,"0");
+      const res=await pg.query<{allowed:boolean}>("select public.consume_api_budget($1,$2,$3,$4) allowed",[key,policy.scope,policy.limit,policy.global]);
+      expect(res.rows[0].allowed).toBe(true);
+    }
+    await expect(pg.query("select public.consume_api_budget($1,'invalid-scope',10,100)",["f".repeat(64)])).rejects.toMatchObject({code:"22023"});
   });
   it("commits deduplicated requests and append-only evidence atomically",async()=>{
     const submit=()=>pg.query<{r:any}>("select public.submit_privacy_request('privacy-owner','erasure','Review retention') r");

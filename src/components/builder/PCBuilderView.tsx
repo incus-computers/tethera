@@ -105,15 +105,36 @@ export function PCBuilderView({ catalog }: { catalog: ComponentItem[] }) {
   const hasOriginal = Object.values(originalSlots).some(Boolean);
   const bundledCooler = includesCpuCooler(slots.cpu?.specs, slots.cpu?.selectedAttributes);
   const usingBundledCooler = bundledCooler && !slots.cooler;
-  const missing = requiredBuildSlots(bundledCooler).filter(key => !slots[key]);
-  const outOfStock = BUILDER_SLOTS.filter(key => slots[key] && (!slots[key]!.inStock || slots[key]!.stockCount <= 0));
-  const canAdd = !missing.length && compatibility.isCompatible && !compatibility.warnings.length && !outOfStock.length;
+  const isAssembledTier = selectedService.id !== "srv-self";
+  const selectedSlotKeys = BUILDER_SLOTS.filter(key => Boolean(slots[key]));
+  const missing = isAssembledTier ? requiredBuildSlots(bundledCooler).filter(key => !slots[key]) : [];
+  const skuUsage = new Map<string, number>();
+  for (const key of selectedSlotKeys) {
+    const item = slots[key]!;
+    const skuKey = `${item.parentProductId || item.id}::${item.variationId || ""}`;
+    skuUsage.set(skuKey, (skuUsage.get(skuKey) || 0) + 1);
+  }
+  const outOfStock = selectedSlotKeys.filter(key => {
+    const item = slots[key]!;
+    const skuKey = `${item.parentProductId || item.id}::${item.variationId || ""}`;
+    const used = skuUsage.get(skuKey) || 1;
+    return !item.inStock || item.stockCount < used;
+  });
+  const canAdd = selectedSlotKeys.length > 0 && !missing.length && compatibility.isCompatible && !compatibility.warnings.length && !outOfStock.length;
   const fitIssues = [...compatibility.issues, ...compatibility.warnings];
 
   function choose(slot: BuilderSlotKey, item: ComponentItem) {
     const problems = replacementIssues(slot, item, slots);
     if (problems.length) { setNotice(problems[0]); return; }
-    if (!item.inStock || item.stockCount <= 0) return;
+    const skuKey = `${item.parentProductId || item.id}::${item.variationId || ""}`;
+    const usedElsewhere = BUILDER_SLOTS.filter(k => k !== slot && slots[k]).filter(k => {
+      const other = slots[k]!;
+      return `${other.parentProductId || other.id}::${other.variationId || ""}` === skuKey;
+    }).length;
+    if (!item.inStock || item.stockCount < usedElsewhere + 1) {
+      setNotice(`Only ${Math.max(0, item.stockCount)} unit(s) of ${item.name} are available in stock.`);
+      return;
+    }
     selectSlotItem(slot, item);
     setNotice("");
   }

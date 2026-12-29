@@ -74,9 +74,9 @@ describe("Phase 3 Milestone 1: Hybrid Cart & Guest Order Tracking", () => {
       );
 
       const res = await trackGET(req);
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(404);
       const json = await res.json();
-      expect(json.error).toMatch(/invalid or expired/i);
+      expect(json.error).toMatch(/not found/i);
     });
 
     it("returns tracking data when given a valid signed token", async () => {
@@ -100,7 +100,7 @@ describe("Phase 3 Milestone 1: Hybrid Cart & Guest Order Tracking", () => {
       expect(json.order.orderNumber).toBe(targetOrder!.order_number);
       expect(json.order.status).toBe(targetOrder!.status);
       expect(Array.isArray(json.order.items)).toBe(true);
-      expect(json.order.trackingToken).toBe(validToken);
+      expect(json.order.trackingToken).toBeUndefined();
     });
 
     it("allows POST lookup with valid orderNumber and email", async () => {

@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { ComponentItem, SERVICE_TIERS } from "../data/mockHardware";
 import { BuilderSlots, emptySlots, replacementIssues } from "../builder/configuration";
+import { cpuHasIntegratedGraphics } from "../builder/buildRequirements";
 
 export type BuilderSlotKey =
   | "cpu"
@@ -141,12 +142,14 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
 
   getWattage: () => {
     const { slots } = get();
-    const cpuTdp = slots.cpu?.specs.tdpWatts || 65;
-    const gpuTdp = slots.gpu?.specs.tdpWatts || 0;
+    const partsTdp = Object.values(slots).reduce(
+      (sum, item) => sum + (typeof item?.specs?.tdpWatts === "number" && Number.isFinite(item.specs.tdpWatts) ? item.specs.tdpWatts : 0),
+      0
+    );
     const systemBaseOverhead = 100; // Motherboard, fans, RAM, NVMe
-    const estimated = cpuTdp + gpuTdp + systemBaseOverhead;
-    const recommendedPsu = Math.ceil((estimated * 1.3) / 50) * 50; // +30% headroom rounded to 50W
-    return { estimated, recommendedPsu: Math.max(550, recommendedPsu) };
+    const estimated = partsTdp + systemBaseOverhead;
+    const recommendedPsu = Math.ceil(estimated * 1.3);
+    return { estimated, recommendedPsu };
   },
 
   getTotalPrice: () => {
@@ -164,40 +167,53 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
 
     // 1. CPU & Motherboard Socket Compatibility
     if (slots.cpu && slots.motherboard) {
-      if (slots.cpu.specs.socket !== slots.motherboard.specs.socket) {
+      const cpuSocket = slots.cpu.specs?.socket;
+      const boardSocket = slots.motherboard.specs?.socket;
+      if (!cpuSocket || !boardSocket || cpuSocket !== boardSocket) {
         issues.push(
-          `Socket Mismatch: ${slots.cpu.brand} CPU uses ${slots.cpu.specs.socket}, but motherboard is ${slots.motherboard.specs.socket}.`
+          `Socket Mismatch: ${slots.cpu.brand} CPU uses ${cpuSocket || "unspecified socket"}, but motherboard is ${boardSocket || "unspecified socket"}.`
         );
       }
     }
 
     // 2. Motherboard & RAM Memory Standard
     if (slots.motherboard && slots.ram) {
-      if (slots.motherboard.specs.ramType !== slots.ram.specs.ramType) {
+      const boardRam = slots.motherboard.specs?.ramType;
+      const ramType = slots.ram.specs?.ramType;
+      if (!boardRam || !ramType || boardRam !== ramType) {
         issues.push(
-          `Memory Incompatibility: Motherboard requires ${slots.motherboard.specs.ramType}, but selected RAM is ${slots.ram.specs.ramType}.`
+          `Memory Incompatibility: Motherboard requires ${boardRam || "unspecified memory"}, but selected RAM is ${ramType || "unspecified memory"}.`
         );
       }
     }
 
     // 3. GPU Length vs Case Max Clearance
     if (slots.gpu && slots.case) {
-      const gpuLength = slots.gpu.specs.lengthMm || 0;
-      const maxCaseGpu = slots.case.specs.maxGpuLengthMm || 400;
-      if (gpuLength > maxCaseGpu) {
+      const gpuLength = slots.gpu.specs?.lengthMm;
+      const maxCaseGpu = slots.case.specs?.maxGpuLengthMm;
+      if (typeof gpuLength !== "number" || gpuLength <= 0 || typeof maxCaseGpu !== "number") {
+        issues.push("GPU clearance cannot be verified: missing GPU length or case clearance specification.");
+      } else if (gpuLength > maxCaseGpu) {
         issues.push(
           `GPU Length Conflict: Graphics card (${gpuLength}mm) exceeds case clearance (${maxCaseGpu}mm).`
         );
       }
     }
 
-    // 4. Power Supply Headroom Check
+    // 4. Discrete GPU / Integrated Graphics Check for assembled builds
+    if (get().selectedService.id !== "srv-self" && slots.cpu && !slots.gpu && !cpuHasIntegratedGraphics(slots.cpu.specs as Record<string, unknown> | undefined, slots.cpu.name)) {
+      issues.push("Discrete GPU Required: The selected processor has no integrated graphics for an assembled system.");
+    }
+
+    // 5. Power Supply Headroom Check
     if (slots.psu) {
-      const psuWattage = slots.psu.specs.wattage || 750;
+      const psuWattage = slots.psu.specs?.wattage;
       const { recommendedPsu } = get().getWattage();
-      if (psuWattage < recommendedPsu) {
-        warnings.push(
-          `PSU Wattage Warning: System recommends ${recommendedPsu}W, but chosen PSU is ${psuWattage}W.`
+      if (typeof psuWattage !== "number" || psuWattage < recommendedPsu) {
+        issues.push(
+          typeof psuWattage === "number"
+            ? `Power Supply Insufficient: System requires at least ${recommendedPsu}W, but chosen PSU is ${psuWattage}W.`
+            : "Power Supply specification is missing wattage capacity."
         );
       }
     }

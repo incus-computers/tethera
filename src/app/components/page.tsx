@@ -307,7 +307,11 @@ export default function ComponentsCatalogPage() {
         return pB - pA;
       });
     } else if (sortBy === "newest") {
-      copy.sort((a, b) => (b.id || "").localeCompare(a.id || ""));
+      copy.sort((a, b) => {
+        const tA = new Date((a as any).created_at || 0).getTime();
+        const tB = new Date((b as any).created_at || 0).getTime();
+        return tB !== tA ? tB - tA : (b.id || "").localeCompare(a.id || "");
+      });
     }
     return copy;
   }, [filtered, sortBy]);

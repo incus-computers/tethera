@@ -856,9 +856,9 @@ test('customer sign-in and the admin dummy queue work through the browser', asyn
   await page.goto('/admin');
   await page.getByRole('button', { name: 'SUPER ADMIN', exact: true }).click();
   await expect(page.getByRole('button', { name: 'SUPER ADMIN', exact: true })).toHaveCount(0);
-  // Select Orders using the real navigation after staff authentication.
+  // Select System & Operations using the real navigation after staff authentication.
   if(await page.getByRole("button",{name:"Open navigation menu",exact:true}).isVisible())await page.getByRole("button",{name:"Open navigation menu",exact:true}).click();
-  await page.getByRole('button', { name: /^Orders/ }).first().click();
+  await page.getByRole('button', { name: /^System & Operations/ }).first().click();
   await expect(page.getByRole('heading', { name: 'Background jobs & notifications' })).toBeVisible();
   await expect(page.getByRole('heading',{name:'Operations & privacy review',exact:true})).toBeVisible();
   const privacyCard=page.locator('article').filter({hasText:privacyReceipt.request.id});

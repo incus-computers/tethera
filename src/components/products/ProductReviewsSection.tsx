@@ -162,17 +162,26 @@ export function ProductReviewsSection({
           </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSubmitError(null);
-            setSubmitSuccess(false);
-            setIsModalOpen(true);
-          }}
-          className="min-h-[44px] px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 font-semibold text-xs sm:text-sm transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400 self-start sm:self-auto"
-        >
-          Write a Verified Review
-        </button>
+        {user ? (
+          <button
+            type="button"
+            onClick={() => {
+              setSubmitError(null);
+              setSubmitSuccess(false);
+              setIsModalOpen(true);
+            }}
+            className="min-h-[44px] px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 font-semibold text-xs sm:text-sm transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-400 self-start sm:self-auto"
+          >
+            Write a Verified Review
+          </button>
+        ) : (
+          <a
+            href="/auth?redirect=/products"
+            className="inline-flex items-center min-h-[44px] px-5 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 font-semibold text-xs sm:text-sm hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors self-start sm:self-auto"
+          >
+            Sign in to Write a Verified Review
+          </a>
+        )}
       </div>
 
       {/* Aggregate Score & Rating Histogram */}

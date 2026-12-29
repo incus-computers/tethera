@@ -68,6 +68,7 @@ export interface CourierDispatchInfo {
     | "cancelled";
   status_history?: Array<{
     status: string;
+  refund_status?: "none" | "partially_refunded" | "refunded" | null;
     note?: string;
     updated_at: string;
   }>;
@@ -285,6 +286,7 @@ export interface ProductVariantRow {
   attribute_type: string;
   attribute_value: string;
   price: number;
+  cost_price?: number | null;
   sale_price?: number | null;
   stock_quantity: number;
   reserved_quantity: number;

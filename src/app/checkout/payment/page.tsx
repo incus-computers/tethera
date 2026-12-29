@@ -21,6 +21,7 @@ function PaymentStatus() {
   const { t } = useTranslation();
   const orderId = useSearchParams().get("orderId");
   const [state, setState] = useState<keyof typeof statusMessages>("checking");
+  const [orderNumber, setOrderNumber] = useState<string | null>(null);
   const [error, setError] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
 
@@ -48,6 +49,9 @@ function PaymentStatus() {
       }
 
       if (result.state === "settled" || result.state === "cancelled") {
+        if (result.state === "settled" && typeof result.orderNumber === "string" && result.orderNumber) {
+          setOrderNumber(result.orderNumber);
+        }
         const attempt = readPendingCheckout();
         if (attempt?.orderId === orderId) {
           const cart = useCartStore.getState();
@@ -77,6 +81,11 @@ function PaymentStatus() {
     <main className="mx-auto max-w-xl space-y-5 p-8">
       <h1 className="text-2xl font-bold">{t("Payment status")}</h1>
       <p role="status">{t(statusMessages[state])}</p>
+      {state === "settled" && orderNumber && (
+        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm">
+          {t("Order number:")} <strong className="font-mono">{orderNumber}</strong>
+        </p>
+      )}
       {error && <p role="alert">{t(error)}</p>}
       {state !== "cancelled" && state !== "settled" && (
         <button type="button" className="rounded border px-4 py-2" disabled={state === "checking"} onClick={() => void check()}>
@@ -89,6 +98,11 @@ function PaymentStatus() {
             {t("Start a new checkout")}
           </Link>
         ) : <Link href="/checkout" className="underline">{t("Return to checkout")}</Link>}
+        {state === "settled" && orderNumber && (
+          <Link href={`/orders/track?order=${encodeURIComponent(orderNumber)}`} className="rounded-md bg-[#52E394] px-4 py-2.5 font-semibold text-[#0A0B0E]">
+            {t("Track order")}
+          </Link>
+        )}
         <Link href="/transactions" className="underline">{t("View orders")}</Link>
       </div>
     </main>

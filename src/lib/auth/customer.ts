@@ -4,8 +4,9 @@ import { NextRequest } from "next/server";
 import { CustomerProfile, RegistrationInput } from "@/lib/types/customer";
 import { isDemoMode } from "@/lib/runtime/environment";
 import { demoAuth, normaliseIdentifier } from "./demo";
-import { authDatabase, readSession, consumeVerification } from "./session";
+import { authClient, authDatabase, readSession, consumeVerification, limitAuth } from "./session";
 import { AuthError } from "./errors";
+import { isSyntheticPhoneEmail } from "./contact";
 
 export function profileFromRow(row: any): CustomerProfile {
   return { id: row.id, email: row.email, fullName: row.full_name, phone: row.phone || "",
@@ -68,9 +69,14 @@ export async function finishRegistration(req: NextRequest, input: RegistrationIn
   const session = await customerSession(req);
   if (typeof input.password !== "string" || input.password.length < 12 || input.password.length > 128 || input.termsAccepted !== true) throw new AuthError("Accept terms and use a password of 12–128 characters.", 400);
   // Never attach an account or authorise orders using an unverified secondary contact.
-  const claimed = session.contact.includes("@") ? input.email?.trim().toLowerCase() : input.phone?.replace(/[\s()-]/g, "");
-  const phone = (claimed || "").startsWith("0") ? "+62" + claimed!.slice(1) : claimed;
-  if ((session.contact.includes("@") ? claimed : phone) !== session.contact) throw new AuthError("Verified contact does not match registration.", 403);
+  const verifiedContact = normaliseIdentifier(session.contact);
+  let claimedContact: string;
+  try {
+    claimedContact = normaliseIdentifier(verifiedContact.includes("@") ? (input.email || "") : (input.phone || ""));
+  } catch {
+    throw new AuthError("Verified contact does not match registration.", 403);
+  }
+  if (claimedContact !== verifiedContact) throw new AuthError("Verified contact does not match registration.", 403);
   const patch = profilePatch({ fullName: input.fullName, phone: input.phone || "", address: { street: input.street || "",unit: input.unit || "",subdistrict: input.subdistrict || "",city: input.city || "",province: input.province || "",postalCode: input.postalCode || "",country:"Indonesia",label:input.addressLabel || "Home",deliveryNotes:input.deliveryNotes || "" }, marketing: { marketingOptIn: !!input.marketingOptIn,newsletterFrequency: input.newsletterFrequency || "weekly",customerSegment: input.customerSegment || "general",hardwarePreference: input.hardwarePreference || "all",whatsappUpdates: input.whatsappUpdates ?? false } });
   if (isDemoMode()) {
     const account = demoAuth().accounts.get(session.id)!;
@@ -78,7 +84,7 @@ export async function finishRegistration(req: NextRequest, input: RegistrationIn
     await consumeVerification(req);
     demoAuth().setPassword(session.id, input.password);
     account.profile.fullName = input.fullName.trim();
-    account.profile.phone = String(patch.phone || "");
+    account.profile.phone = String(patch.phone || (verifiedContact.startsWith("+") ? verifiedContact : ""));
     account.profile.address = { ...account.profile.address, street: input.street || "", unit: input.unit || "", subdistrict: input.subdistrict || "",city:input.city || "",province:input.province || "",postalCode:input.postalCode || "",label:input.addressLabel || "Home" };
     account.profile.marketing.marketingOptIn = !!input.marketingOptIn;
     return account.profile;
@@ -90,7 +96,87 @@ export async function finishRegistration(req: NextRequest, input: RegistrationIn
   await consumeVerification(req);
   const { error: passwordError } = await database.auth.admin.updateUserById(session.id, { password: input.password });
   if (passwordError) throw new AuthError("Could not set password.", 400);
-  const { data, error } = await database.from("customer_profiles").insert({ id:session.id,user_id:session.id,email:session.email,phone:session.contact.startsWith("+")?session.contact:"",...patch }).select("*").single();
+  const { data, error } = await database.from("customer_profiles").insert({ id:session.id,user_id:session.id,email:session.email,phone:verifiedContact.startsWith("+")?verifiedContact:"",...patch }).select("*").single();
   if (error || !data) throw new AuthError("Could not save registration. Contact support if this continues.", 503);
   return profileFromRow(data);
+}
+
+function validateNotificationEmail(rawEmail: unknown): string {
+  const email = normaliseIdentifier(typeof rawEmail === "string" ? rawEmail : "");
+  if (!email.includes("@") || isSyntheticPhoneEmail(email) || email.endsWith(".invalid")) {
+    throw new AuthError("Enter a valid email address.", 400);
+  }
+  return email;
+}
+
+export async function sendNotificationEmailCode(req: NextRequest, rawEmail: unknown) {
+  const session = await customerSession(req);
+  await customerProfile(req);
+  const email = validateNotificationEmail(rawEmail);
+  await limitAuth("verify-email-send", session.id, 5);
+  let demoCode: string | undefined;
+  if (isDemoMode()) {
+    demoCode = demoAuth().otp(`email-verify:${session.id}:${email}`);
+  } else {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (!url || !anonKey) throw new AuthError("Authentication is not configured.", 503);
+    const res = await fetch(`${url.replace(/\/$/, "")}/auth/v1/user`, {
+      method: "PUT",
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${session.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email }),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new AuthError("Could not send email verification code. Try again later.", 400);
+  }
+  return {
+    destination: email.replace(/^(.).*(@.*)$/, "$1***$2"),
+    ...(demoCode ? { demoCode, demo: true } : {}),
+    expiresAt: Date.now() + 600000,
+  };
+}
+
+export async function verifyNotificationEmailCode(req: NextRequest, rawEmail: unknown, rawCode: unknown) {
+  const session = await customerSession(req);
+  const profile = await customerProfile(req);
+  const email = validateNotificationEmail(rawEmail);
+  const code = typeof rawCode === "string" ? rawCode.trim() : "";
+  if (!code || code.length > 32) throw new AuthError("Verification code is required.", 400);
+  await limitAuth("verify-email-confirm", session.id, 10);
+
+  if (isDemoMode()) {
+    const state = demoAuth();
+    const key = `email-verify:${session.id}:${email}`;
+    const record = state.otps.get(key);
+    if (!record || record.expires < Date.now() || ++record.attempts > 5 || record.code !== code) {
+      throw new AuthError("Invalid or expired verification code.", 400);
+    }
+    state.otps.delete(key);
+    const account = state.accounts.get(session.id)!;
+    account.profile = { ...account.profile, email };
+    return { user: account.profile, refreshedSession: null as { access_token: string; expires_at?: number } | null };
+  }
+
+  const result = await authClient().auth.verifyOtp({ email, token: code, type: "email_change" });
+  if (result.error || !result.data.user || result.data.user.id !== session.id) {
+    throw new AuthError("Invalid or expired verification code.", 400);
+  }
+  const { data, error } = await authDatabase()
+    .from("customer_profiles")
+    .update({ email })
+    .eq("id", profile.id)
+    .eq("user_id", session.id)
+    .select("*")
+    .single();
+  if (error || !data) throw new AuthError("Could not save verified email.", 503);
+  return {
+    user: profileFromRow(data),
+    refreshedSession: result.data.session
+      ? { access_token: result.data.session.access_token, expires_at: result.data.session.expires_at }
+      : null,
+  };
 }

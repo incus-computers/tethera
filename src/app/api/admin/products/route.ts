@@ -93,15 +93,14 @@ async function handlePOST(req: NextRequest) {
     const createdProduct = await writeCatalog("product", "create", prodId, {
       description: `${brand} ${name} high performance hardware.`,
       sale_price: null,
-      cost_price: Math.round(retail_price * 0.8),
-      warranty_months: 24,
+      cost_price: null,
       is_active: true,
       specs: {},
       ...fields,
       slug,
       category_slug,
       pc_builder_slot: productSlot(fields) ?? null,
-      images: fields.images?.length ? fields.images : ["https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?w=500&auto=format&fit=crop&q=60"],
+      images: fields.images?.length ? fields.images : [],
       variations: fields.variations?.map(variant => ({ ...variant, productId: prodId })),
     }, perm.user!, req, { initialStock: stockCount });
     if (!createdProduct) throw new DatabaseError("writeCatalog", "products");

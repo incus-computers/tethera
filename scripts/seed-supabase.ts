@@ -29,6 +29,11 @@ function loadEnvFile() {
 async function seedSupabase() {
   loadEnvFile();
 
+  if (process.env.APP_ENV === "production" || process.env.NODE_ENV === "production" || process.env.ALLOW_DEV_SEED !== "true") {
+    console.error("Refusing to run demo seed script without ALLOW_DEV_SEED=true in a non-production environment.");
+    process.exit(1);
+  }
+
   console.log("\n========================================================");
   console.log(" 🚀 SEEDING TETHERA CATALOG INTO SUPABASE CLOUD");
   console.log("========================================================\n");

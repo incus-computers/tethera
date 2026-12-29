@@ -27,15 +27,17 @@ class CrmDatabase {
       this.customers.set(c.id, c);
     });
 
-    this.campaignLogs.push({
-      id: "camp-001",
-      campaignName: "RTX 40-Super Clearance Drop",
-      subject: "⚡ VIP Drop: Exclusive RTX 4080 Super Bundles + Free 24h Build",
-      targetSegment: "gamer",
-      recipientsCount: 42,
-      sentAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-      status: "sent",
-    });
+    if (isDemoMode()) {
+      this.campaignLogs.push({
+        id: "camp-001",
+        campaignName: "RTX 40-Super Clearance Drop",
+        subject: "VIP Drop: Exclusive RTX 4080 Super Bundles + Free 24h Build",
+        targetSegment: "gamer",
+        recipientsCount: 42,
+        sentAt: new Date(Date.now() - 86400000 * 3).toISOString(),
+        status: "sent",
+      });
+    }
   }
 
   private getSupabaseClient() {

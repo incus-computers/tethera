@@ -1,8 +1,6 @@
-import { PREBUILT_SYSTEMS } from "../data/mockHardware";
-import { prebuiltModelName } from "../data/prebuiltNames";
 import type { BuilderSlotKey } from "../store/useBuilderStore";
 import type { CartCustomPC } from "../store/useCartStore";
-import { type BuilderSlots, resolveBuilderParts } from "./configuration";
+import { type BuilderSlots } from "./configuration";
 
 const partLabels: Record<BuilderSlotKey, string> = {
   cpu: "CPU",
@@ -24,11 +22,8 @@ const partLabels: Record<BuilderSlotKey, string> = {
 };
 const orderedSlots = Object.keys(partLabels) as BuilderSlotKey[];
 
-export function prebuiltCartBaseline(productId: string): BuilderSlots | null {
-  const mapping = PREBUILT_SYSTEMS.find(system => system.id === productId)?.builderParts;
-  if (!mapping || !Object.keys(mapping).length) return null;
-  const { slots, rejected } = resolveBuilderParts(Object.entries(mapping).map(([slot, id]) => `${slot}:${id}`).join(","));
-  return rejected.length ? null : slots;
+export function prebuiltCartBaseline(_productId: string): BuilderSlots | null {
+  return null;
 }
 
 export function customizedCartSlots(parts: CartCustomPC["parts"], baseline: BuilderSlots): BuilderSlotKey[] {
@@ -36,15 +31,7 @@ export function customizedCartSlots(parts: CartCustomPC["parts"], baseline: Buil
 }
 
 export function cartPartSummary(pc: CartCustomPC) {
-  let customized = pc.customizedSlots;
-  // Older cart entries only stored the generated name and the final selections.
-  const suffix = " - Customized";
-  if (!pc.isPrebuilt && !customized && pc.name.endsWith(suffix)) {
-    const model = prebuiltModelName(pc.name.slice(0, -suffix.length));
-    const prebuilt = PREBUILT_SYSTEMS.find(system => system.name === model);
-    const baseline = prebuilt && prebuiltCartBaseline(prebuilt.id);
-    if (baseline) customized = customizedCartSlots(pc.parts, baseline);
-  }
+  const customized = pc.customizedSlots;
 
   const slots = pc.isPrebuilt ? ["cpu", "gpu", "ram"] as const : orderedSlots;
   const rows = slots.flatMap(slot => {

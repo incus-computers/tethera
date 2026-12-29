@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { isDemoMode } from "@/lib/runtime/environment";
-import { demoAuth } from "./demo";
+import { demoAuth, normaliseIdentifier } from "./demo";
 import { AuthError } from "./errors";
 
 export type SessionKind = "customer" | "admin";
@@ -71,7 +71,17 @@ export async function readSession(req: NextRequest, kind: SessionKind) {
   if (userError || !data.user || data.user.id !== session.user_id) return null;
   const user = data.user;
   if (!user.email_confirmed_at && !user.phone_confirmed_at) return null;
-  return { id: user.id, email: user.email || user.phone?.replace("+", "") + "@phone.invalid", contact: user.email_confirmed_at ? user.email! : user.phone!, token, role: undefined as string | undefined, profile: undefined, verifiedUntil: session.verification_expires_at ? Date.parse(session.verification_expires_at) : undefined };
+  let verifiedEmail: string | null = null;
+  let verifiedPhone: string | null = null;
+  try {
+    if (user.email_confirmed_at && user.email) verifiedEmail = normaliseIdentifier(user.email);
+    if (user.phone_confirmed_at && user.phone) verifiedPhone = normaliseIdentifier(user.phone);
+  } catch {
+    return null;
+  }
+  const contact = verifiedEmail || verifiedPhone;
+  if (!contact) return null;
+  return { id: user.id, email: verifiedEmail || verifiedPhone!.slice(1) + "@phone.invalid", contact, token, role: undefined as string | undefined, profile: undefined, verifiedUntil: session.verification_expires_at ? Date.parse(session.verification_expires_at) : undefined };
 }
 export async function revokeSession(req: NextRequest, kind: SessionKind) {
   const token = req.cookies.get(SESSION_COOKIES[kind])?.value;

@@ -1,5 +1,5 @@
 import { safeFailure } from "@/lib/operations/telemetry";
-import { TETHERA_WAREHOUSE_ORIGIN } from "@/lib/shipping/biteship";
+import { getWarehouseOrigin } from "@/lib/shipping/biteship";
 import { randomUUID, randomInt } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
@@ -37,11 +37,11 @@ export function checkoutHandler(quote = false) {
       if (quote) return NextResponse.json({success:true,...checkoutSummary(p),policy:{version:storefront.policyVersion,hash:storefront.policyHash,status:storefront.status}});
       if (input.expectedTotal === null || input.expectedTotal !== p.total || (input.expectedInsuranceFee !== undefined && input.expectedInsuranceFee !== p.insuranceFee)) return NextResponse.json({success:false,error:"Prices, shipping, or insurance changed. Review the current quote before placing the order.",quote:checkoutSummary(p)},{status:409});
       const receipt=validatePolicyAcceptance(input.policyAcceptance,storefront,input.fulfillmentType==="click_and_collect");
-      p.lines[0].checkout_metadata={...p.lines[0].checkout_metadata,policyReceipt:receipt};
+      p.lines[0].checkout_metadata={...p.lines[0].checkout_metadata,policyReceipt:receipt,...(body?.whatsappUpdatesOptIn===true?{whatsappUpdatesOptIn:true}:{})};
       const order:any = { id:randomUUID(),
         created_at:new Date().toISOString(), customer_id:owner, customer_name:input.customer.name,customer_email:input.customer.email,customer_phone:input.customer.phone,
         fulfillment_type:input.fulfillmentType,pickup_store_id:input.address?null:"00000000-0000-0000-0000-000000000001",pickup_code:input.address?null:String(randomInt(1000,10000)),
-        shipping_address:input.address,courier_info:p.rate?{provider:"biteship",courier_company:p.rate.courierId,service_code:p.rate.serviceCode,service_name:p.rate.serviceName,estimated_arrival:p.rate.etd,status:"pending",quote_items:p.packages,quote_insurance:{value:p.rate.insuranceValue??0,fee:p.rate.insuranceFee??0,policy:"full_goods_value"},quote_origin:TETHERA_WAREHOUSE_ORIGIN,quoted_at:new Date().toISOString(),destination_routing:"postal_code"}:null,
+        shipping_address:input.address,courier_info:p.rate?{provider:"biteship",courier_company:p.rate.courierId,service_code:p.rate.serviceCode,service_name:p.rate.serviceName,estimated_arrival:p.rate.etd,status:"pending",quote_items:p.packages,quote_insurance:{value:p.rate.insuranceValue??0,fee:p.rate.insuranceFee??0,policy:"full_goods_value"},quote_origin:getWarehouseOrigin(),quoted_at:new Date().toISOString(),destination_routing:"postal_code"}:null,
         subtotal:p.subtotal,assembly_fee:p.assemblyFee,shipping_fee:p.shippingFee,discount_amount:p.discount,promo_code:p.promotion?.code || null,total:p.total,
         dpp_amount:p.dpp,tax_amount:p.taxAmount,tax_rate:p.financial.taxPolicy.rateBps/10000,financial_snapshot:p.financial,shipping_tax_amount:p.shippingTax,status:"pending_payment",payment_method:null,payment_reference:null,notes:input.notes || null };
       const result=await checkoutRepository.commit(owner,key.toLowerCase(),fingerprint,order,p);

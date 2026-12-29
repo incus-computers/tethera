@@ -1,10 +1,10 @@
 .dialog {
-  --pickup-panel: var(--admin-panel, #161921);
-  --pickup-field: var(--admin-input, #10131a);
+  --pickup-panel: var(--admin-panel, #12141a);
+  --pickup-field: var(--admin-input, #0b0d12);
   --pickup-text: var(--admin-title, #f1f5f9);
-  --pickup-muted: var(--admin-muted, #aab5c3);
-  --pickup-border: var(--admin-border, #394352);
-  --pickup-hover: var(--admin-hover-surface, #242b36);
+  --pickup-muted: var(--admin-muted, #94a3b8);
+  --pickup-border: var(--admin-border, rgb(255 255 255 / 12%));
+  --pickup-hover: var(--admin-hover-surface, rgb(255 255 255 / 8%));
   --pickup-accent: var(--admin-chart-line, #37baf2);
   --pickup-error: #fda4af;
   position: fixed;
@@ -15,76 +15,103 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--pickup-border);
-  border-radius: .85rem;
+  border-radius: 1rem;
   background: var(--pickup-panel);
   color: var(--pickup-text);
-  box-shadow: 0 22px 70px rgb(0 0 0 / 30%);
+  box-shadow: 0 22px 70px rgb(0 0 0 / 35%);
+}
+
+.dialog.wide {
+  width: min(68rem, calc(100% - 2rem));
 }
 
 :global(html:not(.dark) [data-admin-theme]) .dialog { --pickup-error: #9f1239; }
 .dialog[open] { display: flex; flex-direction: column; }
 .dialog::backdrop { background: rgb(5 9 14 / 72%); }
 .header, .footer { flex: none; padding: 1rem 1.5rem; }
-.header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--pickup-border); }
-.header h2 { font-size: 1.375rem; line-height: 1.25; font-weight: 600; }
-.header p { margin-top: .35rem; color: var(--pickup-muted); font-size: .9375rem; overflow-wrap: anywhere; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--pickup-border); }
+.header h2 { font-size: 1rem; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; }
+.header p { margin-top: .2rem; color: var(--pickup-muted); font-size: .75rem; overflow-wrap: anywhere; }
 .header p strong { color: var(--pickup-text); font-weight: 600; }
 .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1.25rem 1.5rem; }
-.body, .booking { display: grid; gap: 1.15rem; }
+.singleColumn, .leftColumn, .booking { display: grid; gap: 1rem; min-width: 0; }
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.leftColumn {
+  position: sticky;
+  top: 0;
+}
+.rightColumn {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--pickup-border);
+  border-radius: .75rem;
+  background: var(--pickup-field);
+}
 
 .addresses, .timing, .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.addresses, .packing { padding: .8rem .9rem; border: 1px solid var(--pickup-border); border-radius: .55rem; background: var(--pickup-field); }
+.addresses, .packing { padding: .85rem 1rem; border: 1px solid var(--pickup-border); border-radius: .75rem; background: var(--pickup-field); }
 .addresses > div { min-width: 0; }
-.addresses h3 { color: var(--pickup-muted); font-size: .875rem; font-weight: 600; }
-.addresses p { margin-top: .25rem; font-size: .9375rem; overflow-wrap: anywhere; }
+.addresses h3 { color: var(--pickup-muted); font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.addresses p { margin-top: .3rem; font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
 .section { min-width: 0; }
-.section h3, .section legend { margin-bottom: .45rem; font-size: 1rem; font-weight: 600; }
-.saved { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .55rem; font-size: .9375rem; overflow-wrap: anywhere; }
-.saved strong { font-weight: 600; }
+.section h3, .section legend { margin-bottom: .45rem; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--pickup-muted); }
+.saved { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .55rem; padding: .7rem .9rem; border: 1px solid var(--pickup-border); border-radius: .75rem; background: var(--pickup-field); font-size: .8125rem; overflow-wrap: anywhere; }
+.saved strong { font-weight: 600; color: var(--pickup-text); }
 .saved small, .muted, .noQuote { color: var(--pickup-muted); }
-.saved small { margin-left: auto; font-size: .875rem; }
-.muted, .noQuote { font-size: .9375rem; }
+.saved small { margin-left: auto; font-size: .75rem; }
+.muted, .noQuote { font-size: .75rem; line-height: 1.5; }
 
-.field { display: grid; min-width: 0; gap: .35rem; font-size: .9375rem; font-weight: 500; }
+.field { display: grid; min-width: 0; gap: .35rem; font-size: .75rem; font-weight: 600; color: var(--pickup-muted); }
 .field input, .dialog button {
   min-height: 44px;
-  padding: .5rem .75rem;
+  padding: .5rem .875rem;
   border: 1px solid var(--pickup-border);
-  border-radius: .45rem;
-  font-size: .9375rem;
+  border-radius: .75rem;
+  font-size: .75rem;
+  line-height: 1.25;
 }
-.field input { width: 100%; min-width: 0; background: var(--pickup-field); color: var(--pickup-text); }
-.timing label { display: flex; align-items: center; gap: .55rem; min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--pickup-border); border-radius: .45rem; font-size: .9375rem; }
-.timing label:has(input:checked) { border-color: var(--pickup-accent); background: color-mix(in srgb, var(--pickup-accent) 9%, var(--pickup-field)); }
+.field input { width: 100%; min-width: 0; background: var(--pickup-field); color: var(--pickup-text); font-weight: 500; }
+.timing label { display: flex; align-items: center; gap: .55rem; min-height: 44px; padding: .5rem .85rem; border: 1px solid var(--pickup-border); border-radius: .75rem; background: var(--pickup-field); font-size: .75rem; font-weight: 500; cursor: pointer; }
+.timing label:has(input:checked) { border-color: var(--pickup-accent); background: color-mix(in srgb, var(--pickup-accent) 10%, var(--pickup-field)); font-weight: 600; }
 .dialog input:is([type="radio"], [type="checkbox"]) { width: 1rem; height: 1rem; flex: none; accent-color: var(--pickup-accent); }
 .dates { margin-top: .75rem; }
-.packing { display: flex; align-items: flex-start; gap: .65rem; }
-.packing input { margin-top: .2rem; }
-.packing strong { display: block; margin-bottom: .2rem; font-size: .9375rem; font-weight: 600; }
-.packing span span { display: block; color: var(--pickup-muted); font-size: .875rem; }
+.packing { display: flex; align-items: flex-start; gap: .65rem; cursor: pointer; }
+.packing input { margin-top: .15rem; }
+.packing strong { display: block; margin-bottom: .15rem; font-size: .75rem; font-weight: 600; color: var(--pickup-text); }
+.packing span span { display: block; color: var(--pickup-muted); font-size: .75rem; line-height: 1.45; }
 
-.recovery { border-top: 1px solid var(--pickup-border); padding-top: .3rem; }
-.recovery summary { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; font-size: .9375rem; font-weight: 500; list-style: none; }
+.recovery { border-top: 1px solid var(--pickup-border); padding-top: .35rem; }
+.recovery summary { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; font-size: .75rem; font-weight: 600; color: var(--pickup-muted); list-style: none; }
 .recovery summary::-webkit-details-marker { display: none; }
 .recovery[open] summary svg { transform: rotate(180deg); }
 .recovery form { display: grid; justify-items: start; gap: .7rem; padding-top: .3rem; }
-.recovery p { color: var(--pickup-muted); font-size: .875rem; }
+.recovery p { color: var(--pickup-muted); font-size: .75rem; line-height: 1.45; }
 .recovery .field { width: min(100%, 25rem); }
 .serials { display: contents; }
-.serials > details { font-size: .9375rem; }
+.serials > details { font-size: .75rem; }
 .serials > details button { color: var(--pickup-accent); border-color: var(--pickup-border); }
 .serials > details [role="alert"] { color: var(--pickup-error); }
 
-.dialog button { background: var(--pickup-panel); color: var(--pickup-text); font-weight: 500; }
+.dialog button { background: var(--pickup-panel); color: var(--pickup-text); font-weight: 600; cursor: pointer; }
 .dialog button:hover:not(:disabled) { background: var(--pickup-hover); }
 .dialog button:disabled { opacity: .5; cursor: not-allowed; }
 .dialog :is(button, input, summary):focus-visible { outline: 2px solid var(--pickup-accent); outline-offset: 2px; }
 .dialog .iconButton { display: grid; place-items: center; flex: none; width: 44px; padding: 0; border-color: transparent; color: var(--pickup-muted); }
 .footer { border-top: 1px solid var(--pickup-border); background: var(--pickup-field); }
 .footer > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .65rem; }
-.footer .primary { display: inline-flex; align-items: center; gap: .5rem; border-color: transparent; background: #52e394; color: #0a1b12; font-weight: 600; }
+.footer .primary { display: inline-flex; align-items: center; gap: .45rem; border-color: transparent; background: #52e394; color: #0a1b12; font-weight: 700; }
 .footer .primary:hover:not(:disabled) { background: #7becaa; }
-.error { margin-bottom: .75rem; color: var(--pickup-error); font-size: .9rem; overflow-wrap: anywhere; }
+.error { margin-bottom: .75rem; color: var(--pickup-error); font-size: .75rem; font-weight: 500; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .columns { grid-template-columns: 1fr; }
+  .leftColumn { position: static; }
+}
 
 @media (max-width: 500px) {
   .header, .body, .footer { padding-inline: 1rem; }

@@ -7,7 +7,7 @@ import { operationalEvent, requestContext } from "./telemetry";
 import { MAX_CSV_IMPORT_REQUEST_BYTES } from "@/lib/csv/importLimits";
 
 type Handler = (request: NextRequest, context: any) => Promise<Response> | Response;
-type ProtectionOptions = { streamBody?: boolean };
+type ProtectionOptions = { streamBody?: boolean; allowStructured503?: boolean };
 class BodyLimitError extends Error {}
 export function apiArea(path: string) {
   const segment = path.split("/")[2];
@@ -37,22 +37,24 @@ async function boundedRequest(req: NextRequest): Promise<NextRequest> {
   const headers = new Headers(req.headers); headers.delete("content-length");
   return new NextRequest(req.url, { method: req.method, headers, body });
 }
-export function withApiProtection(handler: Handler, { streamBody = false }: ProtectionOptions = {}) {
+export function withApiProtection(handler: Handler, { streamBody = false, allowStructured503 = false }: ProtectionOptions = {}) {
   return async (req: NextRequest, context?: any): Promise<Response> => {
     // Ignore all browser-provided correlation IDs.
     const requestId = randomUUID(), began = performance.now();
     return requestContext.run({ requestId }, async () => {
       let response: Response;
+      let uncaught = false;
       try {
         // Streaming routes bypass middleware's body buffering and budget the request here.
         const denied = streamBody ? await requestBudgetDenial(req) : null;
         response = denied ?? await handler(streamBody ? req : await boundedRequest(req), context);
       }
       catch (error) {
+        uncaught = true;
         operationalEvent("api_failure");
         response = NextResponse.json({ success: false, error: error instanceof BodyLimitError ? "Request body is too large." : "Service temporarily unavailable. Please retry." }, { status: error instanceof BodyLimitError ? 413 : 503 });
       }
-      if (response.status >= 500) {
+      if (response.status >= 500 && !(allowStructured503 && !uncaught && response.status === 503)) {
         operationalEvent("api_failure", { status: response.status });
         // Do not expose database/provider payloads or accidental stack traces, even from legacy catches.
         const headers = new Headers(response.headers); headers.delete("content-length");

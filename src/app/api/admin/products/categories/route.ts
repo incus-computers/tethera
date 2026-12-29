@@ -28,7 +28,18 @@ async function createCategory(req: NextRequest) {
       return duplicate();
     }
 
+    const access = await requireAdminPermission(req, "products:write");
+    if (!access.user) return access.status === 403 ? forbiddenProblem("Catalog write permission required.", { instance })
+      : unauthorizedProblem("Sign in to create a category.", { instance });
     const category = await db.categories.create({ id: `cat-${slug}`, name, slug, sort_order: CUSTOM_CATEGORY_SORT_ORDER, pc_builder_slot: null });
+    const actor = staffAuditActor(req, access.user);
+    await db.auditLogs.log({
+      ...auditIdentity(actor, actor.role),
+      action: "CATEGORY_CREATED",
+      entity_type: "category",
+      entity_id: category.id,
+      after_state: { name: category.name, slug: category.slug },
+    });
     safeRevalidate("category", { categorySlug: slug });
     return NextResponse.json({ success: true, category }, { status: 201 });
   } catch (error) {

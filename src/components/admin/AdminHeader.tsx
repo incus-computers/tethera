@@ -5,11 +5,10 @@ import { AdminThemeToggle } from "./AdminTheme";
 import {
   Menu,
   RefreshCw,
-  Search,
   Bell,
   Plus,
-  ShieldCheck,
-  Calendar,
+  Truck,
+  AlertTriangle,
 } from "lucide-react";
 import { AdminTab } from "./AdminSidebar";
 
@@ -20,6 +19,9 @@ interface AdminHeaderProps {
   onOpenMobileMenu: () => void;
   onQuickAction?: () => void;
   quickActionLabel?: string;
+  unfulfilledOrdersCount?: number;
+  lowStockProductsCount?: number;
+  onNavigateTab?: (tab: AdminTab) => void;
   user: any;
   isSuperAdmin: boolean;
 }
@@ -45,6 +47,10 @@ const TAB_TITLES: Record<AdminTab, { title: string; subtitle: string }> = {
     title: "Promotions & Layout",
     subtitle: "Discount codes and homepage content",
   },
+  issues: {
+    title: "Issues & Refunds",
+    subtitle: "Problem orders, open disputes/RMAs, payment holds, and manual bank-transfer payouts",
+  },
   crm: {
     title: "Customer Directory",
     subtitle: "Customer purchasing profiles, lifetime value, and communication logs",
@@ -52,6 +58,10 @@ const TAB_TITLES: Record<AdminTab, { title: string; subtitle: string }> = {
   analytics: {
     title: "Sales Analytics",
     subtitle: "Product margins, revenue breakdowns, and performance reporting",
+  },
+  operations: {
+    title: "System & Operations",
+    subtitle: "Background job queue, worker health, and customer privacy requests",
   },
 };
 
@@ -62,10 +72,14 @@ export function AdminHeader({
   onOpenMobileMenu,
   onQuickAction,
   quickActionLabel,
+  unfulfilledOrdersCount = 0,
+  lowStockProductsCount = 0,
+  onNavigateTab,
   user,
   isSuperAdmin,
 }: AdminHeaderProps) {
   const currentTabInfo = TAB_TITLES[activeTab] || TAB_TITLES.overview;
+  const hasActionItems = unfulfilledOrdersCount > 0 || lowStockProductsCount > 0;
 
   return (
     <header className="sticky top-0 z-30 h-16 bg-[#12141A]/85 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 flex items-center justify-between gap-4">
@@ -95,6 +109,42 @@ export function AdminHeader({
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {hasActionItems && onNavigateTab && (
+          <div
+            aria-label="Action required"
+            className="inline-flex items-center rounded-xl border border-amber-500/30 bg-amber-500/10 pl-2.5 pr-1 min-h-[44px]"
+          >
+            <Bell className="w-3.5 h-3.5 text-amber-400 shrink-0 mr-1.5" aria-hidden="true" />
+            {unfulfilledOrdersCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab("orders")}
+                title={`${unfulfilledOrdersCount} order(s) awaiting fulfillment`}
+                className="min-h-[44px] px-2 rounded-lg text-xs font-semibold text-amber-200 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Truck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>{unfulfilledOrdersCount}</span>
+                <span className="hidden md:inline">Orders</span>
+              </button>
+            )}
+            {unfulfilledOrdersCount > 0 && lowStockProductsCount > 0 && (
+              <span className="w-px h-4 bg-amber-500/25 mx-0.5" aria-hidden="true" />
+            )}
+            {lowStockProductsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab("products")}
+                title={`${lowStockProductsCount} hardware item(s) low or out of stock`}
+                className="min-h-[44px] px-2 rounded-lg text-xs font-semibold text-rose-300 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span>{lowStockProductsCount}</span>
+                <span className="hidden md:inline">Low Stock</span>
+              </button>
+            )}
+          </div>
+        )}
+
         <AdminThemeToggle />
 
         {/* Refresh Data Button */}

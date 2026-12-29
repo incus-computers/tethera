@@ -113,7 +113,38 @@ const INITIAL_PRODUCTS: Product[] = MOCK_COMPONENTS.map<Product>((item) => ({
   is_active: true,
   pc_builder_slot: item.slot as PcBuilderSlot,
   variations: item.variations ? [...item.variations] : [],
-})).concat(PREBUILT_SYSTEMS.map(p => ({ id:p.id,sku:p.sku,name:p.name,slug:p.id,brand:p.brand,category_slug:"pre-built-systems",retail_price:p.price,sale_price:p.sale_price ?? null,cost_price:null,images:p.images || [p.image],specs:{prebuilt:true},warranty_months:24,is_active:true,pc_builder_slot:null } as Product)));
+})).concat(PREBUILT_SYSTEMS.map(p => ({
+  id: p.id,
+  sku: p.sku,
+  name: p.name,
+  slug: p.id,
+  brand: p.brand,
+  description: p.description,
+  category_slug: "pre-built-systems",
+  retail_price: p.price,
+  sale_price: p.sale_price ?? null,
+  cost_price: null,
+  images: p.images || [p.image],
+  specs: {
+    ...(p.specs || {}),
+    prebuilt: true,
+    systemType: p.systemType ?? "gaming",
+    "Processor (CPU)": p.cpu,
+    "Graphics (GPU)": p.gpu,
+    "Motherboard": p.motherboard,
+    "Memory (RAM)": p.ram,
+    "Primary SSD": p.storage,
+    "Cooling": p.cooling,
+    "Case": p.chassis,
+    "Power Supply": p.psu,
+    "Operating System": p.os,
+    ...(p.highlights?.length ? { highlights: p.highlights } : {}),
+    ...(p.builderParts ? { builderParts: p.builderParts } : {}),
+  },
+  warranty_months: 24,
+  is_active: true,
+  pc_builder_slot: null,
+} as Product)));
 
 export class ProductsRepository extends BaseRepository<Product> {
   constructor() {

@@ -7,12 +7,15 @@ import { shippingOperations,applyShipment,reconcileShipment } from "@/lib/shippi
 import { ShippingError,shipmentEvidence } from "@/lib/shipping/gateway";
 export const dynamic="force-dynamic";
 async function notificationBody(req:NextRequest){
- const limit=50000,reader=req.body?.getReader();if(!reader)throw new ShippingError("Invalid shipping notification.",400);
+ const limit=50000,reader=req.body?.getReader();
+ if(!reader)return null;
  const chunks:Uint8Array[]=[];let size=0;
  try{
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw new ShippingError("Notification too large.",413);}chunks.push(value);}
  }finally{reader.releaseLock();}
- try{const p=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));if(!p||typeof p!=="object"||Array.isArray(p))throw new Error();return p;}
+ const raw=new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)).trim();
+ if(!raw)return null;
+ try{const p=JSON.parse(raw);if(!p||typeof p!=="object"||Array.isArray(p))throw new Error();return p;}
  catch{throw new ShippingError("Invalid shipping notification.",400);}
 }
  async function protectedPOST(req:NextRequest){
@@ -21,6 +24,9 @@ async function notificationBody(req:NextRequest){
   if(!demo&&secret.length<32)throw new ShippingError("Shipping callback is not configured.");
   if(Buffer.byteLength(given)!==Buffer.byteLength(secret)||!timingSafeEqual(Buffer.from(given),Buffer.from(secret)))return NextResponse.json({success:false,error:"Unauthorised webhook"},{status:401});
   const p=await notificationBody(req);
+  if(p===null||(Object.keys(p).length===0&&!("event" in p))){
+   return NextResponse.json({success:true,verified:true},{status:200});
+  }
   if(typeof p.order_id!=="string"||!p.order_id||p.order_id.length>100||!["order.status","order.price","order.waybill_id"].includes(p.event))throw new ShippingError("Invalid shipping notification.",400);
   let operation=await shippingOperations.findOne({provider_id:p.order_id});
   if(!operation&&typeof p.reference_id==="string")operation=await shippingOperations.findOne({reference_id:p.reference_id});

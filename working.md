@@ -51,3 +51,6 @@ Implement order confirmation redirection, transaction choice, invoice download, 
 - [x] Update `/checkout/success/page.tsx` with heading `Purchase Successful! Your Order has been received. ([orderNumber])`, choice buttons, and email confirmation
 - [x] Create dedicated `/transactions/page.tsx` with order history, status, and invoice download
 - [x] Build & typecheck verification (28/28 static and dynamic routes compiled with 0 errors)
+
+## Planned Future Revamps & Reminders
+- [ ] **Customer Account Page (`/account`) Revamp**: User flagged `src/app/account/page.tsx` as messy and requested a reminder to revamp its layout, visual hierarchy, and tab experience in a dedicated pass.

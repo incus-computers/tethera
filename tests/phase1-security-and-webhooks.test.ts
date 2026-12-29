@@ -343,7 +343,7 @@ describe("Phase 1 Security & Webhook Architecture", () => {
 
       // Verify order is transitioned to paid state (ready_for_pickup for click & collect)
       const orderAfter = await db.orders.findById(orderId);
-      expect(orderAfter?.status).toBe("ready_for_pickup");
+      expect(orderAfter?.status).toBe("order_accepted");
       expect(orderAfter?.payment_reference).toBe("trx-midtrans-settle-01");
       expect(orderAfter?.payment_method).toContain("QRIS");
 

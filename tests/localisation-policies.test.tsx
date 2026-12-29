@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { normalizeIndonesianPhone, formatIndonesiaDate } from "@/lib/i18n/indonesia";
 import { translate } from "@/lib/i18n/messages";
 import { businessConfig } from "@/lib/storefront/businessConfig";
-import { getStorefrontProfile, parseStorefrontProfile, policyAcceptance, policySnapshot, validatePolicyAcceptance } from "@/lib/storefront/profile";
+import { getStorefrontConfigDiagnostic, getStorefrontProfile, parseStorefrontProfile, policyAcceptance, policySnapshot, validatePolicyAcceptance } from "@/lib/storefront/profile";
 import { GET as storefrontGET } from "@/app/api/storefront/route";
 import { POST as quote } from "@/app/api/checkout/quote/route";
 import { POST as create } from "@/app/api/checkout/create-order/route";
@@ -77,7 +77,13 @@ describe("merchant configuration and reviewed policy boundary",()=>{
  });
  it("fails closed for corrupt config, unsafe contact links and incomplete policy translations",()=>{
   for(const config of [{...businessConfig,supportEmail:"bad\r\nvalue"},{...businessConfig,whatsapp:"javascript:alert(1)"},{...businessConfig,documents:{}},{...businessConfig,timeZone:"arbitrary"}])expect(()=>parseStorefrontProfile(JSON.stringify(config))).toThrow();
-  vi.stubEnv("APP_ENV","staging");vi.stubEnv("STOREFRONT_BUSINESS_JSON","{broken");expect(getStorefrontProfile().status).toBe("unconfigured");
+  vi.stubEnv("APP_ENV","staging");vi.stubEnv("STOREFRONT_BUSINESS_JSON","{broken");
+  const errSpy=vi.spyOn(console,"error").mockImplementation(()=>{});
+  const diagnostic=getStorefrontConfigDiagnostic();
+  expect(diagnostic.profile.status).toBe("unconfigured");
+  expect(diagnostic.configError).toBeTruthy();
+  expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("storefront_config_invalid"));
+  errSpy.mockRestore();
  });
  it("uses non-binding demo policies and requires an explicit, current acknowledgement",async()=>{
   const profile=await (await storefrontGET(new NextRequest("http://localhost:3000/api/storefront"))).json();expect(profile.status).toBe("demo");

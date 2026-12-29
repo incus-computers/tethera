@@ -16,11 +16,9 @@ import {
   Check,
   PackageCheck,
 } from "lucide-react";
-import {
-  MOCK_COMPONENTS,
-  PREBUILT_SYSTEMS,
-  ComponentItem,
-} from "../../lib/data/mockHardware";
+import type { ComponentItem, PrebuiltSystem } from "../../lib/data/mockHardware";
+import { catalogComponents, isPrebuiltProduct } from "@/lib/data/catalogComponents";
+import { prebuiltFromProduct } from "@/lib/data/prebuiltCatalog";
 import { useCartStore } from "../../lib/store/useCartStore";
 import { formatRupiah } from "../../lib/utils/currency";
 
@@ -54,6 +52,31 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
   const [isOpen, setIsOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [addedItemIds, setAddedItemIds] = useState<{ [id: string]: boolean }>({});
+  const [liveComponents, setLiveComponents] = useState<ComponentItem[]>([]);
+  const [livePrebuilts, setLivePrebuilts] = useState<PrebuiltSystem[]>([]);
+  const [isLoadingSearch, setIsLoadingSearch] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setIsLoadingSearch(true);
+      const params = new URLSearchParams({ limit: "60" });
+      if (query.trim()) params.set("search", query.trim());
+      fetch(`/api/products?${params.toString()}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!active || !data?.success || !Array.isArray(data.products)) return;
+          const prebuilts = data.products.filter(isPrebuiltProduct).map(prebuiltFromProduct);
+          const components = catalogComponents(data.products);
+          setLivePrebuilts(prebuilts);
+          setLiveComponents(components);
+        })
+        .catch(() => {})
+        .finally(() => { if (active) setIsLoadingSearch(false); });
+    }, 150);
+    return () => { active = false; clearTimeout(timer); };
+  }, [isOpen, query]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -87,7 +110,9 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
         inputRef.current?.focus();
         setIsOpen(true);
       }
-      if (e.key === "/" && (e.target as HTMLElement).tagName !== "INPUT") {
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      const isEditable = targetTag === "INPUT" || targetTag === "TEXTAREA" || (e.target as HTMLElement | null)?.isContentEditable;
+      if (e.key === "/" && !isEditable) {
         e.preventDefault();
         inputRef.current?.focus();
         setIsOpen(true);
@@ -104,8 +129,8 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
 
   const normalizedQuery = query.toLowerCase().trim();
 
-  // Filter components
-  const filteredComponents = MOCK_COMPONENTS.filter((item) => {
+  // Filter live components
+  const filteredComponents = liveComponents.filter((item) => {
     if (selectedCategory === "Pre-Built Systems") return false;
     const matchesQuery =
       !normalizedQuery ||
@@ -117,8 +142,8 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
     return matchesQuery && matchesCategory;
   });
 
-  // Filter prebuilts
-  const filteredPrebuilts = PREBUILT_SYSTEMS.filter((pb) => {
+  // Filter live prebuilts
+  const filteredPrebuilts = livePrebuilts.filter((pb) => {
     if (selectedCategory !== "All" && selectedCategory !== "Pre-Built Systems")
       return false;
     const matchesQuery =
@@ -134,7 +159,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
 
   const handleAddPrebuilt = (
     e: React.MouseEvent,
-    pb: (typeof PREBUILT_SYSTEMS)[0]
+    pb: PrebuiltSystem
   ) => {
     e.stopPropagation();
     e.preventDefault();
@@ -301,7 +326,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
                   </div>
 
                   <div className="space-y-1">
-                    {MOCK_COMPONENTS.slice(0, 3).map((item) => (
+                    {liveComponents.slice(0, 3).map((item) => (
                       <div
                         key={item.id}
                         className="p-2 hover:bg-slate-50 dark:hover:bg-zinc-800/60 rounded-xl flex items-center justify-between gap-3 group transition-colors"
@@ -329,7 +354,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
                                 {item.sku}
                               </span>
                               <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                                In Stock
+                                {item.stockCount > 0 ? "In Stock" : "Out of Stock"}
                               </span>
                             </div>
                           </div>
@@ -515,7 +540,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
                         </h4>
                         <div className="flex items-center gap-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
-                          <span>In Stock ({item.stockCount} units)</span>
+                          <span>{item.stockCount > 0 ? `In Stock (${item.stockCount} units)` : "Out of Stock"}</span>
                         </div>
                       </div>
                     </Link>
@@ -541,7 +566,7 @@ export function PredictiveSearchDropdown({ isCompact = false }: PredictiveSearch
                             <span className="text-xs sm:text-sm font-black text-zinc-900 dark:text-zinc-100 block">
                               {formatRupiah(item.price)}
                             </span>
-                            <span className="text-[10px] text-slate-400 dark:text-zinc-500 block">incl. tax</span>
+                            {/* Tax calculated at checkout */}
                           </div>
                         )}
                       </div>

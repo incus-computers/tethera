@@ -16,6 +16,7 @@ import { operationalHygiene } from "@/lib/operations/monitor";
 import { getStorefrontProfile } from "@/lib/storefront/profile";
 import { getInsuranceHandoff } from "@/lib/shipping/insuranceHandoff";
 import { assertCurrentPickupNotice } from "./pickupNotice";
+import { isSyntheticPhoneEmail } from "@/lib/auth/contact";
 const runs=new BaseRepository<any>("worker_runs");
 const maintenance:JobKind[]=["inventory_expiry","payment_reconcile","shipping_reconcile","refund_reconcile","stock_scan"];
 export async function scheduleMaintenance(){
@@ -27,7 +28,7 @@ async function emailRequest(job:BackgroundJob){
  const {from}=emailConfig();let to:string,subject:string,html:string;
  if(job.kind==="order_invoice"){
   const document=await orderInvoiceDocument(job.payload.orderId);if(!document.paidAt&&job.payload.reason!=="customer_request")throw new JobError("payment_not_confirmed","review");
-  to=document.customer!.email;subject=`Invoice #${document.orderNumber} - Tethera`;html=generateInvoiceHtml(document);
+  to=document.customer!.email;subject=`Invoice #${document.orderNumber} - Incus Computers`;html=generateInvoiceHtml(document);
  }else if(job.kind==="order_notice"){
   const order=await db.orders.findById(job.payload.orderId);if(!order)throw new JobError("order_missing","dead");to=order.customer_email;subject=`Order ${order.order_number}: ${job.payload.status.replaceAll("_"," ")}`;html=`<p>Order ${escapeHtml(order.order_number)}: ${escapeHtml(job.payload.status.replaceAll("_"," "))}.</p><p>Check your account for the latest status. This message records a previous order event.</p>`;
   if(job.payload.status==="ready_for_pickup"){
@@ -42,6 +43,7 @@ async function emailRequest(job:BackgroundJob){
   const product=await db.products.findById(n.product_id);if(!product?.is_active)throw new JobError("product_inactive","blocked");if(await availableStock(n.product_id,n.variant_id||null)<1)throw new JobError("stock_unavailable");
   to=n.email;subject=`Back in stock: ${product.name}`;html=`<p>${escapeHtml(product.name)} is available again.</p><p>Availability may change before checkout.</p>`;
  }else {to=job.payload.to;subject=job.payload.subject;html=job.payload.html;}
+ if(isSyntheticPhoneEmail(to))throw new JobError("phone_only_no_email","cancelled");
  if(typeof to!=="string"||!/^([^\s@]+)@([^\s@]+)\.[^\s@]+$/.test(to)||to.endsWith(".invalid"))throw new JobError("recipient_unavailable","blocked");
  return {provider:"resend",body:{from,to,subject,html}};
 }
@@ -51,8 +53,10 @@ async function whatsappRequest(job:BackgroundJob){
  if(pickup)assertCurrentPickupNotice(job,order);
  if(pickup&&!/^\d{4}$/.test(order.pickup_code||""))throw new JobError("pickup_code_unavailable","blocked");
  const profile=await db.customers.findById(order.customer_id||"");
- if(!profile?.whatsapp_updates)throw new JobError("whatsapp_not_opted_in","cancelled");
- const phone=order.customer_phone.replace(/[^0-9]/g,"").replace(/^0/,"62");if(!/^62\d{8,13}$/.test(phone))throw new JobError("invalid_phone","blocked");
+ const orderWithItems=await db.orders.getOrderWithItems(order.id).catch(()=>null);
+ const orderOptIn=Boolean(orderWithItems?.items?.some((item:any)=>item?.checkout_metadata?.whatsappUpdatesOptIn===true));
+ if(!profile?.whatsapp_updates&&!orderOptIn)throw new JobError("whatsapp_not_opted_in","cancelled");
+ const phone=order.customer_phone.replace(/[^0-9]/g,"").replace(/^0/,"62").replace(/^8/,"628");if(!/^62\d{8,13}$/.test(phone))throw new JobError("invalid_phone","blocked");
  const name=pickup?process.env.WHATSAPP_PICKUP_TEMPLATE:process.env.WHATSAPP_ORDER_TEMPLATE,language=process.env.WHATSAPP_TEMPLATE_LANGUAGE;
  if(!isDemoMode()&&(!/^[a-z0-9_]{1,100}$/.test(name||"")||!language||process.env.WHATSAPP_ENABLED!=="true"||!process.env.WHATSAPP_API_TOKEN||!/^\d+$/.test(process.env.WHATSAPP_PHONE_NUMBER_ID||"")||!/^v\d+\.\d+$/.test(process.env.WHATSAPP_GRAPH_VERSION||"")))throw new JobError("whatsapp_not_configured","blocked");
  const parameters=pickup?[order.order_number,order.pickup_code||"",getStorefrontProfile().pickupAddress||"Incus Store"]:[order.order_number,job.payload.status.replaceAll("_"," ")];
@@ -63,8 +67,8 @@ async function handle(job:BackgroundJob){
  if(job.kind==="stock_scan"){await enqueueStockAlerts();return {id:null};}
  if(["payment_reconcile","shipping_reconcile","refund_reconcile"].includes(job.kind)){
   if(isDemoMode())return {id:null,simulated:true};
-  const results=job.kind==="payment_reconcile"?await reconcilePayments(1):job.kind==="shipping_reconcile"?await reconcileShipping(1):await reconcileRefunds(undefined,1);
-  if(results.some((r:any)=>r.error||r.notFound||r.success===false||r.state==="review"))throw new JobError("provider_reconciliation_required");return {id:null};
+  const results=job.kind==="payment_reconcile"?await reconcilePayments(20):job.kind==="shipping_reconcile"?await reconcileShipping(20):await reconcileRefunds(undefined,20);
+  if(results.some((r:any)=>r.error===true))throw new JobError("provider_reconciliation_required");return {id:null};
  }
  if(job.kind==="payment_review")throw new JobError("payment_requires_operator_review","review");
  if(job.kind.startsWith("marketplace")){
@@ -83,7 +87,7 @@ async function handle(job:BackgroundJob){
   }
  }
  if(job.kind==="whatsapp_notice"){
-  if(job.remote_started_at)throw new JobError("whatsapp_outcome_unknown","review");
+  if(job.remote_started_at && job.last_error!=="whatsapp_rate_limited")throw new JobError("whatsapp_outcome_unknown","review");
   const request=await whatsappRequest(job),started=await startRemote(job,request);return deliverWhatsapp(started);
  }
  const request=job.request||await emailRequest(job),started=await startRemote(job,request);return deliverEmail(started);

@@ -43,11 +43,11 @@ export function authHandler(action: Action) {
           const {error}=await database.auth.admin.updateUserById(session.id,{password:body.password});
           if(error)throw new AuthError("Could not reset password. Request a fresh code and retry.",503);
         }
-        const response=NextResponse.json({success:true,message:"Password reset. Sign in again."});
+        const response=NextResponse.json({success:true,message:"Password reset. Sign in again."},{headers:{"Cache-Control":"no-store"}});
         clearSessionCookie(response,"customer");clearSessionCookie(response,"admin");return response;
       }
       if (action==="update") return NextResponse.json({success:true,user:await updateCustomer(req,body.updates)}, {headers:{"Cache-Control":"no-store"}});
-      if (action==="register") return NextResponse.json({success:true,user:await finishRegistration(req,body)});
+      if (action==="register") return NextResponse.json({success:true,user:await finishRegistration(req,body)},{headers:{"Cache-Control":"no-store"}});
       const contact=normaliseIdentifier(body.identifier || body.email || body.phone || "");
       if (action==="admin-login") {
         const result=await authenticateAdminCredentials(contact,body.password);

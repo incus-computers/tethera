@@ -9,7 +9,7 @@ import { catalogParcel } from "@/lib/shipping/packages";
 import { normalizeIndonesianPhone } from "@/lib/i18n/indonesia";
 import type { PolicyAcceptance } from "@/lib/storefront/types";
 import { formFactorRank, includesCpuCooler, normalizeHardwareSpecs } from "@/lib/data/hardwareSpecs";
-import { requiredBuildSlots } from "@/lib/builder/buildRequirements";
+import { cpuHasIntegratedGraphics, requiredBuildSlots } from "@/lib/builder/buildRequirements";
 
 export const MAX_QUANTITY = 100;
 export function integer(value: unknown, label: string, min = 0, max = 9_999_999_999): number {
@@ -162,7 +162,9 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
     const key = JSON.stringify([p.id, v?.id || null]);
     const existing = stock.get(key);
     stock.set(key, { ...s, quantity: integer((existing?.quantity || 0) + s.quantity, "combined quantity", 1, MAX_QUANTITY) });
-    lines.push({ product_id: p.id, variant_id: v?.id || null, quantity: s.quantity, unit_price: unit, is_custom_build: !!build,
+    const rawCost = v?.cost_price ?? p.cost_price ?? null;
+    const unitCost = typeof rawCost === "number" && Number.isSafeInteger(rawCost) && rawCost >= 0 ? rawCost : null;
+    lines.push({ product_id: p.id, variant_id: v?.id || null, quantity: s.quantity, unit_price: unit, unit_cost_snapshot: unitCost, is_custom_build: !!build,
       product_title_snapshot: p.name, sku_snapshot: v?.sku || p.sku, variant_title_snapshot: v?.name || null,
       checkout_metadata: { warrantyMonths: p.warranty_months ?? null, ...(build ? { build, slot } : {}) } } as any);
     eligibleItems.push({ lineIndex:lines.length-1, product_id: p.id, category_slug: p.category_slug, quantity: s.quantity, unit_price: unit,sku:v?.sku||p.sku });
@@ -173,52 +175,66 @@ export async function priceBasket(input: Pick<CheckoutInput, "items" | "builds" 
   }
   for (const s of input.items) { const r = await resolve(s); if (input.address) packages.push(parcel(r.p, r.v, r.unit, s.quantity)); }
   for (const [index, build] of Array.from(input.builds.entries())) {
+    const tier = SERVICE_TIERS.find(t => t.id === build.serviceId)!;
+    const isAssembledBuild = tier.id !== "srv-self";
     const buildId = `build-${index + 1}`;
     const parts: Record<string, Awaited<ReturnType<typeof resolve>> & { quantity: number }> = {};
     for (const [slot, selection] of Object.entries(build.parts)) {
-      parts[slot] = { ...await resolve(selection, buildId, slot), quantity: selection.quantity };
+      parts[slot] = { ...await resolve(selection, isAssembledBuild ? buildId : undefined, slot), quantity: selection.quantity };
     }
     const specs = Object.fromEntries(Object.entries(parts).map(([slot, part]) => [slot, normalizeHardwareSpecs(part.p.specs || {})]));
-    const cpu = parts.cpu;
-    const cpuVariant = cpu?.v;
-    const savedVariations = cpu?.p.variations ?? cpu?.p.specs?.variations;
-    const savedVariant = cpuVariant?.attributes == null && cpuVariant && Array.isArray(savedVariations)
-      ? savedVariations.find((variant) => variant.id === cpuVariant.id) ?? savedVariations.find((variant) => variant.sku === cpuVariant.sku)
-      : undefined;
-    const variantAttributes = cpuVariant
-      ? cpuVariant.attributes ?? savedVariant?.attributes ?? { [cpuVariant.attribute_type]: cpuVariant.attribute_value }
-      : undefined;
-    const bundledCooler = includesCpuCooler(specs.cpu, variantAttributes);
-    for (const slot of requiredBuildSlots(bundledCooler)) {
-      if (!parts[slot]) throw new CheckoutError(slot === "cooler" ? "Select a CPU cooler for this build." : `Build requires ${slot}.`);
+    if (isAssembledBuild) {
+      const cpu = parts.cpu;
+      const cpuVariant = cpu?.v;
+      const savedVariations = cpu?.p.variations ?? cpu?.p.specs?.variations;
+      const savedVariant = cpuVariant?.attributes == null && cpuVariant && Array.isArray(savedVariations)
+        ? savedVariations.find((variant) => variant.id === cpuVariant.id) ?? savedVariations.find((variant) => variant.sku === cpuVariant.sku)
+        : undefined;
+      const variantAttributes = cpuVariant
+        ? cpuVariant.attributes ?? savedVariant?.attributes ?? { [cpuVariant.attribute_type]: cpuVariant.attribute_value }
+        : undefined;
+      const bundledCooler = includesCpuCooler(specs.cpu, variantAttributes);
+      for (const slot of requiredBuildSlots(bundledCooler)) {
+        if (!parts[slot]) throw new CheckoutError(slot === "cooler" ? "Select a CPU cooler for this build." : `Build requires ${slot}.`);
+      }
+      if (!specs.cpu.socket || specs.cpu.socket !== specs.motherboard.socket) throw new CheckoutError("CPU and motherboard sockets must match.");
+      const ram = specs.ram.ramType, boardRam = specs.motherboard.ramType;
+      if (!ram || !boardRam || ram !== boardRam) throw new CheckoutError("Memory and motherboard types must match.");
+      if (specs.ram.memoryType === "Laptop Memory") throw new CheckoutError("Laptop memory does not fit this desktop build.");
+      if (specs.cooler?.coolingType === "Cooling Fans") throw new CheckoutError("Case fans do not replace a CPU cooler.");
+      const caseSize = formFactorRank(specs.case.formFactor);
+      if (caseSize && formFactorRank(specs.motherboard.formFactor) > caseSize) throw new CheckoutError("The motherboard is larger than this case supports.");
+      const radiator = specs.cooler?.radiatorSizeMm, radiatorLimit = specs.case.radiatorSizeMm;
+      if (typeof radiator === "number" && typeof radiatorLimit === "number" && radiator > radiatorLimit) {
+        throw new CheckoutError("The case does not support the selected radiator size.");
+      }
+      const gpuLength = specs.gpu?.lengthMm, clearance = specs.case.maxGpuLengthMm;
+      if (parts.gpu && (typeof gpuLength !== "number" || gpuLength <= 0 || typeof clearance !== "number" || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
+      if (!parts.gpu && !cpuHasIntegratedGraphics(parts.cpu?.p.specs as Record<string, unknown> | undefined, parts.cpu?.p.name)) {
+        throw new CheckoutError("Select a discrete graphics card: the chosen processor has no integrated graphics.");
+      }
+      const power = Object.values(specs).reduce((n, part) => n + Number(part.tdpWatts ?? 0), 100);
+      if (!Number.isFinite(power) || typeof specs.psu.wattage !== "number" || specs.psu.wattage < Math.ceil(power * 1.3)) throw new CheckoutError("Power supply capacity is insufficient or missing.");
     }
-    if (!specs.cpu.socket || specs.cpu.socket !== specs.motherboard.socket) throw new CheckoutError("CPU and motherboard sockets must match.");
-    const ram = specs.ram.ramType, boardRam = specs.motherboard.ramType;
-    if (!ram || !boardRam || ram !== boardRam) throw new CheckoutError("Memory and motherboard types must match.");
-    if (specs.ram.memoryType === "Laptop Memory") throw new CheckoutError("Laptop memory does not fit this desktop build.");
-    if (specs.cooler?.coolingType === "Cooling Fans") throw new CheckoutError("Case fans do not replace a CPU cooler.");
-    const caseSize = formFactorRank(specs.case.formFactor);
-    if (caseSize && formFactorRank(specs.motherboard.formFactor) > caseSize) throw new CheckoutError("The motherboard is larger than this case supports.");
-    const radiator = specs.cooler?.radiatorSizeMm, radiatorLimit = specs.case.radiatorSizeMm;
-    if (typeof radiator === "number" && typeof radiatorLimit === "number" && radiator > radiatorLimit) {
-      throw new CheckoutError("The case does not support the selected radiator size.");
-    }
-    const gpuLength = specs.gpu?.lengthMm, clearance = specs.case.maxGpuLengthMm;
-    if (parts.gpu && (typeof gpuLength !== "number" || gpuLength <= 0 || typeof clearance !== "number" || gpuLength > clearance)) throw new CheckoutError("GPU clearance cannot be verified.");
-    const power = Object.values(specs).reduce((n, part) => n + Number(part.tdpWatts ?? 0), 100);
-    if (!Number.isFinite(power) || typeof specs.psu.wattage !== "number" || specs.psu.wattage < Math.ceil(power * 1.3)) throw new CheckoutError("Power supply capacity is insufficient or missing.");
-    const tier = SERVICE_TIERS.find(t => t.id === build.serviceId)!;
     assemblyFee += money(tier.price, "assembly fee");
-    if (tier.price) lines.push({ quantity: 1, unit_price: tier.price, is_custom_build: true, product_title_snapshot: tier.name, sku_snapshot: tier.id, checkout_metadata: { build: buildId, serviceId: tier.id } });
+    if (tier.price) lines.push({ quantity: 1, unit_price: tier.price, is_custom_build: isAssembledBuild, product_title_snapshot: tier.name, sku_snapshot: tier.id, checkout_metadata: { build: buildId, serviceId: tier.id } });
     if (!input.address) continue;
 
-    if (tier.id === "srv-self") {
+    if (!isAssembledBuild) {
       for (const { p, v, unit, quantity } of Object.values(parts)) {
         packages.push(parcel(p, v, unit, quantity));
       }
     } else {
-      const goodsValue = Object.values(parts).reduce((sum, part) => sum + part.unit * part.quantity, 0);
-      packages.push(parcel(parts.case.p, parts.case.v, goodsValue, 1, true));
+      const externalPeripheralSlots = new Set(["keyboard", "mouse", "headphones", "mousepad", "other_peripherals"]);
+      let towerGoodsValue = 0;
+      for (const [slotKey, part] of Object.entries(parts)) {
+        if (externalPeripheralSlots.has(slotKey)) {
+          packages.push(parcel(part.p, part.v, part.unit, part.quantity));
+        } else {
+          towerGoodsValue += part.unit * part.quantity;
+        }
+      }
+      packages.push(parcel(parts.case.p, parts.case.v, towerGoodsValue, 1, true));
     }
   }
   integer(assemblyFee, "assembly total");

@@ -48,7 +48,7 @@ export const DEFAULT_CUSTOM_PC_HERO: CustomPcHeroConfig = {
   primaryCtaLink: "/builder",
   secondaryCtaText: "Chat with Technician",
   secondaryCtaLink:
-    "https://wa.me/6281234567890?text=Hi%20Incus%20Computers%20technician,%20I'd%20like%20guidance%20on%20building%20a%20custom%20PC.",
+    "https://wa.me/628170815555?text=Hi%20Incus%20Computers%20technician,%20I'd%20like%20guidance%20on%20building%20a%20custom%20PC.",
   guarantee1: "2-Yr Return-to-Base Warranty",
   guarantee2: "24h Prime95 Burn-In Test",
   guarantee3: "Flagship Counter Pickup",

@@ -93,15 +93,29 @@ async function handlePOST(req: NextRequest) {
     });
 
     if (cartItemId && quantity !== undefined) {
-      // Update specific item quantity
-      await db.cart.updateQuantity(cart.id, cartItemId, Number(quantity));
+      const parsedQuantity = Number(quantity);
+      if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity > 100) {
+        return NextResponse.json(
+          { error: "Quantity must be a whole number up to 100." },
+          { status: 400 }
+        );
+      }
+      // Update specific item quantity (scoped to caller's cart)
+      await db.cart.updateQuantity(cart.id, cartItemId, parsedQuantity);
     } else if (productId || customBuildId) {
+      const parsedQuantity = Number(quantity);
+      if (!Number.isSafeInteger(parsedQuantity) || parsedQuantity < 1 || parsedQuantity > 100) {
+        return NextResponse.json(
+          { error: "Quantity must be a whole number between 1 and 100." },
+          { status: 400 }
+        );
+      }
       // Add or increment item
       await db.cart.addItem(cart.id, {
         productId,
         variantId,
         customBuildId,
-        quantity: Number(quantity),
+        quantity: parsedQuantity,
       });
     } else {
       return NextResponse.json(

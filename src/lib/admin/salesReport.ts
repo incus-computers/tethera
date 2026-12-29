@@ -56,7 +56,7 @@ export function addSalesBucket(totals: SalesBucket, row: SalesBucket) {
 
 const total = (rows: SalesBucket[]) => rows.reduce(addSalesBucket, emptySalesBucket(""));
 const net = (row: SalesBucket) => row.paid - row.refunded;
-const profit = (row: SalesBucket) => row.missingProfit || row.refunded > 0 ? null : row.netMerchandise - row.cost;
+const profit = (row: SalesBucket) => row.missingProfit ? null : row.netMerchandise - row.cost - row.refunded;
 const growth = (current: number | null, previous: number | null) =>
   current != null && previous != null && previous > 0 ? Math.round((current - previous) / previous * 100) : null;
 const weekday = new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" });
@@ -96,7 +96,7 @@ export function summarizeProductSales(report: SalesReportData, id: string) {
   const weekly = total(rows.filter(row => row.day >= week[0]));
   const lifetime = total(rows);
   const weeklyProfit = profit(weekly);
-  const merchandise = (row: SalesBucket) => row.missingMerchandise ? null : row.merchandise;
+  const merchandise = (row: SalesBucket) => row.missingMerchandise ? null : row.merchandise - row.refunded;
   return {
     weeklyUnits: weekly.units, weeklyRevenue: merchandise(weekly), weeklyGrossProfit: weeklyProfit,
     unitCost: weeklyProfit != null && weekly.units ? Math.round(weekly.cost / weekly.units) : null,

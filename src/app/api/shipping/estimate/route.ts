@@ -35,6 +35,7 @@ import { ShippingEstimateRequest, ShippingEstimateResponse, DeliveryLocation, Sh
         name: "PC Component",
         weightGrams: body.totalWeightGrams || 1500,
         price: body.totalPrice || 100,
+        dimensionsCm: { length: 30, width: 25, height: 15 },
       },
     ];
 
@@ -50,7 +51,7 @@ import { ShippingEstimateRequest, ShippingEstimateResponse, DeliveryLocation, Sh
         ...destination,
         distanceKm,
       },
-      items,
+      items: items.map((item) => ({ ...item, weightGrams: typeof item.weightGrams === "number" && item.weightGrams > 0 ? item.weightGrams : 1500, dimensionsCm: item.dimensionsCm && item.dimensionsCm.length > 0 && item.dimensionsCm.width > 0 && item.dimensionsCm.height > 0 ? item.dimensionsCm : { length: 30, width: 25, height: 15 } })),
       totalWeightGrams,
     };
 

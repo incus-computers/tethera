@@ -6,13 +6,24 @@ export function contentSecurityPolicy(nonce: string, development: boolean) {
     "frame-src https://app.sandbox.midtrans.com https://app.midtrans.com", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join("; ");
 }
 
-export function applySecurityHeaders(headers: Headers, csp: string, protocol: string) {
+export function applySecurityHeaders(
+  headers: Headers,
+  csp: string,
+  protocol: string,
+  forwardedProto?: string | null,
+  options?: { allowCamera?: boolean }
+) {
   headers.set("Content-Security-Policy", csp);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
-  if (process.env.NODE_ENV === "production" && protocol === "https:") {
-    headers.set("Strict-Transport-Security", "max-age=31536000");
+  const cameraPolicy = options?.allowCamera ? "camera=(self)" : "camera=()";
+  headers.set("Permissions-Policy", `${cameraPolicy}, microphone=(), geolocation=(self)`);
+  const isHttps =
+    protocol === "https:" ||
+    forwardedProto === "https" ||
+    (process.env.APP_ORIGIN || process.env.APP_URL || "").startsWith("https://");
+  if (process.env.NODE_ENV === "production" && isHttps) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
 }

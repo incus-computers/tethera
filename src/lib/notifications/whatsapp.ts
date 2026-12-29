@@ -33,33 +33,40 @@ export interface ClickAndCollectReadyParams {
 export class WhatsAppNotificationService {
   private storePhoneNumber: string;
 
-  constructor() {
-    this.storePhoneNumber = "";
+  constructor(storePhoneNumber?: string | null) {
+    const cleaned = (storePhoneNumber || "").replace(/[^0-9]/g, "").replace(/^0/, "62").replace(/^8/, "628");
+    this.storePhoneNumber = /^62\d{8,13}$/.test(cleaned) && cleaned !== "6281234567890" ? cleaned : "";
+  }
+
+  private buildInquiryLink(message: string): string {
+    const encoded = encodeURIComponent(message);
+    if (this.storePhoneNumber) {
+      return `https://wa.me/${this.storePhoneNumber}?text=${encoded}`;
+    }
+    return `/contact?message=${encoded}`;
   }
 
   /**
    * Generates a wa.me prefilled deep-link for a specific product on the PDP
    */
   generateProductInquiryUrl(params: ProductInquiryParams): string {
-    const text = encodeURIComponent(
-      `Hi PC Store Team, I'm inquiring about the *${params.productName}* (SKU: ${params.sku}) priced at ${params.price}.\n` +
+    return this.buildInquiryLink(
+      `Hi Incus Computers Team, I'm inquiring about the *${params.productName}* (SKU: ${params.sku}) priced at ${params.price}.\n` +
       `Is this available for immediate in-store pickup today?\nLink: ${params.productUrl}`
     );
-    return `/contact?message=${text}`;
   }
 
   /**
    * Generates a wa.me prefilled deep-link for a Custom PC build configuration
    */
   generateBuilderInquiryUrl(params: PCBuildInquiryParams): string {
-    const text = encodeURIComponent(
-      `Hi PC Store Technician! I've configured a custom PC build on your website:\n` +
-      `🖥️ *Build Config*: ${params.buildUrl}\n` +
-      `⚡ *Estimated Wattage*: ${params.estimatedWattage}W\n` +
-      `💰 *Total*: ${params.totalPrice}\n\n` +
+    return this.buildInquiryLink(
+      `Hi Incus Computers Technician! I've configured a custom PC build on your website:\n` +
+      `*Build Config*: ${params.buildUrl}\n` +
+      `*Estimated Wattage*: ${params.estimatedWattage}W\n` +
+      `*Total*: ${params.totalPrice}\n\n` +
       `Could you please review component compatibility and cooler clearance before I place my order?`
     );
-    return `/contact?message=${text}`;
   }
 
   /**

@@ -3,6 +3,8 @@ import { safeFailure } from "@/lib/operations/telemetry";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { checkOrigin } from "@/lib/auth/session";
+import { forbiddenProblem } from "@/lib/api/problemDetails";
 import {
   badRequestProblem,
   unprocessableEntityProblem,
@@ -14,6 +16,11 @@ export const dynamic = "force-dynamic";
  async function protectedPOST(req: NextRequest) {
   try {
     const instance = req.nextUrl?.pathname || "/api/promotions/validate";
+    try {
+      checkOrigin(req, "storefront");
+    } catch {
+      return forbiddenProblem("Cross-origin promotion validation is not permitted.", { instance });
+    }
     let body: any = {};
     try {
       body = await req.json();

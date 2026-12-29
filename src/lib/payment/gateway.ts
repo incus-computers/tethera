@@ -33,11 +33,47 @@ export function gatewayOrigin(){
  let origin:URL;try{origin=new URL(process.env.APP_ORIGIN||"");}catch{throw new GatewayError("Payment return origin is not configured.");}
  if(origin.protocol!=="https:" || origin.username || origin.password || origin.pathname!=="/" || origin.search || origin.hash)throw new GatewayError("Payment return origin must be an HTTPS origin.");return origin.origin;
 }
+const DEFAULT_ENABLED_PAYMENTS = [
+  "credit_card",
+  "gopay",
+  "shopeepay",
+  "qris",
+  "bca_va",
+  "bni_va",
+  "bri_va",
+  "permata_va",
+  "echannel",
+  "cimb_va",
+] as const;
+
+function formatMidtransWibStartTime(date: Date): string {
+  // Format in Asia/Jakarta (+0700) as "YYYY-MM-DD HH:mm:ss +0700"
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())} ${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}:${pad(wib.getUTCSeconds())} +0700`;
+}
+
+function enabledPayments(): string[] {
+  const configured = process.env.MIDTRANS_ENABLED_PAYMENTS;
+  if (!configured) return [...DEFAULT_ENABLED_PAYMENTS];
+  const parsed = configured.split(",").map(s => s.trim()).filter(s => /^[a-z0-9_]{2,40}$/.test(s));
+  return parsed.length ? parsed : [...DEFAULT_ENABLED_PAYMENTS];
+}
+
 export async function createSnap(reference:string,amount:number,customer:{name:string;email:string;phone:string},orderId:string,expiresAt:string){
  const config=gatewayConfig(),origin=gatewayOrigin();
- const duration=Math.min(10,Math.floor((new Date(expiresAt).getTime()-Date.now())/60000)-1);
+ const now = new Date();
+ const duration=Math.min(10,Math.floor((new Date(expiresAt).getTime()-now.getTime())/60000)-1);
  if(!Number.isFinite(duration)||duration<1)throw new GatewayError("Payment reservation expires too soon.",409);
- const result=await request(config.app+"/snap/v1/transactions",{transaction_details:{order_id:reference,gross_amount:amount},customer_details:{first_name:customer.name,email:customer.email,phone:customer.phone},credit_card:{secure:true},expiry:{unit:"minutes",duration},callbacks:{finish:origin+"/checkout/payment?orderId="+encodeURIComponent(orderId)}});
+ const result=await request(config.app+"/snap/v1/transactions",{
+  transaction_details:{order_id:reference,gross_amount:amount},
+  customer_details:{first_name:customer.name,email:customer.email,phone:customer.phone},
+  credit_card:{secure:true},
+  enabled_payments:enabledPayments(),
+  expiry:{start_time:formatMidtransWibStartTime(now),unit:"minutes",duration},
+  page_expiry:{duration,unit:"minutes"},
+  callbacks:{finish:origin+"/checkout/payment?orderId="+encodeURIComponent(orderId)}
+ });
  if(!result?.redirect_url)throw new GatewayError("Payment creation outcome is unknown. Reconcile before retrying.");return paymentRedirect(result.redirect_url);
 }
 export async function getGatewayStatus(reference:string){return request(gatewayConfig().api+"/v2/"+encodeURIComponent(reference)+"/status");}
@@ -45,9 +81,11 @@ export function verifyGatewaySignature(body:any){
  const config=gatewayConfig();if(typeof body?.order_id!=="string" || typeof body.status_code!=="string" || typeof body.gross_amount!=="string" || !/^\d+(\.00)?$/.test(body.gross_amount) || !/^[a-f0-9]{128}$/i.test(body.signature_key||""))return false;
  const expected=createHash("sha512").update(body.order_id+body.status_code+body.gross_amount+config.key).digest();return timingSafeEqual(expected,Buffer.from(body.signature_key,"hex"));
 }
-export function verifiedEvidence(attempt:{provider_order_id:string;amount:number;merchant_id:string;transaction_id?:string|null},data:any){
- if(!data || data.order_id!==attempt.provider_order_id || data.merchant_id!==attempt.merchant_id || data.currency!=="IDR" || !/^\d+(\.00)?$/.test(String(data.gross_amount)) || Number(data.gross_amount)!==attempt.amount || typeof data.transaction_id!=="string" || !data.transaction_id || data.transaction_id.length>200 || (attempt.transaction_id && attempt.transaction_id!==data.transaction_id))throw new GatewayError("Payment evidence does not match the expected attempt.",409);
- if(!["pending","capture","settlement","deny","cancel","expire","refund","partial_refund"].includes(data.transaction_status))throw new GatewayError("Unsupported payment status requires reconciliation.",409);
+export function verifiedEvidence(attempt:{provider_order_id:string;amount:number;merchant_id:string;transaction_id?:string|null;state?:string},data:any){
+ const txMismatch = Boolean(attempt.transaction_id && attempt.transaction_id!==data?.transaction_id);
+ const allowLateSettlementMismatch = txMismatch && attempt.state==="cancelled" && ["settlement","capture"].includes(data?.transaction_status);
+ if(!data || data.order_id!==attempt.provider_order_id || data.merchant_id!==attempt.merchant_id || data.currency!=="IDR" || !/^\d+(\.00)?$/.test(String(data.gross_amount)) || Number(data.gross_amount)!==attempt.amount || typeof data.transaction_id!=="string" || !data.transaction_id || data.transaction_id.length>200 || (txMismatch && !allowLateSettlementMismatch))throw new GatewayError("Payment evidence does not match the expected attempt.",409);
+ if(!["pending","authorize","capture","settlement","deny","cancel","expire","failure","refund","partial_refund","chargeback","partial_chargeback"].includes(data.transaction_status))throw new GatewayError("Unsupported payment status requires reconciliation.",409);
  if((data.transaction_status==="settlement" && data.fraud_status && data.fraud_status!=="accept") || (data.transaction_status==="capture" && !["accept","challenge","deny"].includes(data.fraud_status)))throw new GatewayError("Payment fraud status requires reconciliation.",409);
  return {order_id:data.order_id,merchant_id:data.merchant_id,currency:"IDR",gross_amount:Number(data.gross_amount),transaction_id:data.transaction_id,transaction_status:data.transaction_status,fraud_status:typeof data.fraud_status==="string"?data.fraud_status:null};
 }

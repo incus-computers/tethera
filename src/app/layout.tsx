@@ -25,9 +25,17 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.APP_ORIGIN || process.env.APP_URL || "https://incuscomputers.id"),
   title: "Incus Computers | High-Performance Computing & Custom PC Systems",
   description:
     "Precision-engineered custom desktop PCs, workstations, and high-performance hardware by Incus Computers. Real-time compatibility checking and in-store Click & Collect.",
+  openGraph: {
+    type: "website",
+    siteName: "Incus Computers",
+    title: "Incus Computers | High-Performance Computing & Custom PC Systems",
+    description:
+      "Precision-engineered custom desktop PCs, workstations, and high-performance hardware by Incus Computers.",
+  },
 };
 
 export default async function RootLayout({

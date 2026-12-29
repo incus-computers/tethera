@@ -3,8 +3,8 @@
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import { getOrderShippingMethod } from "@/lib/shipping/orderCourier";
 import { getInsuranceHandoff, INSURANCE_HANDOFF_LABELS } from "@/lib/shipping/insuranceHandoff";
-import { CollectionControls, type usePagedCollection } from "@/components/ui/CollectionPager";
-import React, { useState, useMemo } from "react";
+import { type usePagedCollection } from "@/components/ui/CollectionPager";
+import React, { useState, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -22,6 +22,8 @@ import {
   Package,
   RotateCcw,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   User,
   Mail,
   Phone,
@@ -42,6 +44,7 @@ import { OrderHistoryExport } from "./OrderHistoryExport";
 
 interface FluxOrdersTabProps {
   orders: any[];
+  pagination?: Pick<ReturnType<typeof usePagedCollection>, "meta" | "query" | "setQuery" | "loading" | "error">;
   completedHistory?: Pick<ReturnType<typeof usePagedCollection>, "rows" | "meta" | "query" | "setQuery" | "loading" | "error" | "stats">;
   showCompleted?: boolean;
   onShowCompleted?: (active: boolean) => void;
@@ -54,6 +57,8 @@ interface FluxOrdersTabProps {
   canExport?: boolean;
   canRevert?: boolean;
   onReverted?: () => void;
+  disputedOrderIds?: ReadonlySet<string>;
+  onOpenCustomer?: (customerId: string) => void;
 }
 
 const isMatchStatus = (orderStatus: string, filter: string) => {
@@ -89,6 +94,7 @@ const isMatchStatus = (orderStatus: string, filter: string) => {
 
 export function FluxOrdersTab({
   orders,
+  pagination,
   completedHistory,
   showCompleted = false,
   onShowCompleted,
@@ -100,6 +106,8 @@ export function FluxOrdersTab({
   canExport = false,
   canRevert,
   onReverted,
+  disputedOrderIds,
+  onOpenCustomer,
 }: FluxOrdersTabProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
@@ -107,11 +115,48 @@ export function FluxOrdersTab({
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "total-desc" | "total-asc">("date-desc");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(initialExpandedOrderId ?? null);
   const activeTab = showCompleted ? "completed" : statusFilter;
+  const activePager = showCompleted && completedHistory ? completedHistory : pagination;
   const historyLoading = showCompleted && completedHistory && !completedHistory.error &&
     (completedHistory.loading || completedHistory.stats === null);
 
+  // Keep search input synced when switching between Active Orders and Completed History
+  useEffect(() => {
+    if (activePager) {
+      setSearchTerm(activePager.query.search || "");
+      const s = activePager.query.sort;
+      if (s === "date-desc" || s === "date-asc" || s === "total-desc" || s === "total-asc") {
+        setSortBy(s);
+      }
+    }
+  }, [showCompleted]);
+
+  // Debounce server-side search across all pages
+  useEffect(() => {
+    if (!activePager) return;
+    const trimmed = searchTerm.trim();
+    if (trimmed === (activePager.query.search || "")) return;
+    const timer = window.setTimeout(() => {
+      setExpandedOrderId(null);
+      activePager.setQuery({ ...activePager.query, page: 1, search: trimmed });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm, activePager]);
+
   const toggleExpandOrder = (orderId: string) => {
     setExpandedOrderId(previous => previous === orderId ? null : orderId);
+  };
+
+  const hasOrderDispute = (o: any) => {
+    const s = (o.status || "").toLowerCase().trim();
+    const rs = (o.refund_status || "none").toLowerCase().trim();
+    return Boolean(
+      disputedOrderIds?.has(o.id) ||
+      s === "courier_failed" ||
+      s === "refunded" ||
+      s === "partially_refunded" ||
+      rs === "refunded" ||
+      rs === "partially_refunded"
+    );
   };
 
   // Status Filter Counts
@@ -123,15 +168,18 @@ export function FluxOrdersTab({
       shipped: orders.filter((o) => isMatchStatus(o.status, "shipped")).length,
       delivered: orders.filter((o) => isMatchStatus(o.status, "delivered")).length,
       cancelled: orders.filter((o) => isMatchStatus(o.status, "cancelled")).length,
+      disputes: orders.filter((o) => hasOrderDispute(o)).length,
     };
-  }, [orders]);
+  }, [orders, disputedOrderIds]);
 
   // Filtered and Sorted Orders
   const filteredOrders = useMemo(() => {
     return orders
       .filter((o) => {
         // Status filter
-        if (statusFilter !== "all" && !isMatchStatus(o.status, statusFilter)) {
+        if (statusFilter === "disputes") {
+          if (!hasOrderDispute(o)) return false;
+        } else if (statusFilter !== "all" && !isMatchStatus(o.status, statusFilter)) {
           return false;
         }
 
@@ -193,6 +241,7 @@ export function FluxOrdersTab({
             { id: "shipped", label: "In Transit", count: statusCounts.shipped },
             { id: "delivered", label: "Delivered", count: statusCounts.delivered },
             { id: "cancelled", label: "Cancelled", count: statusCounts.cancelled },
+            { id: "disputes", label: "Has Dispute / Issue", count: statusCounts.disputes },
             ...(completedHistory ? [{ id: "completed", label: "Completed", count: showCompleted && !historyLoading && !completedHistory.error ? completedHistory.meta.total : undefined }] : []),
           ].map((tab) => (
             <button
@@ -203,7 +252,18 @@ export function FluxOrdersTab({
                 if (activeTab === tab.id) return;
                 setExpandedOrderId(null);
                 onShowCompleted?.(tab.id === "completed");
-                if (tab.id !== "completed") setStatusFilter(tab.id);
+                if (tab.id !== "completed") {
+                  setStatusFilter(tab.id);
+                  if (pagination) {
+                    const serverStatus = tab.id === "disputes" ? "all" : tab.id;
+                    const needsServerFilter =
+                      pagination.meta.totalPages > 1 ||
+                      (pagination.query.status && pagination.query.status !== "all");
+                    if (needsServerFilter) {
+                      pagination.setQuery({ ...pagination.query, page: 1, status: serverStatus });
+                    }
+                  }
+                }
               }}
               className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-all flux-interactive-btn ${
                 activeTab === tab.id
@@ -223,42 +283,92 @@ export function FluxOrdersTab({
               </span>}
             </button>
           ))}
-          {canExport && (
-            <button type="button" onClick={() => setExportOpen(true)}
-              className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10">
-              <Download size={16} aria-hidden="true" /> Export orders
-            </button>
-          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {activePager && (
+              <nav
+                aria-label="Order pages (top)"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 min-h-[44px] text-xs text-slate-300"
+              >
+                <span className="whitespace-nowrap px-1">
+                  Page <strong className="text-white">{activePager.meta.page}</strong> of{" "}
+                  <strong className="text-white">{activePager.meta.totalPages}</strong>
+                  <span className="hidden sm:inline text-slate-400">
+                    {" "}· {activePager.meta.total} results
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={activePager.loading || activePager.meta.page <= 1}
+                  onClick={() => {
+                    setExpandedOrderId(null);
+                    activePager.setQuery({ ...activePager.query, page: activePager.meta.page - 1 });
+                  }}
+                  className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 text-slate-200 disabled:opacity-35 inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={
+                    activePager.loading ||
+                    activePager.meta.page >= activePager.meta.totalPages ||
+                    activePager.meta.page >= 10000
+                  }
+                  onClick={() => {
+                    setExpandedOrderId(null);
+                    activePager.setQuery({ ...activePager.query, page: activePager.meta.page + 1 });
+                  }}
+                  className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-white/10 text-slate-200 disabled:opacity-35 inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </nav>
+            )}
+            {canExport && (
+              <button
+                type="button"
+                onClick={() => setExportOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/10 cursor-pointer"
+              >
+                <Download size={16} aria-hidden="true" /> Export orders
+              </button>
+            )}
+          </div>
         </div>
         {canExport && exportOpen && <OrderHistoryExport completed={showCompleted} onClose={() => setExportOpen(false)} />}
 
-        {/* Search & Sort Controls */}
-        {showCompleted && completedHistory ? (
-          <CollectionControls
-            meta={completedHistory.meta}
-            query={completedHistory.query}
-            onQuery={query => {
-              setExpandedOrderId(null);
-              completedHistory.setQuery(query);
-            }}
-            loading={Boolean(historyLoading)}
-            error={completedHistory.error}
-          />
-        ) : <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Unified Search & Sort Controls (searches & sorts across all pages) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && activePager) {
+                  e.preventDefault();
+                  setExpandedOrderId(null);
+                  activePager.setQuery({ ...activePager.query, page: 1, search: searchTerm.trim() });
+                }
+              }}
               placeholder="Search by Order ID, customer, email, waybill..."
               className="w-full min-h-[44px] pl-10 pr-9 py-2 text-xs bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#37baf2] focus:border-[#37baf2] transition-all"
             />
             {searchTerm && (
               <button
                 type="button"
-                onClick={() => setSearchTerm("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchTerm("");
+                  if (activePager) {
+                    setExpandedOrderId(null);
+                    activePager.setQuery({ ...activePager.query, page: 1, search: "" });
+                  }
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white min-h-[36px] min-w-[36px] inline-flex items-center justify-center cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -269,7 +379,14 @@ export function FluxOrdersTab({
             <span className="text-xs text-slate-400 font-medium">Sort by:</span>
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
+              onChange={(e) => {
+                const nextSort = e.target.value as "date-desc" | "date-asc" | "total-desc" | "total-asc";
+                setSortBy(nextSort);
+                if (activePager) {
+                  setExpandedOrderId(null);
+                  activePager.setQuery({ ...activePager.query, page: 1, sort: nextSort });
+                }
+              }}
               className="min-h-[44px] bg-white/5 border border-white/10 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-[#37baf2] cursor-pointer"
             >
               <option value="date-desc" className="bg-[#12141A] text-white">
@@ -286,7 +403,12 @@ export function FluxOrdersTab({
               </option>
             </select>
           </div>
-        </div>}
+        </div>
+        {activePager?.error && (
+          <p role="alert" className="text-xs text-rose-300">
+            {activePager.error}
+          </p>
+        )}
       </div>
 
       {/* Orders Table Card */}
@@ -426,13 +548,36 @@ export function FluxOrdersTab({
 
                         {/* Customer Details */}
                         <td className="py-4 px-4">
-                          <div className="font-bold text-white">{customerName}</div>
-                          <div className="text-[11px] text-slate-400">
-                            {order.customer_email || order.user?.email || "No email"}
-                          </div>
-                          <div className="text-[10px] text-slate-400">
-                            {address.city ? `${address.city}, ` : ""}Indonesia
-                          </div>
+                          {(order.customer_id || order.user_id) && onOpenCustomer ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenCustomer(String(order.customer_id || order.user_id));
+                              }}
+                              className="group block text-left min-h-[44px] py-0.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#37baf2] cursor-pointer"
+                            >
+                              <div className="font-bold text-white group-hover:text-[#37baf2] group-hover:underline transition-colors">
+                                {customerName}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {order.customer_email || order.user?.email || "No email"}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                {address.city ? `${address.city}, ` : ""}Indonesia
+                              </div>
+                            </button>
+                          ) : (
+                            <>
+                              <div className="font-bold text-white">{customerName}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {order.customer_email || order.user?.email || "No email"}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                {address.city ? `${address.city}, ` : ""}Indonesia
+                              </div>
+                            </>
+                          )}
                         </td>
 
                         {/* Status */}
@@ -837,6 +982,48 @@ export function FluxOrdersTab({
               </tbody>
             </table>
           </div>
+        )}
+        {activePager && (
+          <nav
+            aria-label="Order pages"
+            className="border-t border-white/5 px-5 py-3 bg-white/[0.015] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300"
+          >
+            <span role="status">
+              Page <strong className="text-white">{activePager.meta.page}</strong> of{" "}
+              <strong className="text-white">{activePager.meta.totalPages}</strong> ·{" "}
+              {activePager.meta.total} results
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={activePager.loading || activePager.meta.page <= 1}
+                onClick={() => {
+                  setExpandedOrderId(null);
+                  activePager.setQuery({ ...activePager.query, page: activePager.meta.page - 1 });
+                }}
+                className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Previous</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  activePager.loading ||
+                  activePager.meta.page >= activePager.meta.totalPages ||
+                  activePager.meta.page >= 10000
+                }
+                onClick={() => {
+                  setExpandedOrderId(null);
+                  activePager.setQuery({ ...activePager.query, page: activePager.meta.page + 1 });
+                }}
+                className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </nav>
         )}
       </div>
     </div>

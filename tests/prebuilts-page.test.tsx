@@ -102,7 +102,7 @@ describe("Prebuilts Category Page Item Tiles and Header", () => {
     expect(html).toContain("CPU");
     expect(html).toContain("Graphics Card");
     expect(html).toContain("Memory");
-    expect(html).toContain("More filters");
+    expect(html).not.toContain("More filters");
     expect(html).toContain("Search within results");
     expect(html).toContain("Sort:");
     expect(html).toContain("View layout options");

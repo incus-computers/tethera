@@ -65,7 +65,7 @@ async function handleGET(req: NextRequest) {
     const exportRows=products.reduce((n,p)=>n+Math.max(1,p.variations?.length||0),0);
     if(specKeys.size>100||exportRows>10000)return NextResponse.json({success:false,error:"This export has too many columns or variant rows. Narrow the export using a search."},{status:413});
     const csvContent = generateCatalogCsv(products, inventoryMap);
-    if(Buffer.byteLength(csvContent)>10*1024*1024)return NextResponse.json({success:false,error:"This CSV is too large. Narrow the export using a search."},{status:413});
+    if(Buffer.byteLength(csvContent)>6*1024*1024)return NextResponse.json({success:false,error:"This CSV is too large. Narrow the export using a search."},{status:413});
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
 
     return new NextResponse(csvContent, {

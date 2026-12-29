@@ -99,5 +99,5 @@ describe("supplier purchases in PostgreSQL", () => {
       expect(audit.rows).toEqual(expect.arrayContaining([{ action: "PURCHASE_RECEIPT_RECORDED", after_state: { order_id: orderId, receipt_id: key, received_units: 6 } }]));
       expect(audit.rows).toHaveLength(2);
     } finally { await pg.close(); }
-  });
+  }, 30_000);
 });

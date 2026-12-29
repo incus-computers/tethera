@@ -267,6 +267,13 @@ describe("dummy worker, failures and operator controls",()=>{
   vi.stubEnv("BACKGROUND_JOB_SECRET","fixture-job-secret-32-characters-long");expect((await workerPOST(request("/api/internal/jobs/run",{}))).status).toBe(401);
   const r=await workerPOST(new NextRequest("http://localhost/api/internal/jobs/run",{method:"POST",headers:{authorization:"Bearer "+process.env.BACKGROUND_JOB_SECRET}}));expect(r.status).toBe(200);
  });
+ it("cancels email jobs for phone-only @phone.invalid accounts while still blocking other .invalid recipients",async()=>{
+  const phoneJob=await enqueue("email",randomUUID(),{to:"628123456789@phone.invalid",subject:"Order update",html:"<p>Update</p>"});
+  const badJob=await enqueue("email",randomUUID(),{to:"broken@example.invalid",subject:"Order update",html:"<p>Update</p>"});
+  await runWorker(5);
+  expect(await jobs.findById(phoneJob.id)).toMatchObject({status:"cancelled",last_error:"phone_only_no_email"});
+  expect(await jobs.findById(badJob.id)).toMatchObject({status:"blocked",last_error:"recipient_unavailable"});
+ });
 });
 describe("provider acceptance and uncertainty fixtures",()=>{
  const emailJob=()=>({id:randomUUID(),request:{provider:"resend",body:{from:"store@example.test",to:"fixture@example.test",subject:"Saved",html:"<p>Saved</p>"}},remote_started_at:new Date().toISOString()} as any);

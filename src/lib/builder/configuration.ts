@@ -60,6 +60,20 @@ export function replacementIssues(slot: BuilderSlotKey, candidate: ComponentItem
   const caseSize = formFactorRank(caseForm);
   if (relevant("motherboard", "case") && caseSize && formFactorRank(boardForm) > caseSize)
     issues.push(`The ${boardForm} motherboard is larger than this ${caseForm} case supports.`);
+  if (slot === "psu") {
+    const partsTdp = Object.values(parts).reduce(
+      (sum, item) => sum + (typeof item?.specs?.tdpWatts === "number" && Number.isFinite(item.specs.tdpWatts) ? item.specs.tdpWatts : 0),
+      0
+    );
+    const recommendedPsu = Math.ceil((partsTdp + 100) * 1.3);
+    if (typeof candidate.specs?.wattage !== "number" || candidate.specs.wattage < recommendedPsu) {
+      issues.push(
+        typeof candidate.specs?.wattage === "number"
+          ? `Power supply (${candidate.specs.wattage}W) is below the ${recommendedPsu}W required for this build.`
+          : "Power supply specification is missing wattage capacity."
+      );
+    }
+  }
   return issues;
 }
 

@@ -47,6 +47,7 @@ function editableProduct(product: Product) {
         : {}),
     },
     images: product.images ?? [],
+    cost_price: product.cost_price ?? null,
     sale_price: product.sale_price ?? null,
     variations: product.variations ?? [],
   };
@@ -168,6 +169,7 @@ export function AdminProductEditor({
         "category_slug",
         "pc_builder_slot",
         "retail_price",
+        "cost_price",
         "sale_price",
         "description",
         "images",
@@ -616,6 +618,32 @@ export function AdminProductEditor({
                           className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
                         />
                         <p className="mt-2 text-xs text-zinc-400">Save as Hidden to keep an unpriced draft.</p>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-semibold text-zinc-400 mb-2">
+                          Cost Price (HPP / Unit Cost)
+                        </label>
+                        <input
+                          type="text"
+                          aria-label="Cost Price (HPP / Unit Cost)"
+                          inputMode="numeric"
+                          placeholder="Optional (leave blank if unknown)"
+                          value={
+                            typeof editingProduct.cost_price === "number" && Number.isFinite(editingProduct.cost_price)
+                              ? editingProduct.cost_price.toLocaleString("id-ID")
+                              : ""
+                          }
+                          onChange={(event) => {
+                            const raw = event.target.value.replaceAll(".", "");
+                            if (!/^\d*$/.test(raw)) return;
+                            setEditingProduct((previous) => ({
+                              ...previous,
+                              cost_price: raw === "" ? null : Number(raw),
+                            }));
+                          }}
+                          className="w-full min-h-[44px] bg-[#0A0B0E] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+                        />
+                        <p className="mt-2 text-xs text-zinc-400">Snapshotted onto each order line at checkout for profit reporting.</p>
                       </div>
                     </div>
 

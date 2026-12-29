@@ -13,7 +13,57 @@ type SerialRow = {
   fulfillment_item_id: string | null;
 };
 
-const records = new BaseRepository<SerialRow>("order_item_serials");
+const DEMO_INITIAL_SERIALS: SerialRow[] = !process.env.VITEST
+  ? [
+      {
+        id: "ser-demo-1002-1",
+        order_id: "ord-1002",
+        order_item_id: "item-3",
+        product_key: "gpu-1",
+        unit_position: 1,
+        serial_number: "SN-RTX4090-260902-01",
+        fulfillment_item_id: null,
+      },
+      {
+        id: "ser-demo-1002-2",
+        order_id: "ord-1002",
+        order_item_id: "item-4",
+        product_key: "cpu-3",
+        unit_position: 1,
+        serial_number: "SN-7800X3D-260902-02",
+        fulfillment_item_id: null,
+      },
+      {
+        id: "ser-demo-1003-1",
+        order_id: "ord-1003",
+        order_item_id: "item-5",
+        product_key: "gpu-3",
+        unit_position: 1,
+        serial_number: "SN-PROART4080S-001",
+        fulfillment_item_id: null,
+      },
+      {
+        id: "ser-demo-1003-2",
+        order_id: "ord-1003",
+        order_item_id: "item-5",
+        product_key: "gpu-3",
+        unit_position: 2,
+        serial_number: "SN-PROART4080S-002",
+        fulfillment_item_id: null,
+      },
+      {
+        id: "ser-demo-1006-1",
+        order_id: "ord-1006",
+        order_item_id: "item-8",
+        product_key: "cpu-2",
+        unit_position: 1,
+        serial_number: "SN-7950X3D-260906-A",
+        fulfillment_item_id: null,
+      },
+    ]
+  : [];
+
+const records = new BaseRepository<SerialRow>("order_item_serials", DEMO_INITIAL_SERIALS);
 const allocations = new BaseRepository<FulfillmentItemRow>("fulfillment_items");
 export const readOrderLineSerials = (lineId: string) => records.findMany({ order_item_id: lineId });
 export const shipmentSerialsRequired = "Record one serial number per tracked unit on the order before booking this shipment.";
@@ -59,12 +109,25 @@ export async function readOrderSerials(orderId: string) {
       for (const item of shipmentItems) shipmentByAllocation.set(item.id, fulfillment.fulfillment_number);
     }
   }
+  const productImages = new Map<string, string | null>();
+  const productIds = Array.from(new Set(tracked.map(line => line.product_id).filter((pid): pid is string => Boolean(pid))));
+  if (productIds.length > 0) {
+    await Promise.all(productIds.map(async pid => {
+      try {
+        const product = await db.products.findById(pid);
+        productImages.set(pid, product?.images?.[0] || null);
+      } catch {
+        productImages.set(pid, null);
+      }
+    }));
+  }
   return {
     editable: editable(order),
     lines: tracked.map(line => ({
       id: line.id,
       name: line.product_title_snapshot || line.sku_snapshot || "Tracked product",
       variant: line.variant_title_snapshot,
+      image: line.product_id ? (productImages.get(line.product_id) ?? null) : null,
       quantity: line.quantity,
       pending: serials.filter(row => row.order_item_id === line.id && !row.fulfillment_item_id).map(row => row.serial_number),
       assigned: serials.filter(row => row.order_item_id === line.id && row.fulfillment_item_id).map(row => ({
@@ -150,4 +213,139 @@ export async function assertDemoPickupSerials(orderId: string) {
       throw new OrderSerialError(pickupSerialsRequired);
     }
   }
+}
+
+/**
+ * Replaces an outbound serial number for an order line during an RMA unit exchange
+ * so future RMAs and warranty checks match the replacement hardware.
+ */
+export async function replaceOrderLineSerial(params: {
+  orderId: string;
+  lineId: string;
+  oldSerial?: string | null;
+  newSerial: string;
+  rmaId?: string | null;
+  actor: StaffAuditActor;
+}): Promise<{ oldSerial: string | null; newSerial: string; lineName: string }> {
+  const cleanedNew = typeof params.newSerial === "string" ? params.newSerial.trim() : "";
+  if (!/^[\x20-\x7E]{1,128}$/.test(cleanedNew)) {
+    throw new OrderSerialError("Enter a valid replacement serial number (1 to 128 ASCII characters).", 400);
+  }
+  const cleanedOld = typeof params.oldSerial === "string" && params.oldSerial.trim() ? params.oldSerial.trim() : null;
+  if (cleanedOld && cleanedOld.toUpperCase() === cleanedNew.toUpperCase()) {
+    throw new OrderSerialError("Replacement serial number must differ from the original serial number.", 400);
+  }
+
+  const { order, items } = await db.orders.getOrderWithItems(params.orderId);
+  if (!order) throw new OrderSerialError("Order not found.", 404);
+  const line = items.find(item => item.id === params.lineId);
+  if (!line) throw new OrderSerialError("Order line not found.", 404);
+  const lineName = line.product_title_snapshot || line.sku_snapshot || line.product_id || "Order item";
+  const scope = line.product_id ?? line.sku_snapshot ?? line.id;
+
+  const database = getServerSupabase();
+  if (database) {
+    const { data: existingRows, error: readErr } = await database
+      .from("order_item_serials")
+      .select("*")
+      .eq("order_id", order.id);
+    if (readErr) throw new DatabaseError("replaceOrderLineSerial:read", "order_item_serials", readErr.code);
+
+    const existing = (existingRows || []) as SerialRow[];
+    const duplicate = existing.find(
+      row =>
+        row.product_key === scope &&
+        row.serial_number.toUpperCase() === cleanedNew.toUpperCase() &&
+        (!cleanedOld || row.serial_number.toUpperCase() !== cleanedOld.toUpperCase())
+    );
+    if (duplicate) throw new OrderSerialError(duplicateSerial, 409);
+
+    const lineRows = existing.filter(row => row.order_item_id === line.id);
+    const targetRow = cleanedOld
+      ? lineRows.find(row => row.serial_number.toUpperCase() === cleanedOld.toUpperCase())
+      : lineRows.length === 1
+      ? lineRows[0]
+      : undefined;
+
+    if (cleanedOld && !targetRow) {
+      throw new OrderSerialError("Original serial number was not found on this order line.", 404);
+    }
+
+    if (targetRow) {
+      const { error: updErr } = await database
+        .from("order_item_serials")
+        .update({ serial_number: cleanedNew })
+        .eq("id", targetRow.id);
+      if (updErr) throw new DatabaseError("replaceOrderLineSerial:update", "order_item_serials", updErr.code);
+    } else {
+      const nextPos = Math.max(0, ...lineRows.map(r => r.unit_position)) + 1;
+      const { error: insErr } = await database.from("order_item_serials").insert({
+        order_id: order.id,
+        order_item_id: line.id,
+        product_key: scope,
+        unit_position: nextPos,
+        serial_number: cleanedNew,
+        fulfillment_item_id: null,
+      });
+      if (insErr) throw new DatabaseError("replaceOrderLineSerial:insert", "order_item_serials", insErr.code);
+    }
+
+    await db.auditLogs.log({
+      ...auditIdentity(params.actor, params.actor.role),
+      action: "ORDER_SERIAL_REPLACED",
+      entity_type: "order",
+      entity_id: order.id,
+      before_state: { order_item_id: line.id, serial_number: targetRow?.serial_number ?? cleanedOld },
+      after_state: { order_item_id: line.id, serial_number: cleanedNew, rma_id: params.rmaId ?? null },
+      changed_fields: ["serial_number"],
+    });
+    return { oldSerial: targetRow?.serial_number ?? cleanedOld, newSerial: cleanedNew, lineName };
+  }
+
+  return demoTransaction(async () => {
+    const existing = await records.findMany({ order_id: order.id }, { orderBy: "unit_position" });
+    const duplicate = existing.find(
+      row =>
+        row.product_key === scope &&
+        row.serial_number.toUpperCase() === cleanedNew.toUpperCase() &&
+        (!cleanedOld || row.serial_number.toUpperCase() !== cleanedOld.toUpperCase())
+    );
+    if (duplicate) throw new OrderSerialError(duplicateSerial, 409);
+
+    const lineRows = existing.filter(row => row.order_item_id === line.id);
+    const targetRow = cleanedOld
+      ? lineRows.find(row => row.serial_number.toUpperCase() === cleanedOld.toUpperCase())
+      : lineRows.length === 1
+      ? lineRows[0]
+      : undefined;
+
+    if (cleanedOld && !targetRow) {
+      throw new OrderSerialError("Original serial number was not found on this order line.", 404);
+    }
+
+    if (targetRow) {
+      await records.update(targetRow.id, { serial_number: cleanedNew });
+    } else {
+      const nextPos = Math.max(0, ...lineRows.map(r => r.unit_position)) + 1;
+      await records.create({
+        order_id: order.id,
+        order_item_id: line.id,
+        product_key: scope,
+        unit_position: nextPos,
+        serial_number: cleanedNew,
+        fulfillment_item_id: null,
+      });
+    }
+
+    await db.auditLogs.log({
+      ...auditIdentity(params.actor, params.actor.role),
+      action: "ORDER_SERIAL_REPLACED",
+      entity_type: "order",
+      entity_id: order.id,
+      before_state: { order_item_id: line.id, serial_number: targetRow?.serial_number ?? cleanedOld },
+      after_state: { order_item_id: line.id, serial_number: cleanedNew, rma_id: params.rmaId ?? null },
+      changed_fields: ["serial_number"],
+    });
+    return { oldSerial: targetRow?.serial_number ?? cleanedOld, newSerial: cleanedNew, lineName };
+  });
 }

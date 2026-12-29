@@ -33,13 +33,13 @@ export const useAuthStore=create<AuthState>((set,get)=>({
    ++epoch;set({isLoading:true,error:null});
    try {const response=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({identifier,password})});const data=await response.json();
      if(!response.ok)throw new Error(data.error);
-     set({user:data.user,isAuthenticated:true,isLoading:false});return {success:true};
+     set({user:data.user,isAuthenticated:true,isLoading:false});void fetch("/api/wishlist/merge",{method:"POST"}).catch(()=>{});return {success:true};
    }catch(error){const message=error instanceof Error?error.message:"Sign-in failed.";set({user:null,isAuthenticated:false,isLoading:false,error:message});return {success:false,error:message};}
  },
  register:async(input)=>{
    ++epoch;set({isLoading:true,error:null});
    try{const response=await fetch("/api/auth/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});const data=await response.json();if(!response.ok)throw new Error(data.error);
-     set({user:data.user,isAuthenticated:true,isLoading:false});return {success:true};
+     set({user:data.user,isAuthenticated:true,isLoading:false});void fetch("/api/wishlist/merge",{method:"POST"}).catch(()=>{});return {success:true};
    }catch(error){const message=error instanceof Error?error.message:"Registration failed.";set({isLoading:false,error:message});return {success:false,error:message};}
  },
  updateProfile:async(updates)=>{
@@ -75,7 +75,7 @@ export const useAuthStore=create<AuthState>((set,get)=>({
    ++epoch;
    useLocationStore.getState().clearLocation();
    try {
-     if (useCartStore.getState().cartPromotion) useCartStore.getState().setCartPromotion(null);
+     useCartStore.getState().clearCart();
    } catch { /* Browser storage is optional. */ }
    try { localStorage.removeItem(legacySessionKey); } catch { /* Browser storage is optional. */ }
    try {

@@ -223,6 +223,7 @@ describe("transactional staff order actions", () => {
     for (const checkout of [first, second]) {
       const result = await call(checkout);
       await transition(result.order.id, "settle", randomUUID());
+      await pg.query("update public.orders set status = 'ready_for_pickup' where id = $1", [result.order.id]);
     }
     const handoff = { nextStatus: "collected", expectedStatus: "ready_for_pickup" };
     expect(await staffChange(first.order.id, { ...handoff, pickupCode: "4444" })).toMatchObject({ success: false, status: 403 });
@@ -246,6 +247,7 @@ describe("transactional staff order actions", () => {
     Object.assign(checkout.order, { pickup_code: "7321" });
     const { order } = await call(checkout);
     await transition(order.id, "settle");
+    await pg.query("update public.orders set status = 'ready_for_pickup' where id = $1", [order.id]);
     const operation = randomUUID();
     await pg.query(
       "insert into public.refund_operations(id,order_id,request_key,fingerprint,amount,reason,actor,environment,state) values($1,$2,$1,'fixture',100,'Fixture','staff','demo','review')",
@@ -262,7 +264,8 @@ describe("atomic reservation lifecycle in PostgreSQL",()=>{
   expect((await transition(o.id,"settle","reference",1000)).success).toBe(true);
   expect((await transition(o.id,"settle","reference",1000)).changed).toBe(false);
   expect((await transition(o.id,"settle","different",1000)).success).toBe(false);
-  expect((await transition(o.id,"pending")).status).toBe("ready_for_pickup");
+  expect((await transition(o.id,"pending")).status).toBe("order_accepted");
+  expect((await pg.query<{pickup_ready_event_id:string|null}>("select pickup_ready_event_id from public.orders where id=$1",[o.id])).rows[0].pickup_ready_event_id).toBeNull();
   expect((await transition(o.id,"cancel")).success).toBe(false);
   expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[id])).rows[0].stock_on_hand).toBe(0);
   expect(await reserved(id)).toBe(0);
@@ -372,6 +375,35 @@ describe("durable gateway attempts and evidence",()=>{
   for(const role of ["anon","authenticated"])for(const table of ["payment_attempts","payment_events","payment_outbox"]){expect((await pg.query<{ok:boolean}>("select has_table_privilege($1,$2,'SELECT') ok",[role,"public."+table])).rows[0].ok).toBe(false);}
   expect((await pg.query<{ok:boolean}>("select has_function_privilege('authenticated','public.apply_midtrans_evidence(text,jsonb)','EXECUTE') ok")).rows[0].ok).toBe(false);
  });
+ it("A2: closes abandoned expired attempts when order is cancelled",async()=>{
+  const id=await fixture(),o=(await call(payload(id))).order,a=(await preparePayment(o.id)).attempt;
+  await pg.query("update public.payment_attempts set expires_at=now()-interval '5 minutes' where id=$1",[a.id]);
+  await transition(o.id,"cancel");
+  const retry=await preparePayment(o.id);
+  expect(retry.success).toBe(false);
+  expect((await pg.query<{state:string}>("select state from public.payment_attempts where id=$1",[a.id])).rows[0].state).toBe("cancelled");
+ });
+ it("A3: moves post-capture reversals and chargebacks to review with payment_review outbox",async()=>{
+  const id1=await fixture(),o1=(await call(payload(id1))).order,a1=(await preparePayment(o1.id)).attempt;
+  expect((await applyPayment(a1,{...paymentEvidence(a1,"capture"),fraud_status:"accept"} as any)).state).toBe("settled");
+  expect((await applyPayment(a1,paymentEvidence(a1,"cancel"))).state).toBe("review");
+  expect((await pg.query("select id from public.payment_outbox where attempt_id=$1 and kind='payment_review'",[a1.id])).rows).toHaveLength(1);
+
+  const id2=await fixture(),o2=(await call(payload(id2))).order,a2=(await preparePayment(o2.id)).attempt;
+  expect((await applyPayment(a2)).state).toBe("settled");
+  expect((await applyPayment(a2,paymentEvidence(a2,"chargeback"))).state).toBe("review");
+  expect((await pg.query("select id from public.payment_outbox where attempt_id=$1 and kind='payment_review'",[a2.id])).rows).toHaveLength(1);
+ });
+ it("A4: keeps Snap attempt pending on deny so a retry with tx-2 settles cleanly",async()=>{
+  const id=await fixture(),o=(await call(payload(id))).order,a=(await preparePayment(o.id)).attempt;
+  const denyEv={...paymentEvidence(a,"deny"),transaction_id:"TX-DENY-1"};
+  expect((await applyPayment(a,denyEv)).state).toBe("pending");
+  expect(await reserved(id)).toBe(1);
+  const settleEv={...paymentEvidence(a,"settlement"),transaction_id:"TX-RETRY-2"};
+  expect((await applyPayment(a,settleEv)).state).toBe("settled");
+  expect(await reserved(id)).toBe(0);
+  expect((await pg.query<{transaction_id:string}>("select transaction_id from public.payment_attempts where id=$1",[a.id])).rows[0].transaction_id).toBe("TX-RETRY-2");
+ });
 });
 
 async function shippingFixture(){const id=await fixture(),p=payload(id);p.order.fulfillment_type="delivery";const o=(await call(p)).order;await transition(o.id,"settle","SHIP-PAYMENT");await pg.query("update public.orders set status='ready_for_dispatch' where id=$1",[o.id]);return o.id;}
@@ -458,12 +490,31 @@ describe("atomic refunds and bounded physical recovery in PostgreSQL",()=>{
  });
  it("caps partial refunds cumulatively and preserves original charges/payment/stock",async()=>{
   const f=await refundFixture(),a=(await prepareSqlRefund(f.order.id)).operation;
-  expect((await applySqlRefund(a)).orderStatus).toBe("partially_refunded");expect((await applySqlRefund(a)).replayed).toBe(true);
+  const partial=await applySqlRefund(a);
+  expect(partial.refundStatus).toBe("partially_refunded");
+  expect(partial.orderStatus).toBe("order_accepted");
+  expect((await applySqlRefund(a)).replayed).toBe(true);
   await expect(prepareSqlRefund(f.order.id,1600)).rejects.toMatchObject({code:"PT409"});
   const b=(await prepareSqlRefund(f.order.id,1500)).operation;expect((await applySqlRefund(b,2000)).orderStatus).toBe("refunded");
   expect((await pg.query("select total,payment_reference from public.orders where id=$1",[f.order.id])).rows[0]).toEqual({total:"2000.00",payment_reference:"fixture-paid"});
   expect((await pg.query<{stock_on_hand:number}>("select stock_on_hand from public.store_inventory where product_id=$1",[f.product])).rows[0].stock_on_hand).toBe(3);
   expect((await pg.query("select id from public.refunds where order_id=$1",[f.order.id])).rows).toHaveLength(2);
+ });
+ it("A10: records audited manual bank-transfer refunds with idempotency and cumulative cap",async()=>{
+  const f=await refundFixture();
+  const key1=randomUUID(),fp1="a".repeat(64);
+  const input1={order_id:f.order.id,amount:800,reason:"VA partial refund",transfer_reference:"BCA-VA-20261211-01",bank_name:"BCA"};
+  const first=(await pg.query<{r:any}>("select public.record_manual_refund($1,$2,$3::jsonb,'demo','super-admin') r",[key1,fp1,JSON.stringify(input1)])).rows[0].r;
+  expect(first.refundStatus).toBe("partially_refunded");
+  expect(first.orderStatus).toBe("order_accepted");
+  expect(first.replayed).toBe(false);
+  const replay=(await pg.query<{r:any}>("select public.record_manual_refund($1,$2,$3::jsonb,'demo','super-admin') r",[key1,fp1,JSON.stringify(input1)])).rows[0].r;
+  expect(replay.replayed).toBe(true);
+  await expect(pg.query("select public.record_manual_refund($1,$2,$3::jsonb,'demo','super-admin')",[randomUUID(),"b".repeat(64),JSON.stringify({...input1,amount:1300,transfer_reference:"BCA-OVER"})])).rejects.toMatchObject({code:"PT409"});
+  const second=(await pg.query<{r:any}>("select public.record_manual_refund($1,$2,$3::jsonb,'demo','super-admin') r",[randomUUID(),"c".repeat(64),JSON.stringify({...input1,amount:1200,transfer_reference:"BCA-FINAL"})])).rows[0].r;
+  expect(second.refundStatus).toBe("refunded");
+  expect(second.orderStatus).toBe("refunded");
+  expect((await pg.query("select action from public.admin_audit_logs where entity_id=$1 and action='MANUAL_REFUND_RECORDED'",[first.operation.id])).rows).toHaveLength(1);
  });
  it("rejects unpaid, fractional, oversized and unrelated-return refunds",async()=>{
   const f=await refundFixture(),other=await refundFixture(),rma=await sqlRma(other.order.id);

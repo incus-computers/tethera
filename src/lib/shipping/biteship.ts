@@ -19,15 +19,25 @@ import { formatRupiah } from "../utils/currency";
 const BITESHIP_BASE_URL = process.env.BITESHIP_BASE_URL || "https://api.biteship.com/v1";
 const BITESHIP_API_KEY = process.env.BITESHIP_API_KEY || "";
 
+const PLACEHOLDER_PHONES = new Set(["6281288990011", "6281234567890", "62215550199"]);
+const PLACEHOLDER_EMAILS = new Set(["dispatch@tethera.id", "flagship@tethera.com"]);
+
+export function isPlaceholderOriginContact(phone?: string | null, email?: string | null): boolean {
+  const digits = String(phone || "").replace(/[^0-9]/g, "").replace(/^0/, "62");
+  if (PLACEHOLDER_PHONES.has(digits)) return true;
+  if (email && PLACEHOLDER_EMAILS.has(String(email).trim().toLowerCase())) return true;
+  return false;
+}
+
 /**
- * Tethera Store & Warehouse Location (Mangga Dua Flagship Hub)
- * All courier pickups are scheduled from this physical address.
+ * Incus Computers Store & Warehouse Location (Mangga Dua Flagship Hub)
+ * Used in demo mode; connected deployments require validated merchant origin configuration.
  */
 export const TETHERA_WAREHOUSE_ORIGIN = {
-  name: "Tethera Flagship Hub (Shop Warehouse)",
-  contactName: "Tethera Dispatch Team",
-  contactPhone: "+6281288990011",
-  contactEmail: "dispatch@tethera.id",
+  name: "Incus Computers Flagship Store",
+  contactName: "Incus Computers Dispatch",
+  contactPhone: "+628170815555",
+  contactEmail: "incuscomputers@gmail.com",
   address: "Mangga Dua Mall Lt. 3 No. 36, Jl. Mangga Dua Raya, Sawah Besar",
   subdistrict: "Mangga Dua Selatan",
   district: "Sawah Besar",
@@ -38,6 +48,44 @@ export const TETHERA_WAREHOUSE_ORIGIN = {
   latitude: -6.1364,
   longitude: 106.8258,
 };
+
+export function getWarehouseOrigin() {
+  if (isDemoMode()) return TETHERA_WAREHOUSE_ORIGIN;
+  const raw = process.env.DISPATCH_ORIGIN_JSON;
+  if (!raw) {
+    throw new ShippingError("Warehouse dispatch origin is not configured (DISPATCH_ORIGIN_JSON required).", 503);
+  }
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ShippingError("Warehouse dispatch origin configuration is invalid JSON.", 503);
+  }
+  const contactName = typeof parsed?.contactName === "string" ? parsed.contactName.trim() : "";
+  const contactPhone = typeof parsed?.contactPhone === "string" ? parsed.contactPhone.trim() : "";
+  const contactEmail = typeof parsed?.contactEmail === "string" ? parsed.contactEmail.trim() : "";
+  const address = typeof parsed?.address === "string" ? parsed.address.trim() : "";
+  const postalCode = Number(parsed?.postalCode);
+  if (
+    !contactName ||
+    !contactPhone ||
+    !address ||
+    !Number.isSafeInteger(postalCode) ||
+    !/^\d{5}$/.test(String(postalCode)) ||
+    isPlaceholderOriginContact(contactPhone, contactEmail)
+  ) {
+    throw new ShippingError("Warehouse dispatch origin must contain validated non-placeholder contact and address details.", 503);
+  }
+  return {
+    ...TETHERA_WAREHOUSE_ORIGIN,
+    ...parsed,
+    contactName,
+    contactPhone,
+    contactEmail: contactEmail || TETHERA_WAREHOUSE_ORIGIN.contactEmail,
+    address,
+    postalCode,
+  };
+}
 
 /**
  * Common Indonesian Sub-district Seed Database (Fallback / Offline Cache)

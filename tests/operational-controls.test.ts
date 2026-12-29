@@ -76,7 +76,7 @@ describe("distributed abuse boundary and browser headers", () => {
     vi.stubEnv("NODE_ENV","production");vi.stubEnv("ABUSE_HMAC_SECRET","s".repeat(40));
     const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
     const response=await middleware(new NextRequest("https://store.example/api/products"));
-    expect(response.status).toBe(503);expect(fetcher).not.toHaveBeenCalled();expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
+    expect(response.status).toBe(503);expect(fetcher).not.toHaveBeenCalled();expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
   });
 });
 describe("bounded request handling and safe operational diagnostics", () => {

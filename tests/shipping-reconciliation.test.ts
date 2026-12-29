@@ -118,8 +118,9 @@ describe("carrier reconciliation queue", () => {
     const ids = (await candidates(50)).map(({ id }) => id);
     expect(ids).toEqual(expect.arrayContaining([
       "missing-snapshot", "short-coverage", "zero-coverage", "insurance-hold", "undelivered-parcel",
-      "manual-review", "carrier-failure", "unknown-booking",
+      "manual-review", "unknown-booking",
     ]));
+    expect(ids).not.toContain("carrier-failure");
     expect(ids.some((id) => id.startsWith("archived-"))).toBe(false);
 
     await database.query("select public.apply_shipping_evidence('short-coverage', $1::jsonb)", [{

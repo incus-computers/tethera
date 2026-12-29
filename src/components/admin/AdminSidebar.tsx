@@ -20,15 +20,18 @@ import {
   ShieldCheck,
   X,
   ExternalLink,
+  AlertTriangle,
+  Activity,
 } from "lucide-react";
 
-export type AdminTab = "overview" | "orders" | "products" | "purchasing" | "promotions" | "crm" | "analytics";
+export type AdminTab = "overview" | "orders" | "products" | "purchasing" | "promotions" | "issues" | "crm" | "analytics" | "operations";
 
 interface AdminSidebarProps {
   activeTab: AdminTab;
   setActiveTab: (tab: AdminTab) => void;
   pendingOrdersCount: number;
   lowStockCount: number;
+  issuesCount?: number;
   user: any;
   isSuperAdmin: boolean;
   onLogout: () => void;
@@ -55,6 +58,7 @@ export function AdminSidebar({
   setActiveTab,
   pendingOrdersCount,
   lowStockCount,
+  issuesCount = 0,
   user,
   isSuperAdmin,
   onLogout,
@@ -103,6 +107,18 @@ export function AdminSidebar({
       ],
     },
     {
+      group: "Issues & Refunds",
+      items: [
+        {
+          id: "issues" as AdminTab,
+          label: "Issues & Refunds",
+          icon: AlertTriangle,
+          badge: issuesCount > 0 ? String(issuesCount) : undefined,
+          badgeColor: "bg-rose-500/20 text-rose-300 border-rose-500/30",
+        },
+      ],
+    },
+    {
       group: "Customer & Growth",
       items: [
         {
@@ -117,10 +133,21 @@ export function AdminSidebar({
         },
       ],
     },
+    {
+      group: "System",
+      items: [
+        {
+          id: "operations" as AdminTab,
+          label: "System & Operations",
+          icon: Activity,
+          superAdminOnly: true,
+        },
+      ],
+    },
   ];
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#12141A] text-slate-100 select-none">
+    <div className="flex flex-col h-full w-full bg-[#12141A] text-slate-100 select-none">
       {/* Brand Header */}
       <div className="border-b border-white/10 p-4">
         <div className="flex items-center justify-between gap-2">
@@ -164,7 +191,7 @@ export function AdminSidebar({
       </div>
 
       {/* Navigation Groups */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6 scrollbar-thin scrollbar-thumb-white/10">
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {navItems.map((group) => {
           const visibleItems = group.items.filter(
             (item) => (!item.superAdminOnly || isSuperAdmin) && (item.id !== "purchasing" || canManagePurchases(user?.role))
@@ -262,7 +289,7 @@ export function AdminSidebar({
   return (
     <>
       {/* Desktop Fixed Left Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 h-screen sticky top-0 border-r border-white/10 z-40">
+      <aside className="hidden lg:flex w-64 shrink-0 h-screen sticky top-0 bg-[#12141A] border-r border-white/10 z-40">
         {sidebarContent}
       </aside>
 

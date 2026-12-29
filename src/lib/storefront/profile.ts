@@ -47,14 +47,23 @@ export function parseStorefrontProfile(raw: string): StorefrontProfile {
     timeZone: config.timeZone, policyVersion, effectiveDate: config.policiesReviewed === true ? config.effectiveDate : null, documents };
   return { ...publicProfile, policyHash: hash(policySnapshot(publicProfile)) };
 }
-export function getStorefrontProfile(): StorefrontProfile {
+export function getStorefrontConfigDiagnostic(): { profile: StorefrontProfile; configError: string | null } {
   if (isDemoMode()) {
-    const demo:StorefrontProfile={...draft(),status:"demo",legalName:"Incus Computers (DEMO)",supportEmail:businessConfig.supportEmail,whatsapp:businessConfig.whatsapp,pickupAddress:businessConfig.pickupAddress,openingHours:"Simulation only — confirm store opening hours before visiting.",policyVersion:"demo-v1"};
-    return {...demo,policyHash:hash(policySnapshot(demo))};
+    const demo:StorefrontProfile={...draft(),status:"demo",legalName:"Incus Computers (DEMO)",supportEmail:businessConfig.supportEmail,whatsapp:businessConfig.whatsapp,pickupAddress:businessConfig.pickupAddress,openingHours:"Simulation only: confirm store opening hours before visiting.",policyVersion:"demo-v1"};
+    return { profile: {...demo,policyHash:hash(policySnapshot(demo))}, configError: null };
   }
   const raw = process.env.STOREFRONT_BUSINESS_JSON;
-  if (!raw) return parseStorefrontProfile(JSON.stringify(businessConfig));
-  try { return parseStorefrontProfile(raw); } catch { return draft(); }
+  if (!raw) return { profile: parseStorefrontProfile(JSON.stringify(businessConfig)), configError: null };
+  try {
+    return { profile: parseStorefrontProfile(raw), configError: null };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid STOREFRONT_BUSINESS_JSON.";
+    console.error(JSON.stringify({ event: "storefront_config_invalid", error: message }));
+    return { profile: draft(), configError: message };
+  }
+}
+export function getStorefrontProfile(): StorefrontProfile {
+  return getStorefrontConfigDiagnostic().profile;
 }
 export function policyAcceptance(profile: StorefrontProfile, locale: "id" | "en" = "id"): PolicyAcceptance {
   return { accepted: true, version: profile.policyVersion, hash: profile.policyHash, locale };

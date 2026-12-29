@@ -23,10 +23,16 @@ export async function getAggregatedShippingRates(
       ? [filterCourierId]
       : ["jne", "jnt", "sicepat", "anteraja", "gojek", "grab"];
 
+    const insuranceValue = request.items.reduce(
+      (sum, item) => sum + Math.max(0, Number(item.price || 0)) * Math.max(1, Number(item.quantity || 1)),
+      0
+    );
+
     const rates = await biteship.getRates({
       destination: request.destination,
       items: request.items,
       totalWeightGrams: request.totalWeightGrams,
+      insuranceValue,
       couriersFilter,
     });
 

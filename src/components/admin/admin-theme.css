@@ -98,7 +98,8 @@ html:not(.dark) [data-admin-theme]
     [class~="bg-white/5"],
     [class~="bg-white/10"],
     [class~="bg-white/15"],
-    [class~="bg-white/20"]
+    [class~="bg-white/20"],
+    [class~="bg-black/30"]
   ) {
   background-color: var(--admin-muted-surface) !important;
 }
@@ -187,6 +188,8 @@ html:not(.dark) [data-admin-theme]
     [class~="text-cyan-300"],
     [class~="text-cyan-400"],
     [class~="text-cyan-500/80"],
+    [class~="text-sky-200"],
+    [class~="text-sky-300"],
     [class~="text-sky-400"]
   ) {
   color: #075d78 !important;
@@ -195,6 +198,7 @@ html:not(.dark) [data-admin-theme]
 html:not(.dark) [data-admin-theme]
   :is(
     [class~="text-[#52E394]"],
+    [class~="text-emerald-200"],
     [class~="text-emerald-300"],
     [class~="text-emerald-400"],
     [class~="text-emerald-500/80"],
@@ -213,7 +217,7 @@ html:not(.dark) [data-admin-theme] :is([class~="text-purple-300"], [class~="text
 }
 
 html:not(.dark) [data-admin-theme]
-  :is([class~="text-rose-200"], [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-red-300"], [class~="text-red-400"]) {
+  :is([class~="text-rose-200"], [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-red-200"], [class~="text-red-300"], [class~="text-red-400"]) {
   color: #be123c !important;
 }
 

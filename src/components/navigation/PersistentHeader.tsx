@@ -357,17 +357,7 @@ export function PersistentHeader() {
               <MapPin className="w-5 h-5 transition-transform group-hover:scale-105" />
             </button>
 
-            {/* 3. Notifications */}
-            <button
-              type="button"
-              className="relative hidden lg:flex items-center justify-center bg-transparent border-0 hover:bg-slate-100/80 dark:hover:bg-zinc-800/80 text-zinc-700 dark:text-zinc-300 hover:text-[#37baf2] dark:hover:text-[#37baf2] transition-colors cursor-pointer group p-2 min-h-[44px] min-w-[44px] rounded-xl"
-              aria-label="Notifications"
-              title="Notifications"
-            >
-              <Bell className="w-5 h-5 transition-transform group-hover:scale-105" />
-            </button>
-
-            {/* 4. Delivery Location */}
+            {/* 3. Delivery Location */}
             <button
               type="button"
               onClick={openLocationModal}

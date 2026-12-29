@@ -1,6 +1,6 @@
 import "server-only";
 import { BaseRepository } from "./base.repository";
-import { Cart, CartItemRow } from "../types";
+import { Cart, CartItemRow, CustomBuild, ProductVariantRow } from "../types";
 import { productsRepository } from "./products.repository";
 import { inventoryRepository } from "./inventory.repository";
 
@@ -34,10 +34,14 @@ export interface HydratedCart {
 
 export class CartRepository extends BaseRepository<Cart> {
   private itemsRepository: BaseRepository<CartItemRow>;
+  private variantsRepository: BaseRepository<ProductVariantRow>;
+  private customBuildsRepository: BaseRepository<CustomBuild>;
 
   constructor() {
     super("carts", []);
     this.itemsRepository = new BaseRepository<CartItemRow>("cart_items", []);
+    this.variantsRepository = new BaseRepository<ProductVariantRow>("product_variants", []);
+    this.customBuildsRepository = new BaseRepository<CustomBuild>("custom_builds", []);
   }
 
   /**
@@ -104,9 +108,65 @@ export class CartRepository extends BaseRepository<Cart> {
 
       if (item.product_id) {
         const prod = await productsRepository.findById(item.product_id);
-        const inv = await inventoryRepository.getByProductAndStore(item.product_id);
 
-        if (prod) {
+        if (!prod || prod.is_active === false) {
+          outOfStock = true;
+          hasStockAlerts = true;
+        } else if (item.variant_id) {
+          const variant = await this.variantsRepository.findOne({
+            id: item.variant_id,
+            product_id: prod.id,
+          });
+          if (!variant || variant.is_active === false) {
+            outOfStock = true;
+            hasStockAlerts = true;
+            productInfo = {
+              id: prod.id,
+              name: prod.name,
+              sku: prod.sku,
+              brand: prod.brand,
+              images: prod.images || [],
+              retailPrice: prod.retail_price,
+              salePrice: prod.sale_price,
+              currentPrice: Number(prod.sale_price ?? prod.retail_price) || 0,
+              stockOnHand: 0,
+              stockAvailable: 0,
+            };
+          } else {
+            const variantSale =
+              typeof variant.sale_price === "number" && variant.sale_price > 0
+                ? variant.sale_price
+                : null;
+            const livePrice = Number(variantSale ?? variant.price ?? prod.sale_price ?? prod.retail_price) || 0;
+            const stockOnHand = variant.stock_quantity ?? 0;
+            const stockReserved = variant.reserved_quantity ?? 0;
+            const available = Math.max(0, stockOnHand - stockReserved);
+
+            outOfStock = available <= 0;
+            if (item.quantity > available && available > 0) {
+              quantityCapped = true;
+              hasStockAlerts = true;
+            }
+            if (outOfStock) {
+              hasStockAlerts = true;
+            }
+
+            effectivePrice = livePrice;
+            productInfo = {
+              id: prod.id,
+              name: variant.name ? `${prod.name} (${variant.name})` : prod.name,
+              sku: variant.sku || prod.sku,
+              brand: prod.brand,
+              images: variant.image_url ? [variant.image_url, ...(prod.images || [])] : prod.images || [],
+              retailPrice: variant.price ?? prod.retail_price,
+              salePrice: variantSale,
+              currentPrice: livePrice,
+              stockOnHand,
+              stockAvailable: available,
+            };
+          }
+        } else {
+          const inv = await inventoryRepository.getByProductAndStore(item.product_id);
           const livePrice = Number(prod.sale_price ?? prod.retail_price) || 0;
           const stockOnHand = inv?.stock_on_hand ?? 0;
           const stockReserved = inv?.stock_reserved ?? 0;
@@ -134,6 +194,14 @@ export class CartRepository extends BaseRepository<Cart> {
             stockOnHand,
             stockAvailable: available,
           };
+        }
+      } else if (item.custom_build_id) {
+        const build = await this.customBuildsRepository.findById(item.custom_build_id);
+        if (build) {
+          effectivePrice = Number(build.total_price) || 0;
+        } else {
+          outOfStock = true;
+          hasStockAlerts = true;
         }
       }
 
@@ -177,7 +245,11 @@ export class CartRepository extends BaseRepository<Cart> {
       quantity?: number;
     }
   ): Promise<CartItemRow> {
-    const qty = Math.max(1, Number(itemData.quantity || 1));
+    const rawQty = itemData.quantity === undefined ? 1 : Number(itemData.quantity);
+    if (!Number.isSafeInteger(rawQty) || rawQty < 1 || rawQty > 100) {
+      throw new Error("Invalid cart quantity.");
+    }
+    const qty = rawQty;
 
     // Find existing item in cart
     const existingItems = await this.itemsRepository.findMany({ cart_id: cartId });
@@ -216,35 +288,78 @@ export class CartRepository extends BaseRepository<Cart> {
   }
 
   /**
-   * Updates quantity of a specific cart item
+   * Updates quantity of a specific cart item scoped strictly to cartId
    */
   async updateQuantity(
     cartId: string,
     cartItemId: string,
     quantity: number
   ): Promise<CartItemRow | null> {
-    const safeQty = Math.floor(quantity);
-    if (safeQty <= 0) {
+    if (!Number.isSafeInteger(quantity) || quantity > 100) {
+      throw new Error("Invalid cart quantity.");
+    }
+    if (quantity <= 0) {
       await this.removeItem(cartId, cartItemId);
       return null;
     }
 
-    const updated = await this.itemsRepository.update(cartItemId, {
-      quantity: safeQty,
-      updated_at: new Date().toISOString(),
-    });
+    const now = new Date().toISOString();
+    const client = this.getClient();
+    let updated: CartItemRow | null = null;
+    if (client) {
+      updated =
+        (await this.execute<CartItemRow | null>(
+          "updateCartItem",
+          client
+            .from("cart_items")
+            .update({ quantity, updated_at: now } as any)
+            .eq("id", cartItemId)
+            .eq("cart_id", cartId)
+            .select()
+            .maybeSingle(),
+        )) || null;
+    } else {
+      const owned = await this.itemsRepository.findOne({ id: cartItemId, cart_id: cartId });
+      if (!owned) return null;
+      updated = await this.itemsRepository.update(cartItemId, {
+        quantity,
+        updated_at: now,
+      });
+    }
 
-    await this.update(cartId, { updated_at: new Date().toISOString() });
+    if (updated) {
+      await this.update(cartId, { updated_at: now });
+    }
     return updated;
   }
 
   /**
-   * Removes a single item from the cart
+   * Removes a single item from the cart scoped strictly to cartId
    */
   async removeItem(cartId: string, cartItemId: string): Promise<boolean> {
-    const success = await this.itemsRepository.delete(cartItemId);
-    await this.update(cartId, { updated_at: new Date().toISOString() });
-    return success;
+    const client = this.getClient();
+    let removed = false;
+    if (client) {
+      const rows = await this.execute<Array<{ id: string }>>(
+        "deleteCartItem",
+        client
+          .from("cart_items")
+          .delete()
+          .eq("id", cartItemId)
+          .eq("cart_id", cartId)
+          .select("id"),
+      );
+      removed = Boolean(rows?.length);
+    } else {
+      const owned = await this.itemsRepository.findOne({ id: cartItemId, cart_id: cartId });
+      if (!owned) return false;
+      removed = await this.itemsRepository.delete(cartItemId);
+    }
+
+    if (removed) {
+      await this.update(cartId, { updated_at: new Date().toISOString() });
+    }
+    return removed;
   }
 
   /**

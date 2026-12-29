@@ -46,31 +46,27 @@ async function handleGET(req: NextRequest) {
 
     const rawItems = await db.wishlist.getWishlist({ userId, sessionToken });
 
-    // Hydrate items with live product catalog and stock information
-    const hydratedItems = await Promise.all(
-      rawItems.map(async (item) => {
-        const product = await db.products.findById(item.product_id);
-        const inventory = product ? await db.inventory.getByProductAndStore(product.id) : null;
+    // Hydrate items with live product catalog and variant-aware stock information
+    const products = (
+      await Promise.all(rawItems.map((item) => db.products.findById(item.product_id)))
+    ).filter((p): p is NonNullable<typeof p> => Boolean(p?.is_active));
+    const availableProducts = await db.products.withVariantAvailability(products);
+    const productById = new Map(availableProducts.map((p) => [p.id, p]));
 
-        const stockCount = inventory
-          ? Math.max(0, inventory.stock_on_hand - inventory.stock_reserved)
-          : 0;
-        const inStock = inventory ? stockCount > 0 : false;
-
+    const validHydratedItems = rawItems
+      .map((item) => {
+        const product = productById.get(item.product_id);
+        if (!product) return null;
         return {
           ...item,
-          product: product?.is_active
-            ? {
-                ...publicCatalogProduct(product),
-                stockCount,
-                inStock,
-              }
-            : null,
+          product: {
+            ...publicCatalogProduct(product),
+            stockCount: product.stockCount ?? 0,
+            inStock: product.inStock ?? false,
+          },
         };
       })
-    );
-
-    const validHydratedItems = hydratedItems.filter((i) => i.product !== null);
+      .filter((i): i is NonNullable<typeof i> => i !== null);
 
     const response = NextResponse.json({
       success: true,

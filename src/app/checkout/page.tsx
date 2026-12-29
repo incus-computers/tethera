@@ -32,6 +32,7 @@ import {
 import { cartAssemblyFee, useCartStore, type CartPromotionLine } from "@/lib/store/useCartStore";
 import { useLocationStore } from "@/lib/store/useLocationStore";
 import { useAuthStore } from "@/lib/store/useAuthStore";
+import { isSyntheticPhoneEmail } from "@/lib/auth/contact";
 import { formatRupiah } from "@/lib/utils/currency";
 import {
   MIDTRANS_PAYMENT_METHODS,
@@ -81,6 +82,7 @@ export default function CheckoutPage() {
 function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
   const {t,locale,profile,refreshProfile}=useTranslation();
   const [policyAcknowledgement,setPolicyAcknowledgement]=useState<{accepted:true;version:string;hash:string;locale:"id"|"en"}|null>(null);
+  const [whatsappUpdatesOptIn, setWhatsappUpdatesOptIn] = useState(false);
   const acceptedPolicies=Boolean(profile&&policyAcknowledgement&&policyAcknowledgement.version===profile.policyVersion&&policyAcknowledgement.hash===profile.policyHash&&policyAcknowledgement.locale===locale);
   const router = useRouter();
   const { user, isAuthenticated, logout, isSigningOut, signOutError } = useAuthStore();
@@ -224,7 +226,8 @@ function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
   useEffect(() => {
     if (isAuthenticated && user) {
       if (!contactEmailOrPhone) {
-        setContactEmailOrPhone(user.email || user.phone || "");
+        const usableEmail = user.email && !isSyntheticPhoneEmail(user.email) ? user.email : "";
+        setContactEmailOrPhone(usableEmail);
       }
       if (!firstName && !lastName && user.fullName) {
         const parts = user.fullName.split(" ");
@@ -455,6 +458,7 @@ function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
       if (!sessionResponse.ok) throw new Error("Could not initialize checkout. Please retry.");
       const draft = {
           policyAcceptance:policyAcknowledgement,
+          whatsappUpdatesOptIn,
           customer: {
             name: fullCustomerName,
             email: contactEmailOrPhone.includes("@") ? contactEmailOrPhone : user?.email || "",
@@ -881,7 +885,7 @@ function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
                 </div>
 
                 <label className="block space-y-1 text-xs">{t("Contact phone")}<input id="checkout-contact-phone" type="tel" value={recipientPhone} onChange={e=>setRecipientPhone(e.target.value)} placeholder="Indonesian recipient phone number" className="w-full min-h-[44px] rounded-lg border border-slate-300 dark:border-zinc-700 bg-transparent p-3" /></label>
-                {selectedFulfillment==="click_and_collect" && <label className="block space-y-1 text-xs">{t("Pickup name")}<input type="text" value={`${firstName} ${lastName}`.trim()} onChange={e=>{setFirstName(e.target.value);setLastName("");}} className="w-full min-h-[44px] rounded-lg border border-slate-300 dark:border-zinc-700 bg-transparent p-3" /></label>}
+                {selectedFulfillment==="click_and_collect" && <label className="block space-y-1 text-xs">{t("Pickup name")}<input type="text" value={lastName ? `${firstName} ${lastName}` : firstName} onChange={e=>{setFirstName(e.target.value);setLastName("");}} className="w-full min-h-[44px] rounded-lg border border-slate-300 dark:border-zinc-700 bg-transparent p-3" /></label>}
                 <p className="text-xs text-slate-500"><Link className="underline" href="/account">{locale==="id"?"Kelola pilihan menerima promosi melalui preferensi akun. Email pesanan tidak mendaftarkan Anda ke promosi.":"Manage promotional choices in your account preferences. Order emails do not subscribe you to promotions."}</Link></p>
               </section>
 
@@ -1698,6 +1702,10 @@ function CheckoutForm({ signOutVersion }: { signOutVersion: number }) {
                 <div className="space-y-3 pt-4">
                   {profile && !["published","demo"].includes(profile.status)&&<p role="status" className="text-sm text-amber-600">{locale==="id"?"Kebijakan toko masih berupa draf. Pesanan nyata belum dibuka; gunakan demo untuk pengujian.":"Store policies are still drafts. Real ordering is not open; use the demo for testing."}</p>}
                   {profile?.status==="demo"&&<p className="text-xs text-amber-600">{locale==="id"?"Demo: persetujuan ini hanya untuk simulasi.":"Demo: this acknowledgement is for simulation only."}</p>}
+                  <label className="flex items-start gap-3 text-sm">
+                    <input type="checkbox" checked={whatsappUpdatesOptIn} onChange={e=>setWhatsappUpdatesOptIn(e.target.checked)} aria-label={locale==="id"?"Kirim pembaruan pesanan dan PIN pengambilan via WhatsApp":"Send transactional order updates and pickup PIN via WhatsApp"} className="mt-1"/>
+                    <span>{locale==="id"?"Kirim pembaruan status pesanan dan PIN pengambilan ke nomor WhatsApp saya.":"Send transactional order status updates and pickup PIN to my WhatsApp number."}</span>
+                  </label>
                   <label className="flex items-start gap-3 text-sm">
                     <input type="checkbox" required checked={acceptedPolicies} onChange={e=>setPolicyAcknowledgement(e.target.checked&&profile?{accepted:true,version:profile.policyVersion,hash:profile.policyHash,locale}:null)} aria-label={locale==="id"?"Saya menyetujui syarat pembelian dan kebijakan garansi":"I accept the purchase terms and warranty policy"} className="mt-1"/>
                     <span>{locale==="id"?"Saya telah membaca dan menyetujui ":"I have read and accept the "}<Link className="underline" href="/terms" target="_blank">{locale==="id"?"syarat pembelian":"purchase terms"}</Link>{locale==="id"?" serta ":" and "}<Link className="underline" href="/warranty" target="_blank">{locale==="id"?"kebijakan garansi dan pengembalian":"warranty and returns policy"}</Link>. <Link className="underline" href="/privacy" target="_blank">{locale==="id"?"Pemberitahuan privasi":"Privacy notice"}</Link></span>

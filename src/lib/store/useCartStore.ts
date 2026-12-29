@@ -191,7 +191,8 @@ export const useCartStore = create<CartState>()(
           items: state.items.map((i) => {
             if (i.id === id || i.item.id === id) {
               const maxStock =
-                i.item.stockCount !== undefined && i.item.stockCount > 0 ? i.item.stockCount : 99;
+                i.item.stockCount !== undefined ? Math.max(0, i.item.stockCount) : 99;
+              if (maxStock <= 0) return i;
               return { ...i, quantity: Math.min(maxStock, safeQty) };
             }
             return i;

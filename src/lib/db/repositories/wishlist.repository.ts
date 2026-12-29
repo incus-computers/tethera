@@ -19,18 +19,17 @@ export class WishlistRepository extends BaseRepository<WishlistItemRow> {
       return [];
     }
 
-    const all = await this.findMany({});
-    return all.filter((item) => {
-      if (filter.userId && item.user_id === filter.userId) return true;
-      if (!filter.userId && !item.user_id && filter.sessionToken && item.anonymous_session_token === filter.sessionToken) {
-        return true;
-      }
-      return false;
-    }).sort(
-      (a, b) =>
-        new Date(b.created_at || "").getTime() -
-        new Date(a.created_at || "").getTime()
-    );
+    const rows = filter.userId
+      ? await this.findMany(
+          { user_id: filter.userId },
+          { orderBy: "created_at", orderDirection: "desc" }
+        )
+      : await this.findMany(
+          { user_id: null, anonymous_session_token: filter.sessionToken! },
+          { orderBy: "created_at", orderDirection: "desc" }
+        );
+
+    return rows;
   }
 
   /**

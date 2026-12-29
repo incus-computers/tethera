@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkOrigin, authResponse, readSession, tokenHash, GUEST_CHECKOUT_COOKIE as guestCookie } from "./session";
 import { customerProfile } from "./customer";
+import { isSyntheticPhoneEmail } from "./contact";
 import { requireAdminPermission, AdminPermission } from "./rbac";
 import { AuthError } from "./errors";
 import { isDemoMode } from "@/lib/runtime/environment";
@@ -19,8 +20,10 @@ export async function assertOrderOwner(req: NextRequest, order: any) {
   if (!order) throw new AuthError("Order not found.",404);
   const session=await readSession(req,"customer");
   if (session) {
-    const profile=await customerProfile(req);
-    if(order.customer_id===profile.id) return;
+    try {
+      const profile=await customerProfile(req);
+      if(order.customer_id===profile.id) return;
+    } catch { /* Incomplete registration falls through to guest/token check. */ }
   }
   if(guestId(req) && order.customer_id===guestId(req)) return;
   const token=req.nextUrl.searchParams.get("token") || req.headers.get("x-order-token");
@@ -29,6 +32,7 @@ export async function assertOrderOwner(req: NextRequest, order: any) {
 }
 function permission(path:string,method:string): AdminPermission {
   if(path==="/api/admin/orders/export" && method==="GET")return "orders:export";
+  if(path==="/api/admin/orders/sales-report" && method==="GET")return "purchasing:manage";
   if(path==="/api/admin/privacy")return method==="GET"?"privacy:read":"privacy:manage";
   if(path==="/api/admin/operations")return "operations:read";
   if(path==="/api/admin/jobs")return method==="GET"?"jobs:read":"jobs:manage";
@@ -124,8 +128,13 @@ export function withAccess(handler: Handler) {
     }
     if(/\/products\/[^/]+\/notify-stock$/.test(path)){
       const profile=await customerProfile(req);
-      if(!session?.contact?.includes("@"))throw new AuthError("Sign in with a verified email address for stock alerts.",409);
-      body={variantId:body?.variantId,email:session.contact,verifiedOwnerId:profile.id};changed=true;
+      const verifiedEmail = session?.contact?.includes("@")
+        ? session.contact
+        : !isSyntheticPhoneEmail(profile.email)
+          ? profile.email
+          : null;
+      if(!verifiedEmail)throw new AuthError("Sign in with a verified email address for stock alerts.",409);
+      body={variantId:body?.variantId,email:verifiedEmail,verifiedOwnerId:profile.id};changed=true;
     }
     if(/\/products\/[^/]+\/reviews$/.test(path)) {
       url.searchParams.delete("checkEmail");url.searchParams.delete("customerEmail");url.searchParams.delete("userId");
@@ -148,7 +157,17 @@ export function withAccess(handler: Handler) {
       if(!ratesOnly) {
         if(session) {
           const profile=await customerProfile(req);
-          body.customer={...body.customer,customerId:profile.id,email:profile.email,isGuest:false};
+          const verifiedEmail = !isSyntheticPhoneEmail(profile.email)
+            ? profile.email
+            : !isSyntheticPhoneEmail(session.email)
+              ? session.email
+              : null;
+          const submittedEmail = typeof body.customer.email === "string" ? body.customer.email.trim().toLowerCase() : "";
+          const checkoutEmail = verifiedEmail
+            || (submittedEmail && !isSyntheticPhoneEmail(submittedEmail) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(submittedEmail) && !submittedEmail.endsWith(".invalid")
+              ? submittedEmail
+              : profile.email);
+          body.customer={...body.customer,customerId:profile.id,email:checkoutEmail,isGuest:false};
         } else {
           body.customer={...body.customer,customerId:guest,isGuest:true};
         }

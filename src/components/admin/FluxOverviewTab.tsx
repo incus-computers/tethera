@@ -192,7 +192,7 @@ export function FluxOverviewTab({
     const lowStockItems = products
       .map((p) => {
         const stock = getProductStock(p);
-        const outOfStockVar = (p.variations || []).find((v: any) => Number(v.stockCount) === 0);
+        const outOfStockVar = (p.variations || []).find((v: any) => v.isActive !== false && Number(v.stockCount) === 0);
         return {
           ...p,
           computedStock: stock,

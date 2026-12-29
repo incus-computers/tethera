@@ -174,8 +174,8 @@ function TransactionsContent() {
                   : undefined,
                 items: (ord.items || []).map((item: any) => ({
                   id: item.id,
-                  name: item.product?.name || (item.is_custom_build ? "Custom PC Build" : `Hardware Item ${item.id}`),
-                  sku: item.product?.sku,
+                  name: item.product_title_snapshot || item.product?.name || (item.is_custom_build ? "Custom PC Build" : `Hardware Item ${item.id}`),
+                  sku: item.sku_snapshot || item.product?.sku,
                   brand: item.product?.brand,
                   price: item.unit_price,
                   quantity: item.quantity,
@@ -409,6 +409,14 @@ function TransactionsContent() {
           </div>
         )}
 
+        {/* Error Banner */}
+        {errorNotice && (
+          <div role="alert" className="p-4 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorNotice}</span>
+          </div>
+        )}
+
         {/* Transactions List */}
         <div className="space-y-4">
           {filtered.map((trx) => {
@@ -434,7 +442,7 @@ function TransactionsContent() {
                       <button
                         type="button"
                         onClick={() => handleCopyOrder(trx.orderNumber)}
-                        className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-400 dark:text-zinc-500 transition-colors min-w-[32px] min-h-[32px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                        className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-400 dark:text-zinc-500 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                         title={t("Copy order number")}
                       >
                         {copiedOrder === trx.orderNumber ? (
@@ -458,10 +466,24 @@ function TransactionsContent() {
                   </div>
 
                   <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
-                      <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                      <span>Settlement Verified</span>
-                    </span>
+                    {trx.status === "pending_payment" ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80">
+                        <span>Pending Payment</span>
+                      </span>
+                    ) : trx.status === "cancelled" ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 dark:bg-red-950/60 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-800/80">
+                        <span>Cancelled</span>
+                      </span>
+                    ) : trx.status === "refunded" || trx.status === "partially_refunded" ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80">
+                        <span>{trx.status === "refunded" ? "Refunded" : "Partially Refunded"}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
+                        <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                        <span>Settlement Verified</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 

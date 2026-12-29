@@ -28,6 +28,9 @@ export async function pricePromotion(basket: PricedBasket, code: string | null, 
 
   const discount = integer(result.discountAmount, "promotion amount", 0, basket.subtotal + deliveryFee);
   if (promotion.discount_type === "free_shipping") {
+    if (deliveryFee <= 0) {
+      throw new CheckoutError("Free shipping promotions apply only to delivery orders with a shipping fee.", 409);
+    }
     weights[weights.length - 1] = deliveryFee;
   } else {
     if (discount >= basket.subtotal) {

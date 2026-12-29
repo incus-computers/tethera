@@ -8,8 +8,8 @@ import type { ReturnDecision } from "@/lib/refunds/returnDecision";
 
 type ReceiptLine = { id: string; name: string; variant?: string | null; quantity: number; serialRequired: boolean };
 
-export function OrderReturnsPanel({order, canWrite, canInspect, onChanged}: {
-  order: any; canWrite: boolean; canInspect: boolean; onChanged?: (status: string) => void;
+export function OrderReturnsPanel({order, canWrite, canInspect, embedded = false, onChanged}: {
+  order: any; canWrite: boolean; canInspect: boolean; embedded?: boolean; onChanged?: (status: string) => void;
 }) {
   const [data, setData] = useState<any>(null), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
   const [amount, setAmount] = useState(""), [reason, setReason] = useState(""), [rmaId, setRmaId] = useState("");
@@ -109,7 +109,7 @@ export function OrderReturnsPanel({order, canWrite, canInspect, onChanged}: {
   const returnedUnits = data?.receiptItems.reduce((sum: number, item: any) => sum + item.quantity, 0) ?? 0;
   const inputClass = "min-h-[44px] rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 w-full text-xs";
   const buttonClass = "min-h-[44px] rounded-lg px-3 py-2 border border-cyan-800 text-cyan-300 text-xs disabled:opacity-40";
-  return <details className="rounded-xl border border-white/10 p-4 text-xs space-y-3">
+  return <details className={embedded ? "p-5 text-xs space-y-3" : "rounded-xl border border-white/10 p-4 text-xs space-y-3"}>
     <summary className="cursor-pointer font-semibold min-h-[44px]">Returns and refunds</summary>
     <p>Record refunds and inspected return receipts here. Make stock adjustments in Inventory.</p>
     {error && <p role="alert" className="text-rose-300">{error}</p>}{notice && <p role="status" className="text-emerald-300">{notice}</p>}

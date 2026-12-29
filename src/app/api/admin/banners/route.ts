@@ -1,6 +1,7 @@
 import { withApiProtection } from "@/lib/operations/apiProtection";
 import { databaseFailureResponse } from "@/lib/api/problemDetails";
 import { withAccess } from "@/lib/auth/routeGuard";
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { DatabaseError, db, getServerSupabase } from "@/lib/db";
 import { staffAuditActor } from "@/lib/admin/audit";
@@ -16,6 +17,77 @@ import {
 import { safeRevalidate } from "@/lib/cache/revalidate";
 import { writeCatalog } from "@/lib/admin/catalogWrites";
 import { readBannerCrop } from "@/lib/media/bannerCrop";
+import { AdminInputError, boolean, readFields, text, wholeNumber } from "@/lib/admin/input";
+import { isAllowedImageUrl, isSafeNavigationLink } from "@/lib/media/imageUrl";
+
+const BANNER_TYPES = new Set(["content", "image"]);
+const BADGE_TYPES = new Set(["hot", "flagship", "event", "bundle", "partner"]);
+
+function optionalText(max: number) {
+  return (value: unknown, field: string) => {
+    if (value === null || value === "") return undefined;
+    return text(value, field, max, false);
+  };
+}
+
+function requiredSafeLink(value: unknown, field: string) {
+  const link = text(value, field, 2048);
+  if (!isSafeNavigationLink(link)) {
+    throw new AdminInputError(field, `${field} must be an HTTPS URL or local path.`);
+  }
+  return link;
+}
+
+function optionalSafeLink(value: unknown, field: string) {
+  if (value === null || value === "") return undefined;
+  return requiredSafeLink(value, field);
+}
+
+function optionalImageUrl(value: unknown, field: string) {
+  if (value === null || value === "") return undefined;
+  const link = text(value, field, 2048);
+  if (!isAllowedImageUrl(link)) {
+    throw new AdminInputError(field, "Banner images must use an uploaded local path or an allowed HTTPS image host.");
+  }
+  return link;
+}
+
+function optionalCrop(value: unknown, field: string) {
+  if (value === null) return null;
+  const crop = readBannerCrop(value);
+  if (!crop) throw new AdminInputError(field, "Invalid banner image crop.");
+  return crop;
+}
+
+const BANNER_FIELD_SCHEMA = {
+  title: (v: unknown, f: string) => text(v, f, 200),
+  type: (v: unknown, f: string) => {
+    const t = text(v, f, 20);
+    if (!BANNER_TYPES.has(t)) throw new AdminInputError(f, "Banner type must be content or image.");
+    return t as "content" | "image";
+  },
+  highlight: optionalText(200),
+  description: optionalText(1000),
+  badge: optionalText(100),
+  badge_type: (v: unknown, f: string) => {
+    if (v === null || v === "") return undefined;
+    const t = text(v, f, 30);
+    if (!BADGE_TYPES.has(t)) throw new AdminInputError(f, "Invalid badge type.");
+    return t as "hot" | "flagship" | "event" | "bundle" | "partner";
+  },
+  cta_text: optionalText(100),
+  cta_link: requiredSafeLink,
+  secondary_cta_text: optionalText(100),
+  secondary_cta_link: optionalSafeLink,
+  image_url: optionalImageUrl,
+  image_crop: optionalCrop,
+  hide_overlay: boolean,
+  perk: optionalText(200),
+  bg_gradient: optionalText(200),
+  tag_color: optionalText(200),
+  is_active: boolean,
+  display_order: (v: unknown, f: string) => wholeNumber(v, f, 10000, 0),
+};
 
 export const dynamic = "force-dynamic";
 
@@ -94,56 +166,26 @@ async function handlePOST(req: NextRequest) {
       });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const {
-      title,
-      type = "content",
-      highlight,
-      description,
-      badge,
-      badge_type = "event",
-      cta_text = "Explore Now",
-      cta_link = "/components",
-      secondary_cta_text,
-      secondary_cta_link,
-      image_url,
-      image_crop,
-      hide_overlay = false,
-      perk,
-      bg_gradient = "from-slate-50 via-white to-slate-100",
-      tag_color = "bg-zinc-900 text-white",
-      display_order,
-    } = body;
+    const rawBody = await req.json().catch(() => null);
+    const fields = readFields(rawBody, BANNER_FIELD_SCHEMA, "Banner");
 
-    if (!title || !cta_link) {
+    if (!fields.title || !fields.cta_link) {
       return badRequestProblem("Banner title and CTA link are required.", {
         instance: req.nextUrl.pathname,
       });
     }
 
-    const crop = readBannerCrop(image_crop);
-    if (image_crop != null && !crop) return badRequestProblem("Invalid banner image crop.");
-
     const count = await db.banners.count();
-    const newBanner = await writeCatalog("banner", "create", `banner-${Date.now()}`, {
-      title,
-      type,
-      highlight,
-      description,
-      badge,
-      badge_type,
-      cta_text,
-      cta_link,
-      secondary_cta_text,
-      secondary_cta_link,
-      image_url,
-      ...(crop && { image_crop: crop }),
-      hide_overlay,
-      perk,
-      bg_gradient,
-      tag_color,
+    const newBanner = await writeCatalog("banner", "create", `banner-${randomUUID()}`, {
+      type: "content",
+      badge_type: "event",
+      cta_text: "Explore Now",
+      hide_overlay: false,
+      bg_gradient: "from-slate-50 via-white to-slate-100",
+      tag_color: "bg-zinc-900 text-white",
       is_active: true,
-      display_order: display_order !== undefined ? Number(display_order) : count + 1,
+      display_order: count + 1,
+      ...fields,
       created_at: new Date().toISOString(),
     }, clearance.user!, req);
 
@@ -156,6 +198,9 @@ async function handlePOST(req: NextRequest) {
       banner: newBanner,
     });
   } catch (error: any) {
+    if (error instanceof AdminInputError) {
+      return badRequestProblem(error.message, { instance: req.nextUrl.pathname });
+    }
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     return internalServerErrorProblem("Service temporarily unavailable. Please retry.", { instance: req.nextUrl.pathname });
@@ -172,19 +217,18 @@ async function handlePUT(req: NextRequest) {
       });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const { id, ...updates } = body;
+    const rawBody = await req.json().catch(() => null);
+    const parsed = readFields(
+      rawBody,
+      { id: (v: unknown, f: string) => text(v, f, 160), ...BANNER_FIELD_SCHEMA },
+      "Banner",
+    );
+    const { id, ...updates } = parsed;
 
     if (!id) {
       return badRequestProblem("Banner ID is required.", {
         instance: req.nextUrl.pathname,
       });
-    }
-
-    if (updates.image_crop !== undefined && updates.image_crop !== null) {
-      const crop = readBannerCrop(updates.image_crop);
-      if (!crop) return badRequestProblem("Invalid banner image crop.");
-      updates.image_crop = crop;
     }
 
     const updated = await writeCatalog("banner", "update", id, updates, clearance.user!, req);
@@ -200,6 +244,9 @@ async function handlePUT(req: NextRequest) {
       banner: updated,
     });
   } catch (error: any) {
+    if (error instanceof AdminInputError) {
+      return badRequestProblem(error.message, { instance: req.nextUrl.pathname });
+    }
     const databaseFailure = databaseFailureResponse(error);
     if (databaseFailure) return databaseFailure;
     return internalServerErrorProblem("Service temporarily unavailable. Please retry.", { instance: req.nextUrl.pathname });
@@ -226,12 +273,13 @@ async function handleDELETE(req: NextRequest) {
     }
 
     const success = Boolean(await writeCatalog("banner", "delete", id, {}, clearance.user!, req));
+    if (!success) return notFoundProblem("This banner could not be found.");
 
     // Invalidate banner ISR cache
     safeRevalidate("banner");
 
     return NextResponse.json({
-      success,
+      success: true,
       message: "Promotional banner deleted successfully.",
     });
   } catch (error: any) {

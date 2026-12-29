@@ -23,6 +23,7 @@ export interface CsvImportPreviewItem {
   name: string;
   variantName?: string | null;
   brand: string;
+  brandProvided?: boolean;
   categorySlug: string;
   categoryName?: string;
   categoryId?: string;
@@ -346,7 +347,7 @@ export function generateCatalogCsv(
   const dataLines: string[] = [];
   let hasEscapedText = false;
 
-  products.forEach((prod) => {
+  products.filter((prod) => prod.category_slug !== "pre-built-systems").forEach((prod) => {
     const inv = inventoryMap.get(prod.id);
     // Product CSVs cannot set a parent balance for products stocked by variant.
     const stockOnHand = prod.variations?.some(variant => variant.isActive !== false) ? "" : inv?.stock_on_hand ?? 0;
@@ -614,6 +615,7 @@ export function validateBulkCsvRows(
       name,
       variantName,
       brand: row.brand?.trim() || "Incus",
+      brandProvided: Boolean(row.brand?.trim()),
       categorySlug: normalizedCat || "components",
       categoryName: hardwareCategory?.name ?? catalogCategory?.name ?? normalizedCat ?? undefined,
       ...(catalogCategory && { categoryId: catalogCategory.id }),

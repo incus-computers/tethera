@@ -6,6 +6,8 @@ import { usePagedCollection, CollectionControls } from "@/components/ui/Collecti
 
 import { FinancialSummary } from "@/components/orders/FinancialSummary";
 import { CustomerWarranty } from "@/components/orders/CustomerWarranty";
+import { ReturnRequestFlow, type ClaimOrderItem } from "@/components/orders/ReturnRequestFlow";
+import { formatClaimReasonLabel, isClaimFailedRma } from "@/lib/refunds/reasonLabels";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -23,6 +25,8 @@ import {
   AlertCircle,
   ExternalLink,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   RefreshCw,
   Store,
   ShieldCheck,
@@ -37,8 +41,11 @@ import {
   Heart,
   ShoppingCart,
   Trash2,
+  MessageSquare,
+  RotateCcw,
 } from "lucide-react";
 import { useAuthStore } from "@/lib/store/useAuthStore";
+import { isSyntheticPhoneEmail } from "@/lib/auth/contact";
 import { useCartStore } from "@/lib/store/useCartStore";
 import { useLocationStore } from "@/lib/store/useLocationStore";
 import { formatRupiah } from "@/lib/utils/currency";
@@ -114,6 +121,68 @@ interface EnrichedOrder {
   items: OrderItemEnriched[];
 }
 
+interface AccountReturnCase {
+  id: string;
+  rma_number: string;
+  order_id: string;
+  order_number: string;
+  order_status?: string | null;
+  order_total: number;
+  status: string;
+  reason: string;
+  customer_notes?: string | null;
+  staff_response?: string | null;
+  requested_at: string;
+  resolved_at?: string | null;
+  resolution_type?: string | null;
+  resolution_outcome?: string | null;
+  return_handoff_method?: string | null;
+  return_courier?: string | null;
+  return_tracking_number?: string | null;
+  message_count: number;
+  latest_message?: {
+    sender_role: "customer" | "staff";
+    sender_name: string;
+    message: string;
+    created_at: string;
+  } | null;
+}
+
+const isReturnActive = (status: string) => status !== "completed" && status !== "rejected";
+
+function formatReturnStatusShort(
+  status: string,
+  meta?: { resolution_type?: string | null; staff_response?: string | null }
+): string {
+  if (status === "rejected" && isClaimFailedRma({ status, ...meta })) {
+    return "Claim Failed";
+  }
+  switch (status) {
+    case "requested":
+      return "Under Review";
+    case "approved":
+      return "Approved";
+    case "item_received":
+      return "Item Received";
+    case "inspected":
+      return "Inspected";
+    case "completed":
+      return "Resolved";
+    case "rejected":
+      return "Rejected";
+    default:
+      return status.replaceAll("_", " ");
+  }
+}
+
+function formatReturnOutcomeBadge(resolutionType?: string | null, resolutionOutcome?: string | null): string | null {
+  if (resolutionOutcome === "exchange") return "Unit Exchange";
+  if (resolutionOutcome === "repair") return "Warranty Repair";
+  if (resolutionType === "return_required") return "Return & Refund";
+  if (resolutionType === "refund_only") return "Direct Refund";
+  return null;
+}
+
 const accountInputClass = "w-full rounded-lg border border-slate-300 bg-slate-50 text-sm text-slate-950 placeholder-slate-500 transition-colors focus-visible:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white dark:placeholder-zinc-500";
 
 export default function AccountPage() {
@@ -122,7 +191,63 @@ export default function AccountPage() {
   const { user, isAuthenticated, logout, isSigningOut, signOutError, updateProfile, initSession } = useAuthStore();
   const { setLocation } = useLocationStore();
 
-  const [activeTab, setActiveTab] = useState<"current_orders" | "order_history" | "warranty" | "wishlist" | "personal_data" | "address" | "preferences">("current_orders");
+  const [activeTab, setActiveTab] = useState<"current_orders" | "order_history" | "returns" | "warranty" | "wishlist" | "personal_data" | "address" | "preferences">("current_orders");
+  const [verifyEmailInput, setVerifyEmailInput] = useState("");
+  const [verifyEmailCode, setVerifyEmailCode] = useState("");
+  const [verifyEmailSent, setVerifyEmailSent] = useState(false);
+  const [verifyEmailDemoCode, setVerifyEmailDemoCode] = useState<string | null>(null);
+  const [verifyEmailBusy, setVerifyEmailBusy] = useState(false);
+  const [verifyEmailFeedback, setVerifyEmailFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const handleSendNotificationEmailCode = async () => {
+    setVerifyEmailFeedback(null);
+    setVerifyEmailBusy(true);
+    try {
+      const res = await fetch("/api/account/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send", email: verifyEmailInput.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setVerifyEmailFeedback({ type: "error", text: data.error || "Could not send verification code." });
+      } else {
+        setVerifyEmailSent(true);
+        setVerifyEmailDemoCode(data.demoCode || null);
+        setVerifyEmailFeedback({ type: "success", text: `Verification code sent to ${data.destination}.` });
+      }
+    } catch {
+      setVerifyEmailFeedback({ type: "error", text: "Could not send verification code. Please try again." });
+    } finally {
+      setVerifyEmailBusy(false);
+    }
+  };
+
+  const handleVerifyNotificationEmailCode = async () => {
+    setVerifyEmailFeedback(null);
+    setVerifyEmailBusy(true);
+    try {
+      const res = await fetch("/api/account/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify", email: verifyEmailInput.trim(), code: verifyEmailCode.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setVerifyEmailFeedback({ type: "error", text: data.error || "Invalid verification code." });
+      } else {
+        setVerifyEmailSent(false);
+        setVerifyEmailCode("");
+        setVerifyEmailDemoCode(null);
+        await initSession();
+        setVerifyEmailFeedback({ type: "success", text: "Notification email verified and saved." });
+      }
+    } catch {
+      setVerifyEmailFeedback({ type: "error", text: "Could not verify email. Please try again." });
+    } finally {
+      setVerifyEmailBusy(false);
+    }
+  };
 
   // Wishlist State & Cart Store
   const [wishlistItems, setWishlistItems] = useState<any[]>([]);
@@ -197,6 +322,48 @@ export default function AccountPage() {
   const orderPage=usePagedCollection<EnrichedOrder>(`/api/account/orders?scope=${activeTab === "order_history" ? "past" : "current"}`,"orders",Boolean(user));
   const {rows:orders,loading:isLoadingOrders,error:ordersError}=orderPage;
   const [selectedOrder, setSelectedOrder] = useState<EnrichedOrder | null>(null);
+  const [expandedReturnOrderNumber, setExpandedReturnOrderNumber] = useState<string | null>(null);
+  const [accountReturns, setAccountReturns] = useState<AccountReturnCase[]>([]);
+  const [loadingReturns, setLoadingReturns] = useState(false);
+  const [returnsError, setReturnsError] = useState<string | null>(null);
+  const [cancelModalOrder, setCancelModalOrder] = useState<EnrichedOrder | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
+  const canRequestReturn = (order: EnrichedOrder) =>
+    Boolean(order.paid_at) && !["cancelled", "rejected"].includes(String(order.status || "").toLowerCase());
+  const canCustomerCancel = (order: EnrichedOrder) =>
+    ["order_received", "pending_payment", "payment_received"].includes(String(order.status || "").toLowerCase());
+
+  const handleConfirmCustomerCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelModalOrder) return;
+    setCancellingOrder(true);
+    setCancelError(null);
+    try {
+      const res = await fetch("/api/account/orders/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: cancelModalOrder.id,
+          reason: cancelReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Could not cancel order.");
+      }
+      setCancelSuccess(data.message || `Order ${cancelModalOrder.order_number} cancelled.`);
+      setCancelModalOrder(null);
+      setCancelReason("");
+      await fetchOrders();
+    } catch (err: any) {
+      setCancelError(err?.message || "Failed to cancel order.");
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
 
   // Personal Info Form State
   const [fullName, setFullName] = useState("");
@@ -225,7 +392,7 @@ export default function AccountPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab");
-      if (tabParam && ["current_orders", "order_history", "warranty", "wishlist", "personal_data", "address", "preferences"].includes(tabParam)) {
+      if (tabParam && ["current_orders", "order_history", "returns", "warranty", "wishlist", "personal_data", "address", "preferences"].includes(tabParam)) {
         setActiveTab(tabParam as any);
       }
     }
@@ -248,7 +415,83 @@ export default function AccountPage() {
     }
   }, [user]);
 
-  const fetchOrders=orderPage.reload;
+  const loadAccountReturns = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!user) return;
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoadingReturns(true);
+      setReturnsError(null);
+    }
+    try {
+      const res = await fetch("/api/account/returns", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Could not load return cases.");
+      }
+      setAccountReturns(Array.isArray(data.returns) ? data.returns : []);
+    } catch (err: any) {
+      if (!silent) {
+        setReturnsError(err?.message || "Failed to load return cases.");
+      }
+    } finally {
+      if (!silent) {
+        setLoadingReturns(false);
+      }
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setAccountReturns([]);
+      return;
+    }
+    void loadAccountReturns();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadAccountReturns({ silent: true });
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [user, loadAccountReturns]);
+
+  const returnsByOrderId = React.useMemo(() => {
+    const map = new Map<string, AccountReturnCase[]>();
+    for (const r of accountReturns) {
+      const list = map.get(r.order_id) || [];
+      list.push(r);
+      map.set(r.order_id, list);
+    }
+    return map;
+  }, [accountReturns]);
+
+  const activeReturnCases = React.useMemo(
+    () => accountReturns.filter((r) => isReturnActive(r.status)),
+    [accountReturns]
+  );
+  const pastReturnCases = React.useMemo(
+    () => accountReturns.filter((r) => !isReturnActive(r.status)),
+    [accountReturns]
+  );
+
+  const toggleReturnDrawer = (orderNumber: string) => {
+    setExpandedReturnOrderNumber((prev) => (prev === orderNumber ? null : orderNumber));
+  };
+
+  const toClaimOrderItems = (order: EnrichedOrder): ClaimOrderItem[] =>
+    order.items.map((item) => ({
+      id: item.id,
+      name: item.is_custom_build
+        ? item.customBuild?.build_name || "Custom Gaming Rig"
+        : item.product?.name || "Hardware Component",
+      variant: null,
+      quantity: item.quantity,
+      unit_price: item.unit_price,
+    }));
+
+  const fetchOrders = () => {
+    orderPage.reload();
+    void loadAccountReturns();
+  };
 
   // Separate active vs past orders
   const isPastStatus = (st: string) =>
@@ -439,7 +682,7 @@ export default function AccountPage() {
               <div className="text-xs text-slate-600 dark:text-zinc-400 flex flex-wrap items-center gap-2 mt-1">
                 <span className="flex items-center gap-1">
                   <Mail className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-500" />
-                  {user.email}
+                  {isSyntheticPhoneEmail(user.email) ? "No verified email yet" : user.email}
                 </span>
                 {user.phone && (
                   <>
@@ -557,6 +800,28 @@ export default function AccountPage() {
 
           <button
             type="button"
+            onClick={() => {
+              setActiveTab("returns");
+              void loadAccountReturns();
+            }}
+            aria-pressed={activeTab === "returns"}
+            className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 cursor-pointer ${
+              activeTab === "returns"
+                ? "bg-slate-100 dark:bg-zinc-800 text-slate-950 dark:text-white font-semibold"
+                : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+            <span>Returns &amp; Refunds</span>
+            {activeReturnCases.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-orange-500 text-white font-bold">
+                {activeReturnCases.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab("warranty")}
             aria-pressed={activeTab === "warranty"}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
@@ -635,6 +900,220 @@ export default function AccountPage() {
         {/* ========================================================================= */}
         {(activeTab === "current_orders" || activeTab === "order_history") && <CollectionControls meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
         {activeTab === "warranty" && <CustomerWarranty key={user.id} />}
+        {activeTab === "returns" && (
+          <div className="space-y-5 animate-panel-reveal">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-950 dark:text-white">Returns &amp; Refunds</h2>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+                  Track ongoing disputes, return handoff instructions, store messages, and resolved cases.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingReturns}
+                onClick={() => void loadAccountReturns()}
+                className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingReturns ? "animate-spin" : ""}`} />
+                <span>{loadingReturns ? "Refreshing..." : "Refresh"}</span>
+              </button>
+            </div>
+
+            {loadingReturns && accountReturns.length === 0 && (
+              <div className="p-8 text-center bg-white dark:bg-zinc-900/40 border border-slate-200 dark:border-zinc-800 rounded-xl">
+                <RefreshCw className="w-5 h-5 text-emerald-700 dark:text-emerald-400 animate-spin mx-auto mb-2" />
+                <p className="text-xs text-slate-600 dark:text-zinc-400">Loading your return and refund cases...</p>
+              </div>
+            )}
+
+            {returnsError && (
+              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-red-800 dark:text-red-200 text-xs flex flex-wrap items-center justify-between gap-3">
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{returnsError}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadAccountReturns()}
+                  className="min-h-[44px] px-3 rounded-lg border border-red-300 dark:border-red-700 font-semibold cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {!loadingReturns && !returnsError && accountReturns.length === 0 && (
+              <div className="bg-white dark:bg-zinc-900/40 border border-slate-200 dark:border-zinc-800 rounded-xl p-10 text-center space-y-2">
+                <RotateCcw className="w-9 h-9 text-slate-400 dark:text-zinc-600 mx-auto" />
+                <h3 className="text-sm font-semibold text-slate-950 dark:text-white">No return or refund cases yet</h3>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 max-w-sm mx-auto">
+                  If an item arrives defective or damaged, open a return case directly from your order card in Current Orders or Order History.
+                </p>
+              </div>
+            )}
+
+            {activeReturnCases.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-orange-700 dark:text-orange-300">
+                  Ongoing Cases ({activeReturnCases.length})
+                </h3>
+                <div className="space-y-3">
+                  {activeReturnCases.map((rc) => {
+                    const outcomeLabel = formatReturnOutcomeBadge(rc.resolution_type, rc.resolution_outcome);
+                    const needsHandoff =
+                      rc.resolution_type === "return_required" &&
+                      rc.status === "approved" &&
+                      !rc.return_handoff_method;
+                    const isExpanded = expandedReturnOrderNumber === rc.order_number;
+                    return (
+                      <div
+                        key={rc.id}
+                        className="bg-white dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-950 dark:text-white">
+                                {rc.rma_number}
+                              </span>
+                              <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                                {formatReturnStatusShort(rc.status, rc)}
+                              </span>
+                              {outcomeLabel && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                                  {outcomeLabel}
+                                </span>
+                              )}
+                              {needsHandoff && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-orange-500 text-white">
+                                  Action Needed: Choose Return Method
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-zinc-400">
+                              Order <strong className="font-mono text-slate-800 dark:text-zinc-200">{rc.order_number}</strong> · {formatClaimReasonLabel(rc.reason)} · Raised {formatDate(rc.requested_at)}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleReturnDrawer(rc.order_number)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-lg bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>
+                              {isExpanded
+                                ? "Hide Case"
+                                : `Open Case & Chat${rc.message_count > 0 ? ` (${rc.message_count})` : ""}`}
+                            </span>
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+
+                        {!isExpanded && rc.staff_response && (
+                          <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+                            <span className="font-semibold text-slate-900 dark:text-white">Store update: </span>
+                            {rc.staff_response}
+                          </div>
+                        )}
+
+                        {!isExpanded && rc.latest_message && (
+                          <p className="text-xs text-slate-600 dark:text-zinc-400 truncate">
+                            Latest message from <strong className="text-slate-800 dark:text-zinc-200">{rc.latest_message.sender_name}</strong>: &ldquo;{rc.latest_message.message}&rdquo;
+                          </p>
+                        )}
+
+                        {isExpanded && (
+                          <div className="pt-4 mt-2 border-t border-slate-200 dark:border-zinc-800 animate-panel-reveal">
+                            <ReturnRequestFlow
+                              embedded
+                              lockedOrderNumber={rc.order_number}
+                              onUpdated={() => {
+                                void fetchOrders();
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {pastReturnCases.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-zinc-400">
+                  Past &amp; Resolved Cases ({pastReturnCases.length})
+                </h3>
+                <div className="space-y-2.5">
+                  {pastReturnCases.map((rc) => {
+                    const outcomeLabel = formatReturnOutcomeBadge(rc.resolution_type, rc.resolution_outcome);
+                    const isCompleted = rc.status === "completed";
+                    const isExpanded = expandedReturnOrderNumber === rc.order_number;
+                    return (
+                      <div
+                        key={rc.id}
+                        className="bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-950 dark:text-white">
+                                {rc.rma_number}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                  isCompleted
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-red-500/15 text-red-700 dark:text-red-300"
+                                }`}
+                              >
+                                {formatReturnStatusShort(rc.status, rc)}
+                              </span>
+                              {outcomeLabel && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                                  {outcomeLabel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-zinc-400">
+                              Order <strong className="font-mono text-slate-800 dark:text-zinc-200">{rc.order_number}</strong> · {formatClaimReasonLabel(rc.reason)} · Raised {formatDate(rc.requested_at)}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleReturnDrawer(rc.order_number)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                          >
+                            <span>{isExpanded ? "Hide Case Record" : "View Case Record"}</span>
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 animate-panel-reveal">
+                            <ReturnRequestFlow
+                              embedded
+                              lockedOrderNumber={rc.order_number}
+                              onUpdated={() => {
+                                void fetchOrders();
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {activeTab === "current_orders" && (
           <div className="space-y-4">
             {isLoadingOrders && orders.length === 0 && (
@@ -679,6 +1158,10 @@ export default function AccountPage() {
               const statusInfo = getStatusLabel(order.status);
               const currentStep = getOrderStep(order.status, order.fulfillment_type);
               const isDelivery = order.fulfillment_type === "delivery";
+              const orderReturns = returnsByOrderId.get(order.id) || [];
+              const activeOrderReturns = orderReturns.filter((r) => isReturnActive(r.status));
+              const activeOrderReturn = activeOrderReturns[0] || null;
+              const hasAnyOrderReturn = orderReturns.length > 0;
 
               const steps = isDelivery
                 ? ["Placed", "Confirmed", "Assembling / Prep", "On delivery", "Delivered"]
@@ -692,13 +1175,25 @@ export default function AccountPage() {
                   {/* Order Top Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-zinc-800/80 pb-3.5">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-slate-950 dark:text-white tracking-tight">
                           {order.order_number}
                         </span>
                         <span className={`px-2 py-0.5 rounded text-[11px] font-medium border ${statusInfo.color}`}>
                           {statusInfo.label}
                         </span>
+                        {activeOrderReturn && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                            {activeOrderReturns.length > 1
+                              ? `${activeOrderReturns.length} Ongoing Disputes`
+                              : `Dispute Ongoing · ${formatReturnStatusShort(activeOrderReturn.status, activeOrderReturn)}`}
+                          </span>
+                        )}
+                        {!activeOrderReturn && hasAnyOrderReturn && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                            Return Case Closed
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
                         Placed on {formatDate(order.created_at)}
@@ -865,16 +1360,84 @@ export default function AccountPage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="pt-2 flex justify-end">
+                  <div className="pt-2 flex flex-wrap justify-end gap-2">
+                    {canCustomerCancel(order) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelError(null);
+                          setCancelReason("");
+                          setCancelModalOrder(order);
+                        }}
+                        className="min-h-[44px] px-3.5 py-2 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-700 dark:text-red-300 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Cancel Order</span>
+                      </button>
+                    )}
+                    {(hasAnyOrderReturn || canRequestReturn(order)) && (() => {
+                      const isExpanded = expandedReturnOrderNumber === order.order_number;
+                      return (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleReturnDrawer(order.order_number)}
+                          className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                            activeOrderReturn
+                              ? "bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 focus-visible:ring-orange-400"
+                              : "bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 focus-visible:ring-zinc-400"
+                          }`}
+                        >
+                          {activeOrderReturn ? (
+                            <>
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>
+                                {isExpanded
+                                  ? activeOrderReturns.length > 1
+                                    ? "Hide Return Cases"
+                                    : "Hide Return Case"
+                                  : activeOrderReturns.length > 1
+                                  ? `View Return Cases (${activeOrderReturns.length})`
+                                  : `View Return Case (${activeOrderReturn.rma_number})`}
+                              </span>
+                            </>
+                          ) : hasAnyOrderReturn ? (
+                            <>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>{isExpanded ? "Hide Return Case" : "View Return Case"}</span>
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>{isExpanded ? "Hide Return Form" : "Return / Refund"}</span>
+                            </>
+                          )}
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => setSelectedOrder(order)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                      className="min-h-[44px] px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>View order details</span>
                     </button>
                   </div>
+
+                  {expandedReturnOrderNumber === order.order_number && (
+                    <div className="pt-4 mt-2 border-t border-slate-200 dark:border-zinc-800 animate-panel-reveal">
+                      <ReturnRequestFlow
+                        embedded
+                        lockedOrderNumber={order.order_number}
+                        initialItems={toClaimOrderItems(order)}
+                        onUpdated={() => {
+                          void fetchOrders();
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -898,42 +1461,96 @@ export default function AccountPage() {
               <div className="space-y-3">
                 {pastOrders.map((order) => {
                   const statusInfo = getStatusLabel(order.status);
+                  const orderReturns = returnsByOrderId.get(order.id) || [];
+                  const activeOrderReturn = orderReturns.find((r) => isReturnActive(r.status)) || null;
+                  const hasAnyOrderReturn = orderReturns.length > 0;
+                  const isExpanded = expandedReturnOrderNumber === order.order_number;
                   return (
                     <div
                       key={order.id}
-                      className="bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                      className="bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 space-y-3 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-950 dark:text-white">
-                            {order.order_number}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${statusInfo.color}`}>
-                            {statusInfo.label}
-                          </span>
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-slate-950 dark:text-white">
+                              {order.order_number}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-medium border ${statusInfo.color}`}>
+                              {statusInfo.label}
+                            </span>
+                            {activeOrderReturn && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                                Dispute Ongoing · {formatReturnStatusShort(activeOrderReturn.status)}
+                              </span>
+                            )}
+                            {!activeOrderReturn && hasAnyOrderReturn && (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                                Return Case Closed
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
+                            {formatDate(order.created_at)} • {order.items.length} item(s) • {order.fulfillment_type === "delivery" ? t("Courier") : "Store Pickup"}
+                          </p>
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
-                          {formatDate(order.created_at)} • {order.items.length} item(s) • {order.fulfillment_type === "delivery" ? t("Courier") : "Store Pickup"}
-                        </p>
+
+                        <div className="flex items-center gap-4">
+                          <div className="text-right">
+                            <div className="text-sm font-bold text-slate-950 dark:text-white">
+                              {formatRupiah(order.total)}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-zinc-500">
+                              {order.payment_method || "Paid"}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(hasAnyOrderReturn || canRequestReturn(order)) && (
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleReturnDrawer(order.order_number)}
+                                className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                                  activeOrderReturn
+                                    ? "bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 focus-visible:ring-orange-400"
+                                    : "bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 focus-visible:ring-zinc-400"
+                                }`}
+                              >
+                                <span>
+                                  {isExpanded
+                                    ? "Hide Return Case"
+                                    : activeOrderReturn
+                                    ? `View Return Case (${activeOrderReturn.rma_number})`
+                                    : hasAnyOrderReturn
+                                    ? "View Return Case"
+                                    : "Return / Refund"}
+                                </span>
+                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedOrder(order)}
+                              className="min-h-[44px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                            >
+                              {t("Details")}</button>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-4">
-                        <div className="text-right">
-                          <div className="text-sm font-bold text-slate-950 dark:text-white">
-                            {formatRupiah(order.total)}
-                          </div>
-                          <div className="text-[11px] text-slate-600 dark:text-zinc-500">
-                            {order.payment_method || "Paid"}
-                          </div>
+                      {isExpanded && (
+                        <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 animate-panel-reveal">
+                          <ReturnRequestFlow
+                            embedded
+                            lockedOrderNumber={order.order_number}
+                            initialItems={toClaimOrderItems(order)}
+                            onUpdated={() => {
+                              void fetchOrders();
+                            }}
+                          />
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setSelectedOrder(order)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
-                        >
-                          {t("Details")}</button>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1129,13 +1746,70 @@ export default function AccountPage() {
                     id="account-email"
                     type="email"
                     disabled
-                    value={user.email}
+                    value={isSyntheticPhoneEmail(user.email) ? "" : user.email}
+                    placeholder="No verified email attached yet"
                     className="w-full bg-white dark:bg-zinc-900/50 border border-slate-200 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2.5 text-sm text-slate-600 dark:text-zinc-400 cursor-not-allowed"
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-slate-600 dark:text-zinc-500">
-                  Email address serves as your sign-in identifier and cannot be edited directly.
+                  {isSyntheticPhoneEmail(user.email)
+                    ? "Your account uses phone sign-in. Verify an email below to receive order invoices and stock alerts."
+                    : "Email address serves as your verified account contact and cannot be edited directly."}
                 </p>
+                {isSyntheticPhoneEmail(user.email) && (
+                  <div className="mt-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950/60 p-3.5 space-y-2.5">
+                    <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+                      Verify notification email
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="email"
+                        value={verifyEmailInput}
+                        onChange={(e) => setVerifyEmailInput(e.target.value)}
+                        placeholder="you@example.com"
+                        className={`${accountInputClass} px-3 py-2 min-h-[44px]`}
+                      />
+                      <button
+                        type="button"
+                        disabled={verifyEmailBusy || !verifyEmailInput.trim()}
+                        onClick={handleSendNotificationEmailCode}
+                        className="px-4 py-2 min-h-[44px] rounded-lg bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      >
+                        {verifyEmailSent ? "Resend code" : "Send code"}
+                      </button>
+                    </div>
+                    {verifyEmailSent && (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={verifyEmailCode}
+                          onChange={(e) => setVerifyEmailCode(e.target.value)}
+                          placeholder="Enter 6-digit code"
+                          className={`${accountInputClass} px-3 py-2 min-h-[44px]`}
+                        />
+                        <button
+                          type="button"
+                          disabled={verifyEmailBusy || !verifyEmailCode.trim()}
+                          onClick={handleVerifyNotificationEmailCode}
+                          className="px-4 py-2 min-h-[44px] rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                        >
+                          Verify email
+                        </button>
+                      </div>
+                    )}
+                    {verifyEmailDemoCode && (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                        Demo verification code: <span className="font-mono font-semibold">{verifyEmailDemoCode}</span>
+                      </p>
+                    )}
+                    {verifyEmailFeedback && (
+                      <p className={`text-xs ${verifyEmailFeedback.type === "error" ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                        {verifyEmailFeedback.text}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1499,17 +2173,231 @@ export default function AccountPage() {
               <FinancialSummary order={selectedOrder}/>
 
               {/* Footer */}
-              <div className="pt-2 flex justify-end">
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCustomerCancel(selectedOrder) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = selectedOrder;
+                        setSelectedOrder(null);
+                        setCancelError(null);
+                        setCancelReason("");
+                        setCancelModalOrder(target);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-700 dark:text-red-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancel Order</span>
+                    </button>
+                  )}
+                  {((returnsByOrderId.get(selectedOrder.id) || []).length > 0 || canRequestReturn(selectedOrder)) && (() => {
+                    const selectedOrderReturns = returnsByOrderId.get(selectedOrder.id) || [];
+                    const activeSelectedReturn = selectedOrderReturns.find((r) => isReturnActive(r.status)) || null;
+                    const hasAnySelectedReturn = selectedOrderReturns.length > 0;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = selectedOrder;
+                          setSelectedOrder(null);
+                          setExpandedReturnOrderNumber(target.order_number);
+                        }}
+                        className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${
+                          activeSelectedReturn
+                            ? "bg-orange-500/15 hover:bg-orange-500/25 text-orange-700 dark:text-orange-300 focus-visible:ring-orange-400"
+                            : "bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 focus-visible:ring-zinc-400"
+                        }`}
+                      >
+                        {activeSelectedReturn ? (
+                          <>
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>View Return Case ({activeSelectedReturn.rma_number})</span>
+                          </>
+                        ) : hasAnySelectedReturn ? (
+                          <>
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>View Return Case</span>
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Request Return / Refund</span>
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
-                  className="px-4 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
                 >
                   {t("Close")}</button>
               </div>
             </div>
           </div>
         )}
+
+        {/* Cancel Order Confirmation Banner & Modal */}
+        {cancelSuccess && (
+          <div
+            role="status"
+            className="fixed bottom-5 right-5 z-50 max-w-md rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 shadow-lg flex items-center justify-between gap-3"
+          >
+            <span>{cancelSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setCancelSuccess(null)}
+              aria-label="Dismiss notification"
+              className="p-1 rounded hover:bg-emerald-200/50 dark:hover:bg-emerald-900 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {cancelModalOrder && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Cancel order ${cancelModalOrder.order_number}`}
+            className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-modal-backdrop"
+          >
+            <form
+              onSubmit={handleConfirmCustomerCancel}
+              className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl max-w-2xl w-full shadow-2xl text-slate-900 dark:text-zinc-100 overflow-hidden animate-modal-panel"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-4 px-6 sm:px-8 py-5 border-b border-slate-200 dark:border-zinc-800">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-950 dark:text-white tracking-tight">
+                    Cancel Order {cancelModalOrder.order_number}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+                    Placed {formatDate(cancelModalOrder.created_at)} · Total {formatRupiah(cancelModalOrder.total)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close cancel modal"
+                  onClick={() => setCancelModalOrder(null)}
+                  className="min-h-[44px] min-w-[44px] -mr-2 rounded-xl text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="px-6 sm:px-8 py-6 space-y-6">
+                <p className="text-sm text-slate-700 dark:text-zinc-300 leading-relaxed">
+                  {cancelModalOrder.paid_at
+                    ? "Payment has already been received for this order. Submitting will open a priority cancellation and refund request so our team can reverse your payment before dispatch."
+                    : "This order has not been confirmed yet. Cancelling now will immediately release your reserved items and close the order."}
+                </p>
+
+                {/* Order Items Summary (flat list, no nested boxes) */}
+                {cancelModalOrder.items.length > 0 && (
+                  <div className="space-y-2 border-t border-b border-slate-200 dark:border-zinc-800 py-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                      Items in this order ({cancelModalOrder.items.length})
+                    </div>
+                    <div className="divide-y divide-slate-100 dark:divide-zinc-800/70">
+                      {cancelModalOrder.items.map((item) => (
+                        <div key={item.id} className="flex items-center justify-between gap-4 py-2 text-sm">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono text-xs text-slate-500 dark:text-zinc-400 shrink-0">
+                              {item.quantity}x
+                            </span>
+                            <span className="text-slate-900 dark:text-zinc-100 truncate">
+                              {item.is_custom_build
+                                ? item.customBuild?.build_name || "Custom Rig Configuration"
+                                : item.product?.name || "Hardware Component"}
+                            </span>
+                          </div>
+                          <span className="text-xs font-medium text-slate-700 dark:text-zinc-300 whitespace-nowrap">
+                            {formatRupiah(item.unit_price * item.quantity)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional Reason */}
+                <div className="space-y-3">
+                  <label htmlFor="cancel-order-reason" className="block text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                    Reason for cancellation <span className="font-normal text-slate-500 dark:text-zinc-400">(optional)</span>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      "Changed component choice",
+                      "Ordered by mistake",
+                      "Need to change shipping address",
+                      "Found a better configuration",
+                    ].map((preset) => {
+                      const active = cancelReason === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setCancelReason(active ? "" : preset)}
+                          className={`min-h-[44px] px-3.5 rounded-lg text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+                            active
+                              ? "bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950"
+                              : "bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <textarea
+                    id="cancel-order-reason"
+                    rows={3}
+                    maxLength={500}
+                    placeholder="Add any extra details or notes for our team..."
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    className={`${accountInputClass} p-3.5 resize-none`}
+                  />
+                </div>
+
+                {cancelError && (
+                  <p role="alert" className="text-xs text-red-700 dark:text-red-300 font-medium">
+                    {cancelError}
+                  </p>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="flex flex-wrap items-center justify-end gap-3 px-6 sm:px-8 py-4 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/40">
+                <button
+                  type="button"
+                  disabled={cancellingOrder}
+                  onClick={() => setCancelModalOrder(null)}
+                  className="min-h-[44px] px-5 rounded-xl bg-slate-200/80 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-900 dark:text-zinc-100 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancellingOrder}
+                  className="min-h-[44px] px-5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                >
+                  {cancellingOrder
+                    ? "Cancelling..."
+                    : cancelModalOrder.paid_at
+                    ? "Request Cancellation & Refund"
+                    : "Yes, Cancel Order"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
       </div>
     </div>
   );

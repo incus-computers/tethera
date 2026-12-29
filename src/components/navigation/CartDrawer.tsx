@@ -17,31 +17,19 @@ import {
 import { useCartStore, cartAssemblyFee, CartStandardItem, CartCustomPC } from "../../lib/store/useCartStore";
 import { useAuthStore } from "@/lib/store/useAuthStore";
 import { formatRupiah } from "../../lib/utils/currency";
-import { MOCK_COMPONENTS, PREBUILT_SYSTEMS } from "../../lib/data/mockHardware";
 import { cartPartSummary } from "../../lib/builder/cartParts";
 import { estimateShippingInsurance } from "@/lib/shipping/insurance";
 import { PICKUP_CONFIRMATION } from "@/lib/storefront/pickup";
 export function getItemPricing(cartItem: CartStandardItem) {
   const item = cartItem.item;
-  const mock = MOCK_COMPONENTS.find((m) => m.id === item.id);
 
   // Active unit price paid by the user
   const activePrice = item.price;
 
-  // Detect original regular price
+  // Detect original regular price from live item fields only
   let originalPrice = cartItem.originalPrice || item.originalPrice;
-  if (!originalPrice) {
-    if (item.retail_price && item.retail_price > activePrice) {
-      originalPrice = item.retail_price;
-    } else if (item.sale_price && item.sale_price === activePrice && mock && mock.price > activePrice) {
-      originalPrice = mock.price;
-    } else if (item.salePrice && item.salePrice === activePrice && mock && mock.price > activePrice) {
-      originalPrice = mock.price;
-    } else if (mock && mock.sale_price && mock.sale_price === activePrice && mock.price > activePrice) {
-      originalPrice = mock.price;
-    } else if (mock && mock.price > activePrice) {
-      originalPrice = mock.price;
-    }
+  if (!originalPrice && item.retail_price && item.retail_price > activePrice) {
+    originalPrice = item.retail_price;
   }
 
   const hasDiscount = Boolean(originalPrice && originalPrice > activePrice);
@@ -68,13 +56,7 @@ export function getItemPricing(cartItem: CartStandardItem) {
 }
 
 export function getCustomPCPricing(pc: CartCustomPC) {
-  let originalPrice = pc.originalPrice;
-  if (!originalPrice && pc.isPrebuilt) {
-    const pb = PREBUILT_SYSTEMS.find((p) => pc.id.includes(p.id) || pc.name === p.name);
-    if (pb && pb.sale_price && pb.price > pb.sale_price && pc.totalPrice === pb.sale_price) {
-      originalPrice = pb.price;
-    }
-  }
+  const originalPrice = pc.originalPrice;
 
   const hasDiscount = Boolean(originalPrice && originalPrice > pc.totalPrice);
   const effectiveOriginalPrice = hasDiscount && originalPrice ? originalPrice : pc.totalPrice;
@@ -234,7 +216,7 @@ function CartDrawerComponent() {
               <ShoppingCart className="w-5 h-5 text-zinc-900 dark:text-zinc-100" />
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">{t("Your Shopping Cart")}</h2>
               <span className="text-xs bg-slate-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-semibold px-2 py-0.5 rounded-full">
-                {items.length + customPCs.length}
+                {items.reduce((sum, item) => sum + item.quantity, 0) + customPCs.length}
               </span>
             </div>
             <button
@@ -340,7 +322,7 @@ function CartDrawerComponent() {
                                 {formatRupiah(pcPricing.activePrice)}
                               </div>
                               <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                                {t("Save")}{formatRupiah(pcPricing.savings)}
+                                {t("Save")} {formatRupiah(pcPricing.savings)}
                               </div>
                             </>
                           ) : (
@@ -364,13 +346,19 @@ function CartDrawerComponent() {
                       className="py-4 border-b border-slate-200/60 dark:border-zinc-800/60 last:border-b-0 flex items-start gap-3.5 bg-transparent"
                     >
                       <div className="relative w-28 h-28 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700/80 overflow-hidden shrink-0 item-frame">
-                        <Image
-                          src={cartItem.item.image}
-                          alt={cartItem.item.name}
-                          fill
-                          sizes="112px"
-                          className="object-cover"
-                        />
+                        {cartItem.item.image ? (
+                          <Image
+                            src={cartItem.item.image}
+                            alt={cartItem.item.name}
+                            fill
+                            sizes="112px"
+                            className="object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-slate-400 dark:text-zinc-500">
+                            No image
+                          </div>
+                        )}
                       </div>
                       <div className="flex-1 min-w-0 flex flex-col justify-between h-28">
                         <div className="min-w-0">
@@ -380,7 +368,7 @@ function CartDrawerComponent() {
 
                           {cartItem.item.variationName && (
                             <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 mt-0.5">
-                              {t("Variation:")}{cartItem.item.variationName}
+                              {t("Variation:")} {cartItem.item.variationName}
                             </div>
                           )}
                         </div>
@@ -443,16 +431,18 @@ function CartDrawerComponent() {
                             <button
                               type="button"
                               disabled={
+                                cartItem.item.inStock === false ||
                                 cartItem.quantity >=
-                                (cartItem.item.stockCount && cartItem.item.stockCount > 0
-                                  ? cartItem.item.stockCount
+                                (typeof cartItem.item.stockCount === "number"
+                                  ? Math.max(0, cartItem.item.stockCount)
                                   : 99)
                               }
                               onClick={() => updateQuantity(cartItem.id, cartItem.quantity + 1)}
                               className={`relative w-7 h-7 flex items-center justify-center rounded-full transition-all active:scale-95 select-none before:absolute before:-inset-2 before:content-[''] ${
+                                cartItem.item.inStock === false ||
                                 cartItem.quantity >=
-                                (cartItem.item.stockCount && cartItem.item.stockCount > 0
-                                  ? cartItem.item.stockCount
+                                (typeof cartItem.item.stockCount === "number"
+                                  ? Math.max(0, cartItem.item.stockCount)
                                   : 99)
                                 ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed opacity-40"
                                 : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white hover:bg-white dark:hover:bg-zinc-700/80 shadow-2xs cursor-pointer"

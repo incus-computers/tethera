@@ -31,10 +31,12 @@ export function PrebuiltSystemCard({
   const primaryImage = rig.image || rig.images?.[0] || "";
   const secondaryImage =
     rig.images && rig.images[1] ? rig.images[1] : primaryImage;
+  const isOutOfStock = (rig.stockCount ?? 0) <= 0;
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isOutOfStock) return;
 
     if (onAddToCart) {
       onAddToCart(rig as PrebuiltSystem);
@@ -187,16 +189,17 @@ export function PrebuiltSystemCard({
           "button",
           {
             type: "button",
+            disabled: isOutOfStock,
             onClick: handleAddToCart,
             className:
-              "min-h-[44px] px-2 py-2 text-xs sm:text-sm font-bold text-zinc-900 dark:text-white hover:text-[#52E394] dark:hover:text-[#52E394] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer bg-transparent border-0 active:scale-95",
-            "aria-label": `Add ${rig.name} to Cart`,
+              "min-h-[44px] px-2 py-2 text-xs sm:text-sm font-bold text-zinc-900 dark:text-white hover:text-[#52E394] dark:hover:text-[#52E394] disabled:opacity-45 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer bg-transparent border-0 active:scale-95",
+            "aria-label": isOutOfStock ? `${rig.name} is out of stock` : `Add ${rig.name} to Cart`,
           },
-          React.createElement(Plus, {
+          !isOutOfStock && React.createElement(Plus, {
             className: "w-4 h-4 shrink-0 stroke-[2.5]",
             "aria-hidden": true,
           }),
-          React.createElement("span", null, "Add to Cart")
+          React.createElement("span", null, isOutOfStock ? "Out of Stock" : "Add to Cart")
         )
       )
     )

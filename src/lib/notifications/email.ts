@@ -5,7 +5,14 @@ import { isDemoMode } from "@/lib/runtime/environment";
  */
 
 import { CustomerProfile, CrmCampaignPayload } from "../types/customer";
-import { generateInvoiceHtml, type InvoiceDownloadData } from "@/lib/utils/invoiceDownload";
+import { escapeHtml, generateInvoiceHtml, type InvoiceDownloadData } from "@/lib/utils/invoiceDownload";
+import { getStorefrontProfile } from "@/lib/storefront/profile";
+import { isSafeNavigationLink } from "@/lib/media/imageUrl";
+
+function appBaseOrigin(): string {
+  const configured = process.env.APP_ORIGIN || process.env.APP_URL || "";
+  return configured ? configured.replace(/\/$/, "") : "";
+}
 
 export interface OrderEmailParams {
   toEmail: string;
@@ -43,21 +50,21 @@ export async function sendOrderNotificationEmail(params: OrderEmailParams): Prom
       <body>
         <div class="container">
           <div class="badge">Payment Confirmed</div>
-          <h2 style="color: #ffffff; margin-top: 12px;">Order #${params.orderNumber}</h2>
-          <p>Hello <strong>${params.customerName}</strong>,</p>
+          <h2 style="color: #ffffff; margin-top: 12px;">Order #${escapeHtml(params.orderNumber)}</h2>
+          <p>Hello <strong>${escapeHtml(params.customerName)}</strong>,</p>
           <p>Thank you for your order! Your payment has been received and inventory has been reserved.</p>
 
           ${isCnC && params.pickupCode ? `
             <div class="pin-box">
-              <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">Click & Collect Verification PIN</div>
-              <div class="pin-code">${params.pickupCode}</div>
+              <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">Click &amp; Collect Verification PIN</div>
+              <div class="pin-code">${escapeHtml(params.pickupCode)}</div>
               <div style="font-size: 12px; margin-top: 6px; opacity: 0.9;">Show this PIN and your Photo ID at the store counter</div>
             </div>
 
             <div class="details">
-              <strong>Collection Store:</strong> ${params.storeDetails?.name || "Tethera Store - Mangga Dua Mall"}<br>
-              <strong>Address:</strong> ${params.storeDetails?.address || "Mangga Dua Mall Lt. 3 No. 36, Jakarta Pusat"}<br>
-              <strong>Operating Hours:</strong> ${params.storeDetails?.hours || "Mon-Sat 9:00 AM - 6:00 PM"}
+              <strong>Collection Store:</strong> ${escapeHtml(params.storeDetails?.name || getStorefrontProfile().brand)}<br>
+              <strong>Address:</strong> ${escapeHtml(params.storeDetails?.address || getStorefrontProfile().pickupAddress || "Mangga Dua Mall Lt. 3 No. 36, 10730")}<br>
+              ${params.storeDetails?.hours || getStorefrontProfile().openingHours ? `<strong>Operating Hours:</strong> ${escapeHtml(params.storeDetails?.hours || getStorefrontProfile().openingHours || "")}` : ""}
             </div>
           ` : `
             <div class="details">
@@ -67,12 +74,12 @@ export async function sendOrderNotificationEmail(params: OrderEmailParams): Prom
           `}
 
           <div class="details">
-            <strong>Order Total:</strong> ${params.total}<br>
-            <strong>Custom PC Build:</strong> ${params.isCustomPc ? "Yes (Includes 24-48h Stress Test)" : "Standard Items"}
+            <strong>Order Total:</strong> ${escapeHtml(params.total)}<br>
+            <strong>Custom PC Build:</strong> ${params.isCustomPc ? "Yes (Includes Stress Test)" : "Standard Items"}
           </div>
 
           <div class="footer">
-            Questions? Reply directly to this email or reach us on WhatsApp at +62 812-3456-7890.
+            Questions? Reply directly to this email${getStorefrontProfile().whatsapp ? ` or reach us on WhatsApp at +${escapeHtml(getStorefrontProfile().whatsapp!)}` : ""}.
           </div>
         </div>
       </body>
@@ -126,9 +133,9 @@ export async function sendWelcomeEmail(customer: CustomerProfile): Promise<boole
       <body>
         <div class="container">
           <div class="brand">
-            <span class="badge">Welcome to Tethera</span>
+            <span class="badge">Welcome to Incus Computers</span>
           </div>
-          <h1 class="headline">Welcome to Tethera PC Studio, ${customer.fullName}!</h1>
+          <h1 class="headline">Welcome to Incus Computers, ${escapeHtml(customer.fullName)}!</h1>
           <p style="font-size: 14px; color: #cbd5e1; line-height: 1.6;">
             Your account is ready. Track your orders and custom PC builds, or use Click &amp; Collect and visit Incus Store after your pickup is confirmed.
           </p>
@@ -158,14 +165,14 @@ export async function sendWelcomeEmail(customer: CustomerProfile): Promise<boole
           </div>
 
           <div style="text-align: center; margin-top: 24px;">
-            <a href="http://localhost:3000/builder" class="cta-btn">
-              Launch Custom PC Builder →
+            <a href="${escapeHtml(appBaseOrigin() ? `${appBaseOrigin()}/builder` : "/builder")}" class="cta-btn">
+              Launch Custom PC Builder
             </a>
           </div>
 
           <div class="footer">
-            You received this email because you registered an account at Tethera.<br>
-            Flagship Retail & Experience Center: Mangga Dua Mall Lt. 3 No. 36, Jakarta Pusat.<br>
+            You received this email because you registered an account at Incus Computers.<br>
+            ${escapeHtml(getStorefrontProfile().pickupAddress || "Mangga Dua Mall Lt. 3 No. 36, 10730")}.<br>
             To update your email preferences, visit your account profile settings.
           </div>
         </div>
@@ -175,7 +182,7 @@ export async function sendWelcomeEmail(customer: CustomerProfile): Promise<boole
 
   return dispatchEmail({
     to: customer.email,
-    subject: `Welcome to Tethera, ${customer.fullName}! Your 10% Welcome Code Inside`,
+    subject: `Welcome to Incus Computers, ${customer.fullName}!`,
     html: emailHtml,
   });
 }
@@ -215,27 +222,27 @@ export async function sendMarketingCampaignEmail(params: {
       </head>
       <body>
         <div class="container">
-          <span class="badge">Tethera VIP Drop</span>
-          <h1 class="headline">${params.headline}</h1>
-          <p style="font-size: 14px; color: #94a3b8;">Hello ${params.customerName},</p>
-          <div class="content">${params.messageBody}</div>
+          <span class="badge">Incus Computers Update</span>
+          <h1 class="headline">${escapeHtml(params.headline)}</h1>
+          <p style="font-size: 14px; color: #94a3b8;">Hello ${escapeHtml(params.customerName)},</p>
+          <div class="content">${escapeHtml(params.messageBody)}</div>
 
           ${params.promoCode ? `
             <div class="promo-banner">
-              <div class="promo-title">VIP Campaign Promo Code</div>
-              <div class="promo-code">${params.promoCode}</div>
+              <div class="promo-title">Campaign Promo Code</div>
+              <div class="promo-code">${escapeHtml(params.promoCode)}</div>
             </div>
           ` : ""}
 
           <div style="text-align: center; margin: 28px 0;">
-            <a href="${params.ctaUrl || 'http://localhost:3000'}" class="cta-btn">
-              ${params.ctaText || "Claim Deal & Shop Now →"}
+            <a href="${escapeHtml(params.ctaUrl && isSafeNavigationLink(params.ctaUrl) ? params.ctaUrl : appBaseOrigin() || "/")}" class="cta-btn">
+              ${escapeHtml(params.ctaText || "Shop Now")}
             </a>
           </div>
 
           <div class="footer">
-            You received this newsletter campaign because you opted in to marketing communications from Tethera PC Studio.<br>
-            Campaign ID: ${params.campaignName} • Mangga Dua Mall Lt. 3, Jakarta Pusat.<br>
+            You received this newsletter campaign because you opted in to marketing communications from Incus Computers.<br>
+            Campaign ID: ${escapeHtml(params.campaignName)} | ${escapeHtml(getStorefrontProfile().pickupAddress || "Mangga Dua Mall Lt. 3 No. 36, 10730")}.<br>
             To manage your email preferences, visit your customer account dashboard.
           </div>
         </div>
@@ -279,7 +286,7 @@ export interface InvoiceEmailParams {
 export async function sendInvoiceEmail(params:InvoiceEmailParams):Promise<{success:boolean;error?:string}>{
  try {
   const document=params.document??{orderNumber:params.orderNumber,paymentId:params.paymentId,paymentChannel:params.paymentMethod,createdAt:params.orderDate,customer:{name:params.customerName,email:params.toEmail,phone:""},fulfillmentMethod:params.fulfillmentType,items:params.items?.map((i,index)=>({id:String(index),name:i.name,sku:i.sku,quantity:i.quantity,price:i.price})),subtotal:params.subtotal,shippingFee:params.shippingFee,grandTotal:params.grandTotal};
-  return {success:await dispatchEmail({to:document.customer?.email||params.toEmail,subject:`Invoice #${document.orderNumber} - Tethera`,html:generateInvoiceHtml(document)})};
+  return {success:await dispatchEmail({to:document.customer?.email||params.toEmail,subject:`Invoice #${document.orderNumber} - Incus Computers`,html:generateInvoiceHtml(document)})};
  }catch{return {success:false,error:"Invoice dispatch failed."};}
 }
 

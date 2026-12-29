@@ -12,7 +12,9 @@ export const dynamic="force-dynamic";
  try {
   if(Number(req.headers.get("content-length")||0)>50000)return NextResponse.json({error:"Invalid notification."},{status:413});
   const raw=await req.text();if(raw.length>50000)return NextResponse.json({error:"Invalid notification."},{status:413});
-  const p=JSON.parse(raw);
+  let p:any;
+  try{p=JSON.parse(raw);}catch{return NextResponse.json({error:"Malformed JSON payload."},{status:400});}
+  if(!p||typeof p!=="object"||Array.isArray(p))return NextResponse.json({error:"Invalid notification payload."},{status:400});
   if(!isDemoMode()) {
     gatewayConfig();
     if(!verifyGatewaySignature(p))return NextResponse.json({error:"Invalid cryptographic signature."},{status:401});

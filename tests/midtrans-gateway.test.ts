@@ -22,7 +22,24 @@ describe("Midtrans isolated HTTP fixtures",()=>{
   const fetcher=vi.fn(async()=>new Response(JSON.stringify({redirect_url:"https://app.sandbox.midtrans.com/snap/v2/vtweb/fixture",token:"private-token"}),{status:201}));vi.stubGlobal("fetch",fetcher);
   const result=await createSnap(attempt.provider_order_id,1000,{name:"Fixture",email:"fixture@example.test",phone:"081234567890"},"order",attempt.expires_at);
   expect(result).toContain("app.sandbox.midtrans.com/snap/");const [url,options]=fetcher.mock.calls[0] as any;
-  expect(url).toBe("https://app.sandbox.midtrans.com/snap/v1/transactions");const body=JSON.parse(options.body);expect(body.transaction_details).toEqual({order_id:"PAY-reference",gross_amount:1000});expect(body.expiry.duration).toBeLessThanOrEqual(10);expect(body.callbacks.finish).toBe("https://store.example/checkout/payment?orderId=order");expect(options.redirect).toBe("error");
+  expect(url).toBe("https://app.sandbox.midtrans.com/snap/v1/transactions");const body=JSON.parse(options.body);expect(body.transaction_details).toEqual({order_id:"PAY-reference",gross_amount:1000});expect(body.expiry.duration).toBeLessThanOrEqual(10);expect(body.expiry.start_time).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \+0700$/);expect(body.page_expiry).toEqual({duration:body.expiry.duration,unit:"minutes"});expect(Array.isArray(body.enabled_payments)).toBe(true);expect(body.enabled_payments.length).toBeGreaterThan(0);expect(body.callbacks.finish).toBe("https://store.example/checkout/payment?orderId=order");expect(options.redirect).toBe("error");
+ });
+ it("accepts chargeback, partial_chargeback, authorize, and failure evidence statuses",()=>{
+  for(const status of ["authorize","failure","chargeback","partial_chargeback"]){
+   expect(verifiedEvidence(attempt,{...evidence,transaction_status:status}).transaction_status).toBe(status);
+  }
+ });
+ it("closes expired abandoned 404 attempts instead of returning redirectUrl for a cancelled order",async()=>{
+  const expiredAttempt={...attempt,state:"pending",redirect_url:"https://app.sandbox.midtrans.com/snap/v2/vtweb/old",expires_at:new Date(Date.now()-60000).toISOString()};
+  vi.spyOn(db.orders,"findById").mockResolvedValue({id:"order",status:"cancelled",paid_at:null} as any);
+  vi.stubGlobal("fetch",vi.fn(async(input:unknown)=>{
+   const url=String(input);
+   if(url.includes("/rpc/prepare_midtrans_attempt"))return Response.json({success:true,may_create:false,attempt:expiredAttempt});
+   if(url.includes("/status"))return Response.json({status_code:"404"},{status:404});
+   if(url.includes("/rpc/close_abandoned_midtrans_attempt"))return Response.json({state:"cancelled",closed:true});
+   throw new Error("Unexpected URL: "+url);
+  }));
+  await expect(initiateHostedPayment("order")).resolves.toEqual({success:false,state:"cancelled"});
  });
  it.each(["https://evil.example/snap/foo","https://app.sandbox.midtrans.com.evil.example/snap/foo","http://app.sandbox.midtrans.com/snap/foo","https://app.midtrans.com/snap/foo"])("rejects untrusted redirect %s",value=>{expect(()=>paymentRedirect(value)).toThrow();});
  it("uses exact signatures, including the provider's amount string",()=>{

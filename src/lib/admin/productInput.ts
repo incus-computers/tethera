@@ -1,6 +1,7 @@
 import type { PcBuilderSlot, Product, ProductSpecs, ProductVariation } from "@/lib/db/types";
 import { HARDWARE_SPEC_FIELDS, hardwareSpecValue } from "@/lib/data/hardwareSpecs";
 import { AdminInputError, boolean, inputObject, MAX_QUANTITY, readFields, rupiah, text, wholeNumber } from "./input";
+import { isAllowedImageUrl } from "@/lib/media/imageUrl";
 
 const SLOT_BY_CATEGORY: Record<string, PcBuilderSlot> = {
   cpu: "cpu", processors: "cpu", gpu: "gpu", "graphics-cards": "gpu", motherboards: "motherboard",
@@ -34,13 +35,8 @@ function keyText(value: unknown, field: string) {
 
 function imageUrl(value: unknown, field: string) {
   const link = text(value, field, 2048);
-  try {
-    if (/[\s\\\u0000-\u001f]/.test(link)) throw new Error();
-    if (/^\/(?!\/)/.test(link)) return link;
-    const url = new URL(link);
-    if (url.protocol === "https:" && !url.username && !url.password) return link;
-  } catch { /* Invalid image link. */ }
-  throw new AdminInputError(field, "Images must use an HTTPS URL or a local path.");
+  if (isAllowedImageUrl(link)) return link;
+  throw new AdminInputError(field, "Images must use an uploaded local path or an allowed HTTPS image host.");
 }
 
 function readSpecs(value: unknown): ProductSpecs {
@@ -156,7 +152,7 @@ export function readProductCreation(input: unknown) {
   checkSalePrice(retail_price, fields.sale_price);
   checkPublishedPrice(fields.is_active !== false, retail_price, fields.sale_price, "product");
   return { fields: { ...fields, name, brand, sku, retail_price },
-    initialStock: initial_stock === undefined ? (fields.is_active === false || fields.variations?.length ? 0 : 10) : quantity(initial_stock, "initial_stock") };
+    initialStock: initial_stock === undefined ? 0 : quantity(initial_stock, "initial_stock") };
 }
 
 export function productSlot(fields: Partial<Product>) {

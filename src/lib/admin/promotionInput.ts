@@ -85,8 +85,15 @@ export function readPromotionFields(input: unknown) {
 }
 
 function checkPromotion(fields: Partial<Promotion>) {
-  if (fields.discount_type === "percentage") percentage(fields.discount_value, "Percentage discount");
-  else rupiah(fields.discount_value, "Discount value");
+  if (fields.discount_type === "percentage") {
+    const pct = percentage(fields.discount_value, "Percentage discount");
+    if (pct <= 0) throw new AdminInputError("discount_value", "Percentage discount must be greater than 0.");
+  } else if (fields.discount_type === "fixed_amount") {
+    const amount = rupiah(fields.discount_value, "Discount value");
+    if (amount <= 0) throw new AdminInputError("discount_value", "Fixed discount amount must be greater than 0.");
+  } else {
+    rupiah(fields.discount_value, "Discount value");
+  }
   if (fields.discount_type === "buy_x_get_y" && !readRule(fields.buy_x_get_y ?? null)) {
     throw new AdminInputError("buy_x_get_y", "Enter a Buy X Get Y rule.");
   }

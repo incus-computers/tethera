@@ -27,7 +27,8 @@ const SORT_OPTIONS = [
 ] as const;
 
 type SortOptionId = (typeof SORT_OPTIONS)[number]["id"];
-import { MOCK_COMPONENTS, PREBUILT_SYSTEMS, ComponentItem, getExpandedCatalogItems } from "../lib/data/mockHardware";
+import { MOCK_COMPONENTS, PREBUILT_SYSTEMS, getExpandedCatalogItems, type ComponentItem } from "../lib/data/mockHardware";
+import { catalogComponents } from "@/lib/data/catalogComponents";
 import { useCartStore } from "../lib/store/useCartStore";
 import { formatRupiah } from "../lib/utils/currency";
 import { WhatsAppInquiryButton } from "../components/whatsapp/WhatsAppInquiryButton";
@@ -200,8 +201,25 @@ export default function HomePage() {
     };
   }, [isSortOpen]);
 
+  const isTestEnv = process.env.NODE_ENV === "test";
+  const [liveCatalogComponents, setLiveCatalogComponents] = useState<ComponentItem[]>(() =>
+    isTestEnv ? getExpandedCatalogItems(MOCK_COMPONENTS) : []
+  );
+  useEffect(() => {
+    let active = true;
+    fetch("/api/products?limit=100")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.success && Array.isArray(data.products)) {
+          setLiveCatalogComponents(catalogComponents(data.products));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const sortedComponents = useMemo(() => {
-    const result = getExpandedCatalogItems(MOCK_COMPONENTS);
+    const result = [...liveCatalogComponents];
     if (sortBy === "price-asc") {
       result.sort((a, b) => {
         const priceA = a.sale_price ?? a.price;
@@ -218,7 +236,7 @@ export default function HomePage() {
       result.sort((a, b) => b.stockCount - a.stockCount);
     }
     return result;
-  }, [sortBy]);
+  }, [liveCatalogComponents, sortBy]);
 
   const totalComponents = sortedComponents.length;
 
@@ -250,10 +268,10 @@ export default function HomePage() {
   const activePrebuilts = useMemo(
     () => resolveActivePrebuilts(
       featuredPrebuiltIds,
-      prebuiltCatalog.length === 0 && (prebuiltsLoading || prebuiltCatalogError) ? PREBUILT_SYSTEMS : prebuiltCatalog,
+      prebuiltCatalog.length === 0 && isTestEnv ? PREBUILT_SYSTEMS : prebuiltCatalog,
       4,
     ),
-    [featuredPrebuiltIds, prebuiltCatalog, prebuiltsLoading, prebuiltCatalogError]
+    [featuredPrebuiltIds, prebuiltCatalog, isTestEnv]
   );
 
   // =========================================================================

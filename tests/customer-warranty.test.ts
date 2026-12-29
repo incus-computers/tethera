@@ -25,12 +25,12 @@ async function addItem(orderId: string, warrantyMonths: number | undefined) {
   return { orderId, itemId, productId };
 }
 
-async function purchase(ageInDays: number, warrantyMonths: number | undefined, customerId = "customer-1") {
+async function purchase(ageInDays: number, warrantyMonths: number | undefined, customerId = "customer-1", status = "delivered") {
   const orderId = randomUUID();
   await database.query(
-    `insert into public.orders(id,order_number,customer_id,customer_email,customer_phone,customer_name,fulfillment_type,subtotal,total,paid_at)
-     values($1,$1,$3,'fixture@example.test','081234567890','Fixture','click_and_collect',2000,2000,now()-make_interval(days => $2))`,
-    [orderId, ageInDays, customerId],
+    `insert into public.orders(id,order_number,customer_id,customer_email,customer_phone,customer_name,fulfillment_type,subtotal,total,paid_at,status)
+     values($1,$1,$3,'fixture@example.test','081234567890','Fixture','click_and_collect',2000,2000,now()-make_interval(days => $2),$4)`,
+    [orderId, ageInDays, customerId, status],
   );
   return addItem(orderId, warrantyMonths);
 }
@@ -59,6 +59,8 @@ it("rejects expired purchases using the captured coverage and supports legacy or
 
 it("checks ownership and quantity and keeps only one open claim for a purchased item", async () => {
   const order = await purchase(2, 1);
+  const unfulfilled = await purchase(1, 12, "customer-1", "order_accepted");
+  await expect(submit(unfulfilled)).rejects.toMatchObject({ code: "PT409", message: expect.stringContaining("fulfilled") });
   await expect(submit(order, "another-customer")).rejects.toMatchObject({ code: "PT404" });
   await expect(submit(order, "customer-1", 3)).rejects.toMatchObject({ code: "PT400" });
   await database.query("delete from public.products where id=$1", [order.productId]);

@@ -438,6 +438,59 @@ body {
   animation: dropdown-reveal 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Subtle UI motion utilities (drawers, stage swaps, modals) */
+@keyframes panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-reveal {
+  animation: panel-reveal 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-backdrop {
+  animation: modal-backdrop-in 0.16s ease-out both;
+}
+
+.animate-modal-panel {
+  animation: modal-panel-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-dropdown-reveal,
+  .animate-panel-reveal,
+  .animate-modal-backdrop,
+  .animate-modal-panel {
+    animation: none !important;
+  }
+}
+
 /* Print styling for tax invoices */
 @media print {
   header,

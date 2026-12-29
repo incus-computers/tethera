@@ -8,10 +8,11 @@ import { getInsuranceHandoff, INSURANCE_HANDOFF_MESSAGES, shipmentInsuranceHando
 type ShipmentOperation = { id: string; fulfillment_id: string; provider_id?: string | null; state: string };
 type ShipmentHistory = { fulfillments: { fulfillment: FulfillmentRow }[]; operations: ShipmentOperation[] };
 
-export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, onChanged }: {
+export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, embedded = false, onChanged }: {
   orderId: string;
   orderStatus: string;
   canDispatch: boolean;
+  embedded?: boolean;
   onChanged?: (status: string, handoff: InsuranceHandoff | null) => void;
 }) {
   const [history, setHistory] = useState<ShipmentHistory | null>(null);
@@ -55,7 +56,7 @@ export function OrderShipmentHistory({ orderId, orderStatus, canDispatch, onChan
 
   if (!history?.fulfillments.length && !error) return null;
   return (
-    <section className="rounded-xl border border-white/10 bg-[#12141A] p-4 text-sm space-y-3">
+    <section className={embedded ? "p-5 text-sm space-y-3" : "rounded-xl border border-white/10 bg-[#12141A] p-4 text-sm space-y-3"}>
       <h2 className="font-semibold text-white">Shipment insurance</h2>
       {error && <p role="alert" className="text-rose-300">{error}</p>}
       {history?.fulfillments.map(({ fulfillment }) => {

@@ -23,7 +23,7 @@ describe("demo lifecycle and worker",()=>{
  it("settlement/cancellation race has one winner and never inflates stock",async()=>{
   const results=await Promise.all([transitionInventory(order.orderId,"settle","ref"),transitionInventory(order.orderId,"cancel")]);
   expect(results.filter(r=>r.success)).toHaveLength(1);expect((await db.inventory.findById(id))!.stock_on_hand).toBe(9);
-  expect((await transitionInventory(order.orderId,"pending")).status).toBe("ready_for_pickup");
+  expect((await transitionInventory(order.orderId,"pending")).status).toBe("order_accepted");
  });
  it("repeated cancellation releases only this order's hold",async()=>{
   expect((await transitionInventory(order.orderId,"cancel")).success).toBe(true);

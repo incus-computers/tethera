@@ -7,7 +7,7 @@ import { DatabaseError } from "@/lib/db/errors";
 import { demoTransaction } from "@/lib/inventory/demoTransaction";
 import { isDemoMode } from "@/lib/runtime/environment";
 import { allocateDemoFulfillmentItem, OrderSerialError, shipmentSerialsRequired } from "@/lib/orders/serials";
-import { TETHERA_WAREHOUSE_ORIGIN } from "./biteship";
+import { TETHERA_WAREHOUSE_ORIGIN, isPlaceholderOriginContact } from "./biteship";
 import { shippingConfig,ShippingError,shippingRequest,shipmentEvidence,retrieveShipment } from "./gateway";
 import { declaredValue } from "./packages";
 import { getCheckoutCourier } from "./orderCourier";
@@ -39,6 +39,7 @@ export async function dispatchPayload(order:Order,options:any={}){
  }
  if(demo && !origin)origin=TETHERA_WAREHOUSE_ORIGIN;
  if(!origin || !origin.contactName || !origin.contactPhone || !origin.address || !/^\d{5}$/.test(String(origin.postalCode)))throw new ShippingError("The saved shipping origin is missing. Reconciliation is required.",409);
+ if(!demo && isPlaceholderOriginContact(origin.contactPhone, origin.contactEmail))throw new ShippingError("Warehouse dispatch origin uses a placeholder contact. Configure DISPATCH_ORIGIN_JSON before booking.",503);
  if(!Array.isArray(items)||!items.length||items.length>100)throw new ShippingError("The verified package manifest is missing.",409);
  if(demo && options.deliveryType==="scheduled" && (!/^\d{4}-\d{2}-\d{2}$/.test(options.deliveryDate||"") || !/^([01]\d|2[0-3]):[0-5]\d$/.test(options.deliveryTime||"")))throw new ShippingError("Valid demo pickup date and time required.",400);
  const packed=items.map((i:any)=>({name:String(i.name||"").slice(0,200),value:number(i.price,"declared value",0,9999999999),quantity:number(i.quantity??1,"package quantity",1,100),weight:number(i.weightGrams,"package weight"),length:number(i.dimensionsCm?.length,"package length",1,300),width:number(i.dimensionsCm?.width,"package width",1,300),height:number(i.dimensionsCm?.height,"package height",1,300)}));

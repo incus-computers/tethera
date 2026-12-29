@@ -85,16 +85,19 @@ export class ReviewsRepository extends BaseRepository<ProductReviewRow> {
       };
     }
 
-    // 2. Query delivered orders containing this product
-    const deliveredStatuses = ["collected", "delivery_arrived", "finished"];
-    const allOrders = await ordersRepository.findMany({});
+    // 2. Query delivered orders owned by this customer containing this product
+    if (!userId) {
+      return {
+        allowed: false,
+        reason: "Only verified buyers who are signed in can submit a review.",
+      };
+    }
+    const deliveredStatuses = ["collected", "delivery_arrived", "finished", "delivered", "completed"];
+    const customerOrders = await ordersRepository.findMany({ customer_id: userId });
 
-    const matchingCustomerOrders = allOrders.filter((o) => {
-      const emailMatch = cleanEmail && o.customer_email.trim().toLowerCase() === cleanEmail;
-      const userMatch = userId && o.customer_id === userId;
-      const statusMatch = deliveredStatuses.includes(o.status);
-      return Boolean(userMatch) && statusMatch;
-    });
+    const matchingCustomerOrders = customerOrders.filter((o) =>
+      deliveredStatuses.includes(o.status)
+    );
 
     for (const order of matchingCustomerOrders) {
       const { items } = await ordersRepository.getOrderWithItems(order.id);

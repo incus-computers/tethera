@@ -91,6 +91,8 @@ export default function PrebuiltsPage() {
       // Primary Category
       if (primaryCategory === "ready-to-go") {
         if (!rig.inStock) return false;
+      } else if (primaryCategory === "built-to-order") {
+        if (rig.inStock) return false;
       }
 
       // Tier filter based on price
@@ -736,18 +738,6 @@ export default function PrebuiltsPage() {
                 </div>
               )}
             </div>
-
-            {/* More filters trigger */}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveDropdown(null);
-              }}
-              className="min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1A1D24] text-zinc-700 dark:text-zinc-300 hover:border-slate-400 transition-colors"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-400" />
-              <span>More filters</span>
-            </button>
 
             {/* Reset Filters */}
             {hasActiveFilters && (

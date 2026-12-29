@@ -50,7 +50,7 @@ function prepareRow(item: CsvImportPreviewItem, batchKey: string | undefined, ac
     : "prod-" + randomUUID();
   const categorySlot = item.categorySlot !== undefined ? item.categorySlot : slots[item.categorySlug];
   const patch: Partial<Product> = {
-    name: item.name, brand: item.brand, category_slug: item.categorySlug,
+    name: item.name, ...(item.brandProvided !== false && item.brand ? { brand: item.brand } : {}), category_slug: item.categorySlug,
     retail_price: item.retailPrice,
     ...(item.salePrice !== undefined && { sale_price: item.salePrice }),
     ...(item.costPrice !== undefined && { cost_price: item.costPrice }),
@@ -65,9 +65,11 @@ function prepareRow(item: CsvImportPreviewItem, batchKey: string | undefined, ac
     : item.stockOnHand != null && item.stockOnHand !== item.expectedStock
       ? { newStockOnHand: item.stockOnHand, expectedStock: item.expectedStock }
       : null;
+  const baseSlug = item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || productId;
+  const skuSuffix = item.sku.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24);
   return {
     sku: item.sku, productId, patch, stock, stockKey,
-    slug: item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || productId,
+    slug: skuSuffix ? `${baseSlug}-${skuSuffix}` : baseSlug,
     needsExisting: item.expectedStock !== undefined,
   };
 }
@@ -135,9 +137,9 @@ export async function importStaffCatalog(
       const product = existing
         ? await writeCatalog("product", "update", productId, row.patch, user, req)
         : await writeCatalog("product", "create", productId, {
-          sku: row.sku, slug: row.slug, images: [fallbackImage], pc_builder_slot: null,
+          sku: row.sku, slug: row.slug, brand: "Incus", images: [fallbackImage], pc_builder_slot: null,
           warranty_months: 0, sale_price: null, cost_price: null, specs: {}, variations: [],
-          description: `${row.patch.brand} ${row.patch.name} high performance hardware.`,
+          description: `${row.patch.brand || "Incus"} ${row.patch.name} high performance hardware.`,
           ...row.patch,
           is_active: row.patch.is_active === true && stock !== null && row.patch.warranty_months != null,
         }, user, req);

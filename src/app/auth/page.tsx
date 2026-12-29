@@ -315,12 +315,6 @@ function AuthForm() {
         setLocalError("Please enter a valid mobile number for delivery notifications.");
         return;
       }
-    } else {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(secondaryIdentifier.trim())) {
-        setLocalError("Please enter a valid email address for purchase receipts.");
-        return;
-      }
     }
 
     if (!street.trim()) {
@@ -342,7 +336,7 @@ function AuthForm() {
     }
 
     const finalEmail =
-      channel === "email" ? initialIdentifier.trim().toLowerCase() : secondaryIdentifier.trim().toLowerCase();
+      channel === "email" ? initialIdentifier.trim().toLowerCase() : "";
     const finalPhone =
       channel === "phone" ? initialIdentifier.trim() : secondaryIdentifier.trim();
 
@@ -680,41 +674,42 @@ function AuthForm() {
                       </div>
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="profile-secondary"
-                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
-                      >
-                        {channel === "email" ? t("Phone number") : t("Email address")}{" "}
-                        <span className="text-emerald-700 dark:text-emerald-400">*</span>
-                      </label>
-                      <div className="relative">
-                        <div className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
-                          {channel === "email" ? (
+                    {channel === "email" ? (
+                      <div>
+                        <label
+                          htmlFor="profile-secondary"
+                          className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                        >
+                          {t("Phone number")}{" "}
+                          <span className="text-emerald-700 dark:text-emerald-400">*</span>
+                        </label>
+                        <div className="relative">
+                          <div className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
                             <Phone className="w-4 h-4" />
-                          ) : (
-                            <Mail className="w-4 h-4" />
-                          )}
+                          </div>
+                          <input
+                            id="profile-secondary"
+                            type="tel"
+                            required
+                            value={secondaryIdentifier}
+                            onChange={(e) => setSecondaryIdentifier(e.target.value)}
+                            placeholder="+62 812 3456 7890"
+                            autoComplete="tel"
+                            className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
+                          />
                         </div>
-                        <input
-                          id="profile-secondary"
-                          type={channel === "email" ? "tel" : "email"}
-                          required
-                          value={secondaryIdentifier}
-                          onChange={(e) => setSecondaryIdentifier(e.target.value)}
-                          placeholder={
-                            channel === "email" ? "+62 812 3456 7890" : "alex@example.com"
-                          }
-                          autoComplete={channel === "email" ? "tel" : "email"}
-                          className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-800 rounded-lg pl-10 pr-3.5 py-2 text-sm text-zinc-950 dark:text-white placeholder-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:border-emerald-500 transition-colors"
-                        />
+                        <p className="mt-1 text-[11px] text-zinc-500">
+                          Required for courier delivery updates.
+                        </p>
                       </div>
-                      <p className="mt-1 text-[11px] text-zinc-500">
-                        {channel === "email"
-                          ? "Required for courier delivery updates."
-                          : "Required for purchase receipts and warranty."}
-                      </p>
-                    </div>
+                    ) : (
+                      <div className="flex items-start gap-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-xs text-zinc-600 dark:text-zinc-400">
+                        <Mail className="w-4 h-4 mt-0.5 shrink-0 text-zinc-500" />
+                        <span>
+                          Your phone number is verified for sign-in. You can add and verify an email address in Account &gt; Profile after signing in for email receipts and stock alerts.
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Section 2: Delivery Address */}

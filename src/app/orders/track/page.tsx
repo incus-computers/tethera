@@ -95,16 +95,24 @@ function getStageIndex(status: string, fulfillmentType: string): number {
       return 2;
     case "partially_fulfilled":
     case "finding_courier":
+    case "courier_failed":
+    case "courier_rejected":
     case "dispatched":
     case "on_delivery":
     case "ready_for_pickup":
       return 3;
     case "delivered":
+    case "delivery_arrived":
     case "collected":
     case "finished":
+    case "completed":
       return 4;
+    case "cancelled":
+    case "refunded":
+    case "partially_refunded":
+      return -1;
     default:
-      return 1;
+      return 0;
   }
 }
 
@@ -224,7 +232,7 @@ function OrderTrackerContent() {
               Track Your Purchase as a Guest
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-              Enter your Tethera Order Number (e.g. TET-20261105-1234) and the email address used during checkout to inspect real-time courier dispatch or collection pickup codes.
+              Enter your Incus Computers Order Number (e.g. INC20261105-1234) and the email address used during checkout to inspect real-time courier dispatch status.
             </p>
 
             <form onSubmit={handleManualSearch} className="space-y-4">
@@ -235,7 +243,7 @@ function OrderTrackerContent() {
                   <input
                     type="text"
                     required
-                    placeholder="TET-20261105-XXXX"
+                    placeholder="INC20261105-XXXX"
                     value={orderNumberInput}
                     onChange={(e) => setOrderNumberInput(e.target.value)}
                     className="w-full bg-slate-50 dark:bg-[#141A26] border border-slate-300 dark:border-white/15 focus:border-sky-500 rounded-xl px-4 py-2.5 text-sm text-slate-950 dark:text-white placeholder:text-slate-500 focus:outline-none min-h-[44px]"

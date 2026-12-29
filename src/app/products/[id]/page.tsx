@@ -7,15 +7,14 @@ import Link from "next/link";
 import Image from "next/image";
 import { useParams, useSearchParams } from "next/navigation";
 import {
-  getProductOrPrebuiltById,
   getProductOverviewData,
   getProductGalleryImages,
   formatVariationTitle,
-  MOCK_COMPONENTS,
   ComponentItem,
+  PrebuiltSystem,
   ProductVariation,
-  PREBUILT_SYSTEMS,
 } from "../../../lib/data/mockHardware";
+import { catalogComponents, isPrebuiltProduct } from "@/lib/data/catalogComponents";
 import { ProductItemTileImage } from "../../../components/products/ProductItemTileImage";
 import { WishlistToggleButton } from "../../../components/products/WishlistToggleButton";
 import { ProductReviewsSection } from "../../../components/products/ProductReviewsSection";
@@ -50,62 +49,49 @@ function ProductDetailContent() {
   const id = params?.id as string;
   const initialVariationId = searchParams?.get("variation") || null;
 
-  const mockProduct = getProductOrPrebuiltById(id);
   const [liveProduct, setLiveProduct] = useState<any | null>(null);
+  const [relatedLiveProducts, setRelatedLiveProducts] = useState<ComponentItem[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let isSubscribed = true;
     setLoading(true);
     setLiveProduct(null);
-    fetch(`/api/products/${id}`)
-      .then((res) => res.json())
+    fetch(`/api/products/${encodeURIComponent(id)}`)
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (isSubscribed && data.success && data.product) {
+        if (isSubscribed && data?.success && data.product) {
           setLiveProduct(data.product);
         }
       })
       .catch(() => {})
       .finally(() => { if (isSubscribed) setLoading(false); });
+    fetch("/api/products?limit=12")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (isSubscribed && data?.success && Array.isArray(data.products)) {
+          setRelatedLiveProducts(catalogComponents(data.products));
+        }
+      })
+      .catch(() => {});
     return () => {
       isSubscribed = false;
     };
   }, [id]);
 
   const product = useMemo(() => {
-    if (!mockProduct) return liveProduct;
-    if (!liveProduct) return mockProduct;
-
-    const hasRealLiveDescription =
-      liveProduct.description &&
-      typeof liveProduct.description === "string" &&
-      !liveProduct.description.includes("high performance PC hardware.") &&
-      liveProduct.description.trim().length > 0;
-
-    const mockAny = mockProduct as any;
+    if (!liveProduct) return null;
     return {
-      ...mockProduct,
       ...liveProduct,
-      category: mockProduct.category || liveProduct.category || liveProduct.category_slug,
-      slot: mockAny.slot || liveProduct.slot || liveProduct.pc_builder_slot,
-      image: liveProduct.images?.[0] || mockProduct.image,
-      images:
-        liveProduct.images && liveProduct.images.length > 0
-          ? liveProduct.images
-          : mockProduct.images,
-      description: hasRealLiveDescription
-        ? liveProduct.description
-        : mockProduct.description || null,
-      highlights:
-        liveProduct.highlights && liveProduct.highlights.length > 0
-          ? liveProduct.highlights
-          : mockAny.highlights,
-      specs: {
-        ...(mockProduct.specs || {}),
-        ...(liveProduct.specs || {}),
-      },
-      variations: liveProduct.variations || mockAny.variations || [],
+      category: liveProduct.category || liveProduct.category_slug || "Components",
+      slot: liveProduct.slot || liveProduct.pc_builder_slot || "",
+      image: liveProduct.images?.[0] || "",
+      images: Array.isArray(liveProduct.images) ? liveProduct.images : [],
+      description: liveProduct.description || null,
+      highlights: Array.isArray(liveProduct.highlights) ? liveProduct.highlights : [],
+      specs: liveProduct.specs || {},
+      variations: Array.isArray(liveProduct.variations) ? liveProduct.variations : [],
     };
-  }, [mockProduct, liveProduct]);
+  }, [liveProduct]);
 
   if (!product && loading) return <div role="status" className="mx-auto max-w-4xl px-4 py-24 text-center">Loading product...</div>;
 
@@ -127,10 +113,10 @@ function ProductDetailContent() {
     );
   }
 
-  return <ProductPresentation key={id} product={product} initialVariationId={initialVariationId} />;
+  return <ProductPresentation key={id} product={product} initialVariationId={initialVariationId} relatedLiveProducts={relatedLiveProducts} />;
 }
 
-function ProductPresentation({ product, initialVariationId }: { product: any; initialVariationId: string | null }) {
+function ProductPresentation({ product, initialVariationId, relatedLiveProducts }: { product: any; initialVariationId: string | null; relatedLiveProducts: ComponentItem[] }) {
   const { t } = useTranslation();
   const [selectedImage, setSelectedImage] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -203,7 +189,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
     }
   };
 
-  const isComponent = Boolean(product.slot || product.pc_builder_slot);
+  const isComponent = !isPrebuiltProduct(product);
   const customizeUrl = !isComponent ? prebuiltBuilderUrl({ id: product.id, name: product.name, builderParts: product.specs?.builderParts || product.builderParts }) : null;
   const componentItem = isComponent ? (product as ComponentItem) : null;
   const overviewData = getProductOverviewData(product);
@@ -223,12 +209,20 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
     ? Number(product.salePrice)
     : null;
 
-  const hasDiscount = salePrice !== null && salePrice >= (activeVariation ? 0 : 1) && salePrice < retailPrice;
+  const hasDiscount = salePrice !== null && salePrice >= 1 && salePrice < retailPrice;
   const activePrice = hasDiscount ? salePrice! : retailPrice;
   const discountPercent = hasDiscount ? Math.round(((retailPrice - activePrice) / retailPrice) * 100) : 0;
 
   const currentStock = activeVariation ? activeVariation.stockCount : Number(product.stockCount || 0);
   const isOutOfStock = currentStock <= 0;
+
+  useEffect(() => {
+    if (currentStock > 0 && quantity > currentStock) {
+      setQuantity(currentStock);
+    } else if (currentStock <= 0 && quantity !== 1) {
+      setQuantity(1);
+    }
+  }, [currentStock, quantity]);
 
   // Ensure every product has a complete 4-image hardware gallery queue (front, overview, connectors/ports, packaging)
   const galleryImages: string[] = useMemo(() => {
@@ -332,7 +326,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
       openCart();
     } else {
       // Prebuilt system
-      const pb = product as (typeof PREBUILT_SYSTEMS)[0];
+      const pb = product as PrebuiltSystem;
       for (let i = 0; i < quantity; i++) {
         addCustomPC({
           id: `pb-${pb.id}-${Date.now()}-${i}`,
@@ -364,7 +358,12 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
   const keySpecs = useMemo(() => {
     if (!isComponent || !componentItem?.specs) return [];
     const entries = Object.entries(componentItem.specs).filter(
-      ([key, val]) => val !== undefined && val !== null && val !== ""
+      ([key, val]) =>
+        !["variations", "shipping", "assembled_shipping", "builderParts", "highlights"].includes(key) &&
+        val !== undefined &&
+        val !== null &&
+        val !== "" &&
+        typeof val !== "object"
     );
     return entries.slice(0, 6).map(([key, val]) => {
       const formattedKey = key
@@ -381,7 +380,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
   // Prebuilt Key Specifications for Middle Column
   const prebuiltSpecs = useMemo(() => {
     if (isComponent) return [];
-    const pb = product as (typeof PREBUILT_SYSTEMS)[0];
+    const pb = product as PrebuiltSystem;
     const list: { label: string; value: string }[] = [];
     if (pb.cpu) list.push({ label: "Processor", value: pb.cpu });
     if (pb.gpu) list.push({ label: "Graphics", value: pb.gpu });
@@ -392,8 +391,8 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
     return list.slice(0, 6);
   }, [isComponent, product]);
 
-  // Related matching hardware
-  const relatedComponents = MOCK_COMPONENTS.filter(
+  // Related matching hardware from live catalog
+  const relatedComponents = relatedLiveProducts.filter(
     (item) => item.id !== product.id && (isComponent ? item.category !== product.category : true)
   ).slice(0, 4);
 
@@ -931,27 +930,25 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
                 )}
               </div>
 
-              {/* Hardware Guarantee Card */}
+              {/* Warranty & Fulfillment Info Card */}
               <div className="p-5 bg-white dark:bg-zinc-900 rounded-2xl text-slate-950 dark:text-white shadow-md space-y-4 border border-slate-200 dark:border-zinc-800">
                 <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-xs font-black uppercase tracking-wider">
                   <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                  <span>Hardware Quality Guarantee</span>
+                  <span>Warranty &amp; Fulfillment</span>
                 </div>
                 <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                  All components and systems sold through Tethera are backed by serialized distributor verification, ensuring 100% genuine hardware with complete factory warranties.
+                  {typeof product.warranty_months === "number" && product.warranty_months > 0
+                    ? `Covered by a ${product.warranty_months}-month warranty term recorded on your order invoice.`
+                    : "Warranty terms follow the official documentation recorded on your order invoice."}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200 dark:border-zinc-800 text-xs">
                   <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <span>Authorized Distributor Indonesian Stock</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <span>7-Day Store Immediate Replacement Policy</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    <span>Verified Compatible with Tethera PC Builder</span>
+                    <span>
+                      <Link href="/warranty" className="underline hover:text-emerald-700 dark:hover:text-emerald-400">
+                        View warranty &amp; return policy
+                      </Link>
+                    </span>
                   </div>
                   <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
@@ -988,8 +985,16 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
               </div>
 
               {isComponent &&
-                Object.entries(componentItem!.specs).map(([key, val], idx) => {
-                  if (!val) return null;
+                Object.entries(componentItem?.specs || {})
+                  .filter(
+                    ([key, val]) =>
+                      !["variations", "shipping", "assembled_shipping", "builderParts", "highlights"].includes(key) &&
+                      val !== undefined &&
+                      val !== null &&
+                      val !== "" &&
+                      typeof val !== "object"
+                  )
+                  .map(([key, val], idx) => {
                   const formattedKey = key
                     .replace(/([A-Z])/g, " $1")
                     .replace(/^./, (str) => str.toUpperCase());
@@ -1001,7 +1006,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
                     >
                       <span className="font-semibold text-slate-500 dark:text-zinc-400">{formattedKey}</span>
                       <span className="col-span-2 font-bold text-zinc-900 dark:text-zinc-100">
-                        {val.toString()} {key.toLowerCase().includes("watt") ? "Watts" : ""}
+                        {String(val)} {key.toLowerCase().includes("watt") ? "Watts" : ""}
                       </span>
                     </div>
                   );
@@ -1009,7 +1014,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
 
               {!isComponent &&
                 "specs" in product &&
-                Object.entries((product as any).specs).filter(([, value]) => (typeof value === "string" && value.trim()) || typeof value === "number").map(([k, v], idx) => (
+                Object.entries((product as any).specs || {}).filter(([, value]) => (typeof value === "string" && value.trim()) || typeof value === "number").map(([k, v], idx) => (
                   <div
                     key={k}
                     className={`grid grid-cols-3 py-3 px-4 text-xs ${idx % 2 === 0 ? "bg-slate-50/50 dark:bg-zinc-800/40" : ""}`}
@@ -1022,13 +1027,9 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
               <div className="grid grid-cols-3 py-3 px-4 text-xs">
                 <span className="font-semibold text-slate-500 dark:text-zinc-400">Warranty Term</span>
                 <span className="col-span-2 font-medium text-emerald-800 dark:text-emerald-400">
-                  24 Months Return-To-Base Precision Care
-                </span>
-              </div>
-              <div className="grid grid-cols-3 py-3 px-4 text-xs bg-slate-50/50 dark:bg-zinc-800/40">
-                <span className="font-semibold text-slate-500 dark:text-zinc-400">Warehouse Location</span>
-                <span className="col-span-2 text-slate-600 dark:text-zinc-300 font-medium">
-                  Flagship Store Aisle 3 / Holding Bin B-12
+                  {typeof product.warranty_months === "number" && product.warranty_months > 0
+                    ? `${product.warranty_months} Months Official Warranty`
+                    : "See invoice / product warranty card"}
                 </span>
               </div>
             </div>
@@ -1040,7 +1041,7 @@ function ProductPresentation({ product, initialVariationId }: { product: any; in
                 <span>Compatibility &amp; Fitment Notes</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
-                All components sold by Tethera are factory-sealed brand new stock. If you are ordering for self-assembly, verify motherboards, cooling clearance, and power supply rating prior to assembly.
+                If you are ordering components for self-assembly, verify motherboard socket, cooling clearance, and power supply wattage prior to assembly.
               </p>
               <div className="p-3 bg-slate-50 dark:bg-zinc-800/80 rounded-xl border border-slate-200 dark:border-zinc-700 text-xs text-slate-600 dark:text-zinc-300 space-y-1">
                 <div className="font-bold text-zinc-900 dark:text-zinc-100">Need Verification?</div>

@@ -5,7 +5,7 @@ import { MEDIA_ACCEPT } from "@/lib/media/policy";
 
 import { BackgroundJobsPanel } from "@/components/admin/BackgroundJobsPanel";
 import { OperationsPanel } from "@/components/admin/OperationsPanel";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { readPromotionCreation } from "@/lib/admin/promotionInput";
 import Image from "next/image";
 import Link from "next/link";
@@ -85,6 +85,7 @@ import { AdminThemeToggle } from "@/components/admin/AdminTheme";
 import { AdminHeader } from "@/components/admin/AdminHeader";
 import { FluxOverviewTab } from "@/components/admin/FluxOverviewTab";
 import { FluxOrdersTab } from "@/components/admin/FluxOrdersTab";
+import { FluxIssuesTab, isOrderProblem, type AdminRmaSummary, type AdminRefundOpSummary } from "@/components/admin/FluxIssuesTab";
 import { FluxProductsTab } from "@/components/admin/FluxProductsTab";
 import { FluxPromotionsTab } from "@/components/admin/FluxPromotionsTab";
 import { CreateDiscountCodeDialog } from "@/components/admin/CreateDiscountCodeDialog";
@@ -92,6 +93,7 @@ import { FluxCrmTab } from "@/components/admin/FluxCrmTab";
 import { FluxAnalyticsTab } from "@/components/admin/FluxAnalyticsTab";
 import { FluxOrderDrawer } from "@/components/admin/FluxOrderDrawer";
 import { FluxCustomerDrawer } from "@/components/admin/FluxCustomerDrawer";
+import { FluxCustomerProfileView } from "@/components/admin/FluxCustomerProfileView";
 
 import { HARDWARE_CATEGORIES } from "@/lib/data/adminHardwareCategories";
 
@@ -101,11 +103,30 @@ export default function AdminPortalPage() {
 
   // Navigation State
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
+  const [selectedCustomerProfileId, setSelectedCustomerProfileId] = useState<string | null>(null);
+  const [customerProfileOrigin, setCustomerProfileOrigin] = useState<"orders" | "issues" | "crm" | null>(null);
+  const openCustomerInDirectory = useCallback((customerId: string, origin: "orders" | "issues" | "crm") => {
+    setSelectedCustomerProfileId(customerId);
+    setCustomerProfileOrigin(origin);
+    setActiveTab("crm");
+  }, []);
+  const handleSelectSidebarTab = useCallback((tab: AdminTab) => {
+    setSelectedCustomerProfileId(null);
+    setCustomerProfileOrigin(null);
+    setActiveTab(tab);
+  }, []);
   const [openHomepageBanners, setOpenHomepageBanners] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const tab = query.get("tab");
-    if (tab === "products" || tab === "orders") setActiveTab(tab);
+    if (tab === "products" || tab === "orders" || tab === "issues" || tab === "crm" || tab === "operations") {
+      setActiveTab(tab);
+      const cust = query.get("customer");
+      if (tab === "crm" && cust) {
+        setSelectedCustomerProfileId(cust);
+        setCustomerProfileOrigin("crm");
+      }
+    }
     if (tab === "promotions" && isSuperAdmin) {
       setOpenHomepageBanners(query.get("view") === "banners");
       setActiveTab(tab);
@@ -139,6 +160,59 @@ export default function AdminPortalPage() {
   const refreshProductPages = async () => { await Promise.all([productPage.reload(), stockPage.reload()]); };
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [banners, setBanners] = useState<DynamicBannerSlide[]>([]);
+  const [issueRmas, setIssueRmas] = useState<AdminRmaSummary[]>([]);
+  const [issueRefundOps, setIssueRefundOps] = useState<AdminRefundOpSummary[]>([]);
+  const [paymentReviewOrderIds, setPaymentReviewOrderIds] = useState<string[]>([]);
+  const [loadingIssues, setLoadingIssues] = useState(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const loadIssuesData = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setLoadingIssues(true);
+    setIssuesError(null);
+    try {
+      const res = await fetch("/api/admin/rma", { cache: "no-store" });
+      if (res.status === 403) {
+        setIssueRmas([]);
+        setIssueRefundOps([]);
+        setPaymentReviewOrderIds([]);
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Unable to load issues and refunds.");
+      setIssueRmas(Array.isArray(data.returnRequests) ? data.returnRequests : []);
+      setIssueRefundOps(Array.isArray(data.operations) ? data.operations : []);
+      setPaymentReviewOrderIds(Array.isArray(data.paymentReviewOrderIds) ? data.paymentReviewOrderIds : []);
+    } catch (err: any) {
+      setIssuesError(err?.message || "Failed to load issues and refunds.");
+    } finally {
+      setLoadingIssues(false);
+    }
+  }, [isAuthenticated]);
+  useEffect(() => {
+    if (isAuthenticated) void loadIssuesData();
+  }, [isAuthenticated, loadIssuesData]);
+  const disputedOrderIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rma of issueRmas) ids.add(rma.order_id);
+    for (const op of issueRefundOps) ids.add(op.order_id);
+    return ids;
+  }, [issueRmas, issueRefundOps]);
+  const issuesCount = useMemo(() => {
+    const rmasByOrder = new Map<string, AdminRmaSummary[]>();
+    for (const rma of issueRmas) {
+      const list = rmasByOrder.get(rma.order_id) || [];
+      list.push(rma);
+      rmasByOrder.set(rma.order_id, list);
+    }
+    const opsByOrder = new Map<string, AdminRefundOpSummary[]>();
+    for (const op of issueRefundOps) {
+      const list = opsByOrder.get(op.order_id) || [];
+      list.push(op);
+      opsByOrder.set(op.order_id, list);
+    }
+    const reviewSet = new Set(paymentReviewOrderIds);
+    return orders.filter((o) => isOrderProblem(o, rmasByOrder, opsByOrder, reviewSet)).length;
+  }, [orders, issueRmas, issueRefundOps, paymentReviewOrderIds]);
   const customerPage = usePagedCollection<CustomerProfileRow>("/api/admin/customers", "customers", isAuthenticated);
   const {rows:customers,setRows:setCustomers,stats:crmStats}=customerPage;
 
@@ -1193,9 +1267,10 @@ export default function AdminPortalPage() {
       {/* Collapsible Left Sidebar */}
       <AdminSidebar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleSelectSidebarTab}
         pendingOrdersCount={orders.filter((o) => o.status === "pending" || o.status === "order_received").length}
         lowStockCount={products.filter((p) => (p.stock_available ?? p.stock_on_hand ?? 0) <= 5).length}
+        issuesCount={issuesCount}
         user={user}
         isSuperAdmin={isSuperAdmin}
         onLogout={logout}
@@ -1211,80 +1286,18 @@ export default function AdminPortalPage() {
           onRefresh={loadAllDashboardData}
           loadingData={loadingData}
           onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
+          unfulfilledOrdersCount={notificationsData.unfulfilledOrders.length}
+          lowStockProductsCount={
+            notificationsData.outOfStockProducts.length + notificationsData.lowStockProducts.length
+          }
+          onNavigateTab={(tab) => handleSelectSidebarTab(tab)}
           user={user}
           isSuperAdmin={isSuperAdmin}
         />
 
         {/* Content Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1920px] w-full mx-auto">
-          {/* Action Required Notification Banner */}
-          {activeTab !== "products" && notificationsData.totalActionCount > 0 && !notificationsDismissed && (
-            <div className="bg-[#12141A] border border-amber-500/30 rounded-2xl p-4 transition-all duration-300">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-amber-400" />
-                    <div>
-                      <div className="text-xs font-bold text-white uppercase tracking-wider">
-                        Action Required
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        Live store operations need administrative action
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="h-4 w-[1px] bg-white/10 hidden sm:block" />
-
-                  {notificationsData.unfulfilledOrders.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("orders");
-                      }}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 text-xs font-medium transition group"
-                    >
-                      <Truck className="w-3.5 h-3.5 text-amber-400" />
-                      <span>
-                        <strong className="text-white font-bold">{notificationsData.unfulfilledOrders.length}</strong> Order(s) Awaiting Fulfillment
-                      </span>
-                      <ArrowRight className="w-3 h-3 text-amber-400 group-hover:translate-x-0.5 transition-transform" />
-                    </button>
-                  )}
-
-                  {notificationsData.outOfStockProducts.length + notificationsData.lowStockProducts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("products");
-                      }}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 text-rose-300 hover:text-rose-200 text-xs font-medium transition group"
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                      <span>
-                        <strong className="text-white font-bold">
-                          {notificationsData.outOfStockProducts.length + notificationsData.lowStockProducts.length}
-                        </strong> Hardware Item(s) Low / Out of Stock
-                      </span>
-                      <ArrowRight className="w-3 h-3 text-rose-400 group-hover:translate-x-0.5 transition-transform" />
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setNotificationsDismissed(true)}
-                  className="min-h-[44px] min-w-[44px] p-2 rounded-lg hover:bg-white/5 text-slate-400 hover:text-slate-200 transition flex items-center justify-center ml-auto"
-                  title="Dismiss notification bar"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "orders" && !showCompletedOrders && <CollectionControls refine orders meta={orderPage.meta} query={orderPage.query} onQuery={orderPage.setQuery} loading={orderPage.loading} error={orderPage.error} />}
-          {activeTab === "crm" && <CollectionControls refine meta={customerPage.meta} query={customerPage.query} onQuery={customerPage.setQuery} loading={customerPage.loading} error={customerPage.error} />}
           {activeTab === "overview" && (orderPage.meta.total > orders.length || productPage.meta.total > products.length) && <p role="status" className="mb-4 text-sm text-amber-300">The order and stock lists reflect the loaded pages. Sales totals cover the full order history.</p>}
           {showSales && !report && (
             <p role="status" className="mb-4 text-sm text-slate-400">
@@ -1301,7 +1314,7 @@ export default function AdminPortalPage() {
                 customers={customers}
                 user={user}
                 analyticsData={analyticsData}
-                onNavigateTab={(tab) => setActiveTab(tab)}
+                onNavigateTab={(tab) => handleSelectSidebarTab(tab)}
                 onInspectOrder={(ord) => setSelectedOrderForDrawer(ord)}
                 onUpdateStatus={advanceOrderStage}
                 onOpenNewProductModal={() => {
@@ -1310,17 +1323,18 @@ export default function AdminPortalPage() {
               />
             )}
 
-            {activeTab==="orders" && user?.role==="SUPER_ADMIN" && <OperationsPanel/>}
-            {activeTab==="orders" && ["SUPER_ADMIN","FULFILLMENT_OPERATOR","SUPPORT_AGENT"].includes(user?.role||"") && <BackgroundJobsPanel canManage={user?.role==="SUPER_ADMIN"}/>}
             {/* Tab 1: Orders */}
             {activeTab === "orders" && (
               <FluxOrdersTab
                 orders={orders}
+                pagination={orderPage}
                 completedHistory={completedOrderPage}
                 showCompleted={showCompletedOrders}
                 onShowCompleted={setShowCompletedOrders}
                 canExport={isSuperAdmin}
                 canRevert={user?.role === "SUPER_ADMIN"}
+                disputedOrderIds={disputedOrderIds}
+                onOpenCustomer={(id) => openCustomerInDirectory(id, "orders")}
                 onReverted={() => { void orderPage.reload(); }}
                 onInspectOrder={(ord) => setSelectedOrderForDrawer(ord)}
                 onOpenDispatchModal={setDispatchModalOrder}
@@ -1330,6 +1344,23 @@ export default function AdminPortalPage() {
                   setRejectModalOrder(ord);
                   setRejectReason("Out of stock in warehouse");
                   setCustomRejectReason("");
+                }}
+              />
+            )}
+
+            {/* Tab: Issues & Refunds */}
+            {activeTab === "issues" && (
+              <FluxIssuesTab
+                orders={orders}
+                returnRequests={issueRmas}
+                refundOperations={issueRefundOps}
+                paymentReviewOrderIds={paymentReviewOrderIds}
+                loading={loadingIssues}
+                error={issuesError}
+                userRole={user?.role}
+                onOpenCustomer={(id) => openCustomerInDirectory(id, "issues")}
+                onRefresh={async () => {
+                  await Promise.all([orderPage.reload(), loadIssuesData()]);
                 }}
               />
             )}
@@ -1384,11 +1415,43 @@ export default function AdminPortalPage() {
 
             {/* Tab 4: CRM & Customer Intelligence */}
             {activeTab === "crm" && (
-              <FluxCrmTab
-                customers={customers}
-                orders={orders}
-                onInspectCustomer={(c) => setSelectedCustomerForDrawer(c)}
-              />
+              selectedCustomerProfileId ? (
+                <FluxCustomerProfileView
+                  customerId={selectedCustomerProfileId}
+                  originTab={customerProfileOrigin}
+                  onBackToDirectory={() => {
+                    setSelectedCustomerProfileId(null);
+                    setCustomerProfileOrigin(null);
+                  }}
+                  onBackToOrigin={
+                    customerProfileOrigin === "orders" || customerProfileOrigin === "issues"
+                      ? () => {
+                          const target = customerProfileOrigin;
+                          setSelectedCustomerProfileId(null);
+                          setCustomerProfileOrigin(null);
+                          setActiveTab(target);
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                <FluxCrmTab
+                  customers={customers}
+                  orders={orders}
+                  pagination={customerPage}
+                  onInspectCustomer={(c) => openCustomerInDirectory(c.id, "crm")}
+                />
+              )
+            )}
+
+            {/* Tab 6: System & Operations */}
+            {activeTab === "operations" && (
+              <div className="space-y-6">
+                {user?.role === "SUPER_ADMIN" && <OperationsPanel />}
+                {["SUPER_ADMIN", "FULFILLMENT_OPERATOR", "SUPPORT_AGENT"].includes(user?.role || "") && (
+                  <BackgroundJobsPanel canManage={user?.role === "SUPER_ADMIN"} />
+                )}
+              </div>
             )}
 
             {/* Tab 5: Sales & Profit Intelligence */}

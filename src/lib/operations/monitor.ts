@@ -3,7 +3,7 @@ import { BaseRepository } from "@/lib/db/repositories/base.repository";
 import { checkDatabaseReadiness } from "@/lib/db/health";
 import { jobs } from "@/lib/jobs/store";
 import { privacyRequests } from "./privacy";
-import { getStorefrontProfile } from "@/lib/storefront/profile";
+import { getStorefrontConfigDiagnostic } from "@/lib/storefront/profile";
 import { isDemoMode } from "@/lib/runtime/environment";
 import { getServerSupabase } from "@/lib/db/client";
 import { databaseError } from "@/lib/db/errors";
@@ -31,8 +31,9 @@ export async function operationsSnapshot() {
   const oldestRequestAgeHours = oldest[0] ? Math.max(0, Math.floor((Date.now() - Date.parse(oldest[0].created_at)) / 3600000)) : 0;
   const overduePending = [...duePending, ...dueRetry].some(job => Date.parse(job.available_at) < Date.now() - 600000);
   const expiredLease = running.some(job => !Number.isFinite(Date.parse(job.lease_until || "")) || Date.parse(job.lease_until!) < Date.now());
-  const needsAttention = workerStale || blocked + review + dead > 0 || overduePending || expiredLease;
+  const { profile, configError } = getStorefrontConfigDiagnostic();
+  const needsAttention = workerStale || blocked + review + dead > 0 || overduePending || expiredLease || Boolean(configError);
   return { generatedAt: new Date().toISOString(), environment: isDemoMode() ? "demo" : "connected", database,
     healthy: !needsAttention, worker: { stale: workerStale, lastRunAgeSeconds }, queue: { blocked, review, dead, overduePending, expiredLease }, privacy: { open: pending + inReview, oldestUnreviewedAgeHours: oldestRequestAgeHours },
-    release: { policiesPublished: getStorefrontProfile().status === "published", taxConfirmed: process.env.TAX_POLICY_CONFIRMED === "true", marketplaceEnabled: false, hostedRestoreVerified: false } };
+    release: { policiesPublished: profile.status === "published", storefrontStatus: profile.status, storefrontConfigValid: !configError, taxConfirmed: process.env.TAX_POLICY_CONFIRMED === "true", marketplaceEnabled: false, hostedRestoreVerified: false } };
 }

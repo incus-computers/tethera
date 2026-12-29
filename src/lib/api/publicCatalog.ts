@@ -60,9 +60,20 @@ export function publicCatalogProduct(product: Product & { stockCount?: number; i
   const legacy = product.specs?.variations;
   const variations = publicVariations(product.id, Array.isArray(product.variations) ? product.variations : Array.isArray(legacy) ? legacy : []);
   const builderParts = publicBuilderParts(product.specs?.builderParts);
-  const specKeys = Object.keys(product.specs || {}).filter(key => specificationLabels.has(normalizeLabel(key)));
+  const specKeys = Object.keys(product.specs || {}).filter(
+    key => specificationLabels.has(normalizeLabel(key)) || key.startsWith("custom_")
+  );
+  const customSpecs = product.specs?.customSpecs && typeof product.specs.customSpecs === "object" && !Array.isArray(product.specs.customSpecs)
+    ? Object.fromEntries(
+        Object.entries(product.specs.customSpecs as Record<string, unknown>).filter(
+          ([k, v]) => k.length > 0 && k.length <= 120 && (typeof v === "string" || typeof v === "number" || typeof v === "boolean")
+        )
+      )
+    : undefined;
   const specs = {
     ...scalarFields(product.specs, specKeys),
+    ...(customSpecs && Object.keys(customSpecs).length ? { customSpecs } : {}),
+    ...(Array.isArray(product.specs?.highlights) ? { highlights: stringList(product.specs.highlights) } : {}),
     ...(Object.keys(builderParts).length ? { builderParts } : {}),
     ...(Array.isArray(legacy) ? { variations } : {}),
   };

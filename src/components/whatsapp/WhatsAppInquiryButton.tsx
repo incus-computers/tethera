@@ -22,8 +22,8 @@ interface BuilderInquiryButtonProps {
 type WhatsAppInquiryButtonProps = ProductInquiryButtonProps | BuilderInquiryButtonProps;
 
 export function WhatsAppInquiryButton(props: WhatsAppInquiryButtonProps) {
-  const service = new WhatsAppNotificationService();
   const { profile } = useStorefront();
+  const service = new WhatsAppNotificationService(profile?.whatsapp);
   const [status, setStatus] = React.useState("");
 
   const handleInquiry = () => {

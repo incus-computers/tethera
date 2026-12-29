@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { bannerCropStyle } from "@/lib/media/bannerCrop";
+import { isAllowedImageUrl, isSafeNavigationLink } from "@/lib/media/imageUrl";
 import {
   ChevronLeft,
   ChevronRight,
@@ -28,7 +29,7 @@ const englishPerk = (perk?: string) => perk === "Hemat hingga Rp 3.500.000 untuk
   ? "Save up to Rp 3,500,000 on white cases & premium components" : perk;
 
 export function PromotionalBanners() {
-  const [slides, setSlides] = useState<PromoSlide[]>(CANONICAL_PROMO_SLIDES);
+  const [slides, setSlides] = useState<PromoSlide[]>([]);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
 
@@ -109,9 +110,11 @@ export function PromotionalBanners() {
     setTouchStartX(null);
   };
 
+  const safeHref = (link?: string) => (isSafeNavigationLink(link) ? link : "/components");
+  const safeImage = (url?: string) => (isAllowedImageUrl(url) ? url : undefined);
   if (!slides.length) return null;
   const activeSlide = slides[currentSlide];
-  const isImageSlide = activeSlide?.type === "image" && Boolean(activeSlide.imageUrl);
+  const isImageSlide = activeSlide?.type === "image" && Boolean(safeImage(activeSlide.imageUrl));
 
   return (
     <section className="w-full max-w-[1920px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-12 2xl:px-16 pb-2 overflow-x-hidden">
@@ -133,18 +136,18 @@ export function PromotionalBanners() {
               key={slide.id}
               className="min-w-full w-full shrink-0 h-full flex flex-col justify-between"
             >
-              {slide.type === "image" && slide.imageUrl ? (
+              {slide.type === "image" && safeImage(slide.imageUrl) ? (
                 /* ------------------------------------------------------------- */
                 /* SUPPLIER & PARTNER PICTURE BANNER */
                 /* ------------------------------------------------------------- */
                 <div className="relative w-full h-full min-h-[680px] sm:min-h-[720px] overflow-hidden group">
                   <Link
-                    href={slide.ctaLink}
+                    href={safeHref(slide.ctaLink)}
                     className="relative w-full h-full min-h-[680px] sm:min-h-[720px] bg-zinc-900 flex flex-col justify-between p-6 sm:p-8 md:p-10 block"
                   >
                     {/* Supplier Image Asset */}
                     <Image
-                      src={slide.imageUrl}
+                      src={safeImage(slide.imageUrl)!}
                       alt={slide.title}
                       fill
                       sizes="(max-width: 1920px) 100vw, 1920px"

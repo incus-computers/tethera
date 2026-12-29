@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { authHandler } from "@/lib/auth/handlers";
+import { POST as accountEmailPOST } from "@/app/api/account/email/route";
+import { GET as cartGET, POST as cartPOST, DELETE as cartDELETE } from "@/app/api/cart/route";
 import { demoAuth, DEMO_PASSWORD } from "@/lib/auth/demo";
 import { verifyAdminClearance } from "@/lib/auth/adminAuth";
 import { authorizeAdminRequest, hasPermission } from "@/lib/auth/rbac";
@@ -191,6 +193,33 @@ describe("verified authentication boundaries",()=>{
   expect(registered.status).toBe(200);
   expect((await authHandler("verify-otp")(req("auth/verify-otp","POST",{identifier:"new@example.com",code:demoCode}))).status).toBe(400);
  });
+ it("supports phone-OTP signup, preserves checkout email for phone-only accounts, and verifies notification email",async()=>{
+  const sent=await authHandler("send-otp")(req("auth/send-otp","POST",{identifier:"081299988877"}));
+  expect(sent.status).toBe(200);
+  const {demoCode}=await sent.json();
+  const verified=await authHandler("verify-otp")(req("auth/verify-otp","POST",{identifier:"081299988877",code:demoCode}));
+  expect(verified.status).toBe(200);
+  const cookie=verified.cookies.getAll().map(c=>c.name+"="+c.value).join("; ");
+  const registered=await authHandler("register")(req("auth/register","POST",{phone:"081299988877",password:DEMO_PASSWORD,fullName:"Phone User",termsAccepted:true},cookie));
+  expect(registered.status).toBe(200);
+  const regData=await registered.json();
+  expect(regData.user.phone).toBe("+6281299988877");
+
+  let forwardedEmail:string|undefined;
+  const checkoutEcho=withAccess(async r=>{const b=await r.json();forwardedEmail=b.customer.email;return NextResponse.json({success:true,orderNumber:"PHONE-CHECKOUT"});});
+  const checkoutRes=await checkoutEcho(req("checkout/create-order","POST",{customer:{email:"receipts@example.com",name:"Phone User",phone:"081299988877"}},cookie));
+  expect(checkoutRes.status).toBe(200);
+  expect(forwardedEmail).toBe("receipts@example.com");
+
+  const emailSend=await accountEmailPOST(req("account/email","POST",{action:"send",email:"verified.phone@example.com"},cookie));
+  expect(emailSend.status).toBe(200);
+  const emailSendData=await emailSend.json();
+  expect(emailSendData.demoCode).toMatch(/^\d{6}$/);
+  const emailVerify=await accountEmailPOST(req("account/email","POST",{action:"verify",email:"verified.phone@example.com",code:emailSendData.demoCode},cookie));
+  expect(emailVerify.status).toBe(200);
+  const emailVerifyData=await emailVerify.json();
+  expect(emailVerifyData.user.email).toBe("verified.phone@example.com");
+ });
  it("throttles resends independently from OTP replacement",async()=>{
   for(let i=0;i<5;i++)expect((await authHandler("send-otp")(req("auth/send-otp","POST",{identifier:"rate@example.com"}))).status).toBe(200);
   expect((await authHandler("send-otp")(req("auth/send-otp","POST",{identifier:"rate@example.com"}))).status).toBe(429);
@@ -208,6 +237,29 @@ describe("verified authentication boundaries",()=>{
  });
  it("requires sign-in plus the current guest cookie to merge",async()=>{
   expect((await echo(req("cart/merge","POST",{userId:"cust-001",anonymousToken:"stolen"}))).status).toBe(401);
+ });
+ it("blocks cross-cart IDOR mutations/deletions and rejects NaN cart quantities",async()=>{
+  const cookieA=await loginCookie("alex.gamer@example.com");
+  const cookieB=await loginCookie("budi.builder@techcorp.id");
+  const added=await cartPOST(req("cart","POST",{productId:"cpu-1",quantity:1},cookieA));
+  expect(added.status).toBe(200);
+  const addedBody=await added.json();
+  const itemA=addedBody.cart.items[0];
+  expect(itemA?.id).toBeTruthy();
+
+  // User B cannot mutate or delete User A's cartItemId.
+  const mutateAttempt=await cartPOST(req("cart","POST",{cartItemId:itemA.id,quantity:5},cookieB));
+  expect(mutateAttempt.status).toBe(200);
+  const deleteAttempt=await cartDELETE(req("cart","DELETE",{cartItemId:itemA.id},cookieB));
+  expect(deleteAttempt.status).toBe(200);
+
+  // User A's item remains untouched with quantity 1.
+  const cartAfter=await (await cartGET(req("cart","GET",undefined,cookieA))).json();
+  expect(cartAfter.cart.items.find((i:any)=>i.id===itemA.id)?.quantity).toBe(1);
+
+  // NaN / non-integer quantities are rejected with 400.
+  expect((await cartPOST(req("cart","POST",{cartItemId:itemA.id,quantity:"not-a-number"},cookieA))).status).toBe(400);
+  expect((await cartPOST(req("cart","POST",{productId:"cpu-1",quantity:1.5},cookieA))).status).toBe(400);
  });
  it("rejects foreign order access even when the email is known",async()=>{
   const cookie=await loginCookie("alex.gamer@example.com");

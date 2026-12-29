@@ -56,7 +56,7 @@ export async function transitionInventory(id:string,action:Action,reference="",r
       if(settle)await db.inventoryLedger.recordAdjustment({productId:hold.product_id,variantId:hold.variant_id,storeId:hold.store_id,deltaQuantity:-hold.quantity,previousStock:previous,newStock:next,reasonCode:"SALE",referenceOrderId:id,actorId:"inventory_transition"});
       await holds.update(hold.id,{status:settle?"settled":"released",updated_at:new Date().toISOString()});moved.push({product_id:hold.product_id,variant_id:hold.variant_id,quantity:hold.quantity});
     }
-    const status=settle?(items.some(i=>i.is_custom_build)?"assembly_in_progress":order.fulfillment_type==="click_and_collect"?"ready_for_pickup":"order_accepted"):"cancelled";
+    const status=settle?(items.some(i=>i.is_custom_build)?"assembly_in_progress":"order_accepted"):"cancelled";
     await transitionPromotionClaim(id,settle);
     const updated=await db.orders.update(id,{status,updated_at:new Date().toISOString(),...(settle?{paid_at:new Date().toISOString(),payment_reference:reference,payment_method:"Midtrans"}:{notes:reason||"Reservation released or expired."})});
     if(!updated)throw new DatabaseError("transitionInventory","orders");

@@ -11,7 +11,17 @@ export async function paymentRpc(name:string,args:Record<string,unknown>){
 }
 export async function reconcileAttempt(attempt:PaymentAttempt){
  const config=gatewayConfig();if(attempt.environment!==config.environment || attempt.merchant_id!==config.merchant)throw new GatewayError("Payment attempt belongs to another gateway environment.",409);
- const status=await getGatewayStatus(attempt.provider_order_id);if(!status)return {state:attempt.state,notFound:true};
+ const status=await getGatewayStatus(attempt.provider_order_id);
+ if(!status){
+  const order=await db.orders.findById(attempt.order_id);
+  const expired=Number.isFinite(Date.parse(attempt.expires_at)) && Date.parse(attempt.expires_at)<=Date.now();
+  const orderCancelled=order?.status==="cancelled" && !order.paid_at;
+  if((expired || orderCancelled) && ["creating","pending"].includes(attempt.state) && !attempt.transaction_id){
+   const closed=await paymentRpc("close_abandoned_midtrans_attempt",{p_attempt_id:attempt.id});
+   if(closed?.state==="cancelled")return {state:"cancelled",closed:true};
+  }
+  return {state:attempt.state,notFound:true};
+ }
  const evidence=verifiedEvidence(attempt,status);
  const result=await paymentRpc("apply_midtrans_evidence",{p_attempt_id:attempt.id,p_evidence:evidence});
  if(["refund","partial_refund"].includes(evidence.transaction_status)){
@@ -41,6 +51,9 @@ export async function initiateHostedPayment(orderId:string){
  if(result.state==="settled")return {success:true,pending:false,verified:true,orderId,paymentId:attempt.id};
  if(result.state==="cancelled")return {success:false,state:"cancelled"} as const;
  if(result.state==="review")return {success:false,state:"review"} as const;
+ const order=await db.orders.findById(orderId);
+ if(order?.status==="cancelled" && !order.paid_at)return {success:false,state:"cancelled"} as const;
+ if(Number.isFinite(Date.parse(attempt.expires_at)) && Date.parse(attempt.expires_at)<=Date.now())return {success:false,state:"cancelled"} as const;
  if(attempt.redirect_url)return {success:true,pending:true,orderId,paymentId:attempt.id,redirectUrl:paymentRedirect(attempt.redirect_url)};
  throw new GatewayError("Payment creation outcome is unknown. Reconciliation is pending; do not create another payment.");
 }
